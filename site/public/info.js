@@ -1,0 +1,771 @@
+"use strict";
+// /info: live view of how the site's requests are answered. Public and read-only.
+// Data: /_ia/info/agent (exact agent latency from the job records), /_ia/info/series
+// (per-second or per-minute points: requests by tier, the agent pool, spend, the
+// machine's CPU and memory), /_ia/info/stream (the same points live), /_ia/info/feed
+// (recent agent runs) and /_ia/info/overview (models, safeguards, ops log, visitors).
+// Public answers carry no request contents; the site's owner also gets full traces.
+(() => {
+  const C = window.IACharts;
+  const { el, css, compact, ms, usd, pct, ago } = C;
+  const $ = (id) => document.getElementById(id);
+
+  // ---- app vocabulary (this file belongs to the app) ----
+  const ROUTE_LABEL = {
+    "POST /api/quiz/answer": "Judge an answer",
+    "POST /api/register": "Create an account",
+    "GET /api/quiz": "Next question",
+    "GET /api/leaderboard": "Leaderboard",
+    "GET /api/me": "Session check",
+    "* /api/*": "Other",
+    ops: "Ops check",
+    "(no route)": "Retired routes",
+  };
+  const label = (route) => ROUTE_LABEL[route] ?? route;
+  function outcome(it) {
+    if (it.state === "queued") return ["", "Queued"];
+    if (it.state === "running") return ["run", "Working"];
+    if (it.state === "failed") return ["crit", "Failed"];
+    const s = it.status;
+    if (it.kind === "ops") return ["good", "OK"];
+    return s && s < 400 ? ["good", String(s)] : s >= 500 ? ["crit", String(s)] : ["", String(s ?? "")];
+  }
+  const on = (s) => (s.ns ? " " + s.ns : "");
+  const TOOL = {
+    db_get: (s) => "read" + on(s),
+    db_query: (s) => "queried" + on(s),
+    db_insert: (s) => "insert into" + on(s),
+    db_update: (s) => "update" + on(s),
+    db_delete: (s) => "delete from" + on(s),
+    db_increment: (s) => "count in" + on(s),
+    escalate: () => "asked a human",
+    restrict_client: () => "blocked the visitor",
+    propose_handler: () => "proposed code",
+    http_fetch: (s) => "called " + (s.ns || "an API"),
+    metrics: () => "read metrics",
+    recent_errors: () => "read recent errors",
+    set_knob: () => "changed a setting",
+    ban_ip: () => "banned an address",
+    unban_ip: () => "lifted a ban",
+    ip_bans: () => "read the ban list",
+    traffic_stats: () => "read visitor statistics",
+  };
+
+  // ---- tiers (fixed slot order: colour follows the entity) ----
+  const TIERS = [
+    { name: "Agent", slot: 1, of: ["agent", "coalesced", "pending"] },
+    { name: "Edge cache", slot: 2, of: ["edge"] },
+    { name: "Frontend server", slot: 3, of: ["bff"] },
+    { name: "Gateway cache & handlers", slot: 4, of: ["cache", "handler"] },
+    { name: "Static files", slot: 5, of: ["static"] },
+  ];
+  const API = ["edge", "bff", "cache", "handler", "agent", "coalesced", "pending"];
+  const NO_MODEL = ["edge", "bff", "cache", "handler"];
+  const sum = (p, keys) => keys.reduce((a, k) => a + (p.req[k] || 0), 0);
+  const S = (n) => css("--series-" + n);
+  const RANGE_NAME = { 300: "the last 5 minutes", 3600: "the last hour", 86400: "the last 24 hours", 604800: "the last 7 days", 2592000: "the last 30 days" };
+  const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
+  const edge = (v) => (v == null ? "" : v / 1000 + "s");
+
+  const state = { runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+
+  const stat = (k, v, d) => {
+    const f = el("div");
+    const dd = el("dd", null, v);
+    if (d) dd.append(el("span", "d", d));
+    f.append(el("dt", null, k), dd);
+    return f;
+  };
+
+  // ---------------------------------------------------------------- the agent's latency
+  function renderAgent() {
+    const a = state.agent;
+    if (!a) return;
+    $("f-p50").textContent = secs(a.total.p50);
+    $("f-p90").textContent = secs(a.total.p90);
+    const covered = a.covered_s < a.range_s;
+    $("range-note").textContent = covered ? `latency: last ${Math.round(a.covered_s / 86400)} days` : "";
+    const facts = $("lat-facts");
+    facts.textContent = "";
+    for (const [k, v] of [
+      ["Runs", compact(a.n) + (a.failed ? ` · ${a.failed} failed` : "")],
+      ["p99", secs(a.total.p99)],
+      ["Queue wait, p50", a.n ? ms(a.wait.p50) : "–"],
+      ["Per run", a.n ? `${a.turns_avg.toFixed(1)} turns · ${usd(a.cost_avg)}` : "–"],
+    ]) facts.append(el("dt", null, k), el("dd", null, v));
+
+    // distribution: trim the empty tails, keep one empty bin either side
+    const first = a.bins.findIndex((b) => b.n), last = a.bins.length - 1 - [...a.bins].reverse().findIndex((b) => b.n);
+    const lo = Math.max(0, first - 1), hi = Math.min(a.bins.length - 1, Math.max(last + 1, lo + 7));
+    const bins = a.n ? a.bins.slice(lo, hi + 1) : [];
+    const at = (v) => {
+      if (v == null) return null;
+      const i = bins.findIndex((b) => b.hi == null || v < b.hi);
+      if (i < 0) return bins.length;
+      const b = bins[i];
+      return i + (b.hi == null ? 0.5 : (v - b.lo) / (b.hi - b.lo));
+    };
+    C.dist("c-dist", {
+      label: "Distribution of agent completion times",
+      bins: bins.map((b) => ({ n: b.n, label: edge(b.lo), title: b.hi == null ? `over ${edge(b.lo)}` : `${edge(b.lo)} to ${edge(b.hi)}` })),
+      markers: [
+        { at: at(a.total.p50), label: "p50 " + secs(a.total.p50) },
+        { at: at(a.total.p90), label: "p90 " + secs(a.total.p90) },
+      ],
+      unit: ["request", "requests"],
+      empty: "No runs in " + RANGE_NAME[state.range],
+    });
+    $("dist-sub").textContent = a.n ? `${compact(a.n)} runs, queue time included` : "";
+    renderPhases();
+
+    C.chart("c-lat", {
+      kind: "range",
+      height: 230,
+      times: a.series.map((p) => p.t),
+      series: [
+        { name: "p50", color: S(1), values: a.series.map((p) => p.p50) },
+        { name: "p90", color: css("--series-1-soft"), values: a.series.map((p) => p.p90) },
+      ],
+      fmt: secs,
+      tick: (v) => (v < 1000 ? compact(v) + " ms" : compact(v / 1000) + " s"),
+      empty: "No runs in " + RANGE_NAME[state.range],
+    });
+
+    const t = $("routes");
+    t.textContent = "";
+    if (!a.routes.length) return;
+    const head = el("tr");
+    for (const [h, cls] of [["Request", ""], ["Runs", "num"], ["p50", "num"], ["p90", "num"], ["p50 to p90", "range"]]) head.append(el("th", cls, h));
+    const thead = el("thead");
+    thead.append(head);
+    const tbody = el("tbody");
+    const max = Math.max(...a.routes.map((r) => r.p90 ?? 0), 1);
+    for (const r of a.routes) {
+      const tr = el("tr");
+      const bar = el("div", "rng");
+      const p90 = el("i", "p90"), p50 = el("i", "p50");
+      p90.style.width = ((r.p90 ?? 0) / max) * 100 + "%";
+      p50.style.width = ((r.p50 ?? 0) / max) * 100 + "%";
+      bar.append(p90, p50);
+      bar.title = `${label(r.route)}: p50 ${secs(r.p50)}, p90 ${secs(r.p90)}`;
+      const cell = el("td", "range");
+      cell.append(bar);
+      tr.append(el("td", null, label(r.route)), el("td", "num", compact(r.n)), el("td", "num", secs(r.p50)), el("td", "num", secs(r.p90)), cell);
+      tbody.append(tr);
+    }
+    t.append(thead, tbody);
+  }
+
+  // ---------------------------------------------------------------- inside a run
+  // Spans come from the server (runSpans in src/gateway.ts): queue, model responses,
+  // bursts of tool calls, and marks such as the commit. Three inks: grey for waiting
+  // in the queue, blue for the model, the text colour for tools.
+  const SPAN_COLOR = { queue: () => css("--deemph"), model: () => S(1), calls: () => css("--text-primary") };
+  const callText = (c) => (TOOL[c.name] ?? (() => c.name))(c);
+  function spanLabel(s) {
+    if (s.k === "queue") return "Queue";
+    if (s.k === "model") return "Model " + (s.n ?? "");
+    if (s.k === "calls") return `${s.calls.length} tool call${s.calls.length === 1 ? "" : "s"}`;
+    return s.what;
+  }
+  function spanTip(s, e, node) {
+    const r = node.getBoundingClientRect();
+    const rows = s.k === "calls" ? [{ value: ms(s.exec), name: "running the tools" }, ...s.calls.map((c) => ({ value: ms(c.ms), name: callText(c) + (c.err ? " (failed)" : "") }))] : s.k === "mark" ? [] : [{ value: secs(s.ms), name: s.open ? "so far" : "" }];
+    C.showTip(e?.clientX ?? r.left + r.width / 2, e?.clientY ?? r.top - 30, `${spanLabel(s)} · +${secs(s.at)}${s.k === "mark" ? "" : " · " + secs(s.ms)}`, rows);
+  }
+
+  // A run as one thin bar: where its time went, in order. `share` scales its length
+  // against the longest run shown, so the bars in a list compare.
+  function strip(spans, share = 1) {
+    const box = el("div", "strip");
+    box.style.width = `min(${Math.max(0.02, share) * 100}%, ${Math.round(Math.max(0.02, share) * 520)}px)`;
+    for (const s of spans) {
+      if (s.k === "mark" || !(s.ms > 0)) continue;
+      const seg = el("span");
+      seg.style.flex = `${s.ms} 0 0`;
+      seg.style.background = SPAN_COLOR[s.k]();
+      seg.addEventListener("pointermove", (e) => spanTip(s, e, seg));
+      seg.addEventListener("pointerleave", C.hideTip);
+      box.append(seg);
+    }
+    return box;
+  }
+
+  // A run span by span: one row each, bars on a shared time axis.
+  function waterfall(spans, totalMs) {
+    const total = Math.max(1, totalMs);
+    const x = (v) => (v / total) * 100 + "%";
+    const rows = [];
+    for (const s of spans) {
+      const row = el("div", "wf-row k-" + s.k);
+      const track = el("div", "wf-track");
+      const bar = el("i");
+      bar.style.left = x(Math.min(s.at, total));
+      if (s.k !== "mark") {
+        bar.style.width = x(s.ms);
+        bar.style.background = SPAN_COLOR[s.k]();
+      }
+      track.append(bar);
+      const name = el("span", "wf-name", spanLabel(s));
+      if (s.k === "calls") name.append(el("span", "wf-what", s.calls.map(callText).join(", ")));
+      row.append(name, track, el("span", "wf-ms", s.k === "mark" ? "" : secs(s.ms)));
+      row.tabIndex = 0;
+      row.addEventListener("pointermove", (e) => spanTip(s, e, row));
+      row.addEventListener("pointerleave", C.hideTip);
+      row.addEventListener("focus", () => spanTip(s, null, row));
+      row.addEventListener("blur", C.hideTip);
+      rows.push(row);
+    }
+    const axis = el("div", "wf-row wf-axis");
+    const ticks = el("div", "wf-track");
+    const step = [250, 500, 1000, 2000, 5000, 10000, 30000].find((v) => total / v <= 6) ?? 60000;
+    for (let v = 0; v <= total; v += step) {
+      const t = el("span", null, !v ? "0" : v % 1000 ? secs(v) : v / 1000 + " s");
+      t.style.left = x(v);
+      ticks.append(t);
+    }
+    axis.append(el("span"), ticks, el("span"));
+    rows.push(axis);
+    return rows;
+  }
+
+  function renderPhases() {
+    const a = state.agent, p = a?.phases;
+    const stats = $("phase-stats");
+    stats.textContent = "";
+    const has = p && p.runs > 0;
+    $("run-sub").textContent = has ? `mean of ${compact(p.runs)} run${p.runs === 1 ? "" : "s"}` : "";
+    const total = has ? p.queue + p.model + p.calls : 0;
+    stats.append(
+      stat("Model", has ? secs(p.model) : "–", has ? `${pct(p.model / total)} · ${p.responses.toFixed(1)} responses` : ""),
+      stat("Tool calls", has ? secs(p.calls) : "–", has ? `${pct(p.calls / total)} · ${p.tool_calls.toFixed(1)} calls` : ""),
+      stat("Tools running", has ? ms(p.exec) : "–", has ? "inside those calls" : ""),
+      stat("Queue", has ? ms(p.queue) : "–", has ? pct(p.queue / total) : ""),
+    );
+    C.segbar(
+      "c-phases",
+      [
+        { name: "Queue", color: css("--deemph"), value: has ? p.queue : 0 },
+        { name: "Model", color: S(1), value: has ? p.model : 0 },
+        { name: "Tool calls", color: css("--text-primary"), value: has ? p.calls : 0 },
+      ],
+      secs,
+    );
+
+    // one run, span by span
+    const runs = a?.recent ?? [];
+    state.runIx = Math.max(0, Math.min(runs.length - 1, state.runIx));
+    const run = runs[state.runIx];
+    $("wf-prev").disabled = state.runIx <= 0;
+    $("wf-next").disabled = state.runIx >= runs.length - 1;
+    const wf = $("wf");
+    wf.textContent = "";
+    $("wf-title").textContent = run ? `${label(run.route)} · ${secs(run.total_ms)} · ${ago(run.created_at)}` : "";
+    if (!run) wf.append(el("p", "empty-note", "No runs in " + RANGE_NAME[state.range]));
+    else wf.append(...waterfall(run.spans, run.total_ms));
+
+    const tt = $("tools");
+    tt.textContent = "";
+    if (a?.tools?.length) {
+      const head = el("tr");
+      for (const [h, cls] of [["Tool", ""], ["Calls", "num"], ["Mean", "num"], ["Max", "num"]]) head.append(el("th", cls, h));
+      const thead = el("thead");
+      thead.append(head);
+      const tbody = el("tbody");
+      const sub = (v) => (v < 1 ? v.toFixed(1) + " ms" : ms(v));
+      for (const t of a.tools) {
+        const tr = el("tr");
+        tr.append(el("td", "mono", t.name), el("td", "num", compact(t.calls)), el("td", "num", sub(t.avg_ms)), el("td", "num", sub(t.max_ms)));
+        tbody.append(tr);
+      }
+      tt.append(thead, tbody);
+    }
+  }
+
+  // ---------------------------------------------------------------- requests, the pool, the machine
+  function render() {
+    const pts = state.points;
+    const step = state.step;
+    const times = pts.map((p) => p.t);
+    const rate = (p, keys) => sum(p, keys) / (p.span || step);
+
+    // totals over the selected range
+    const tot = {};
+    for (const p of pts) for (const [k, v] of Object.entries(p.req)) tot[k] = (tot[k] || 0) + v;
+    const apiN = API.reduce((a, k) => a + (tot[k] || 0), 0);
+    const noModel = NO_MODEL.reduce((a, k) => a + (tot[k] || 0), 0);
+    const spanS = pts.reduce((a, p) => a + (p.span || step), 0) || 1;
+    const allN = Object.entries(tot).reduce((a, [k, v]) => a + (k === "poll" ? 0 : v), 0);
+    const runs = pts.reduce((a, p) => a + p.agent.runs, 0);
+    const cost = pts.reduce((a, p) => a + p.agent.cost, 0);
+    const stats = $("stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Requests", compact(allN), `${compact(allN / spanS)}/s`),
+      stat("No model needed", apiN ? pct(noModel / apiN) : "–", apiN ? `${compact(noModel)} of ${compact(apiN)} API calls` : ""),
+      stat("Model runs", compact(runs), runs ? "incl. ops checks" : ""),
+      stat("Model spend", usd(cost), runs ? `${usd(cost / runs)} a run` : ""),
+    );
+    C.segbar("c-share", TIERS.map((t) => ({ name: t.name, color: S(t.slot), value: t.of.reduce((a, k) => a + (tot[k] || 0), 0) })), (v) => compact(v) + " requests");
+    C.chart("c-tiers", {
+      kind: "area",
+      times,
+      series: TIERS.map((t) => ({ name: t.name, color: S(t.slot), values: pts.map((p) => rate(p, t.of)) })),
+      fmt: (v) => compact(v) + "/s",
+      tipExtra: (i) => {
+        const p = pts[i];
+        const x = (p.req.limited || 0) + (p.req.blocked || 0) + (p.req.shed || 0) + (p.req.error || 0);
+        return x ? [{ color: css("--critical"), name: "Turned away or failed", value: compact(x / (p.span || step)) + "/s" }] : [];
+      },
+      empty: "No requests in " + RANGE_NAME[state.range],
+    });
+
+    // right now: the last 5 s (live) or the last point (longer ranges)
+    const recent = state.range <= 300 ? pts.slice(-5) : pts.slice(-1);
+    const span = recent.reduce((a, p) => a + (p.span || step), 0) || 1;
+    const r = (keys) => recent.reduce((a, p) => a + sum(p, keys), 0) / span;
+    const lastOf = (k) => [...pts].reverse().find((p) => p[k]);
+    const lastQ = lastOf("queue"), lastN = lastOf("nginx"), lastE = lastOf("edge"), lastH = lastOf("host");
+    const all = r(Object.keys(Object.assign({}, ...recent.map((p) => p.req))).filter((k) => k !== "poll"));
+    const busy = lastQ ? lastQ.queue.running : 0;
+    const stages = [
+      { k: "Incoming", v: compact(all) + "/s", d: r(["limited", "blocked", "shed"]) ? `${compact(r(["limited", "blocked", "shed"]))}/s turned away` : "" },
+      { k: "nginx", v: lastN ? String(lastN.nginx.active) : "–", d: lastN ? "connections" : "" },
+      { k: "Edge cache", sw: S(2), v: compact(r(["edge"])) + "/s", d: "" },
+      { k: "Frontend server", sw: S(3), v: compact(r(["bff"])) + "/s", d: "" },
+      { k: "Gateway cache", sw: S(4), v: compact(r(["cache", "handler"])) + "/s", d: "" },
+      { k: "Agents", sw: S(1), v: lastQ ? `${busy} / ${lastQ.queue.concurrency}` : "–", d: lastQ ? `${lastQ.queue.queued} queued` : "" },
+    ];
+    const pipe = $("pipe");
+    pipe.textContent = "";
+    for (const s of stages) {
+      const li = el("li");
+      const k = el("div", "k");
+      if (s.sw) {
+        const sw = el("span", "sw");
+        sw.style.background = s.sw;
+        k.append(sw);
+      }
+      k.append(document.createTextNode(s.k));
+      li.append(k, el("div", "v", s.v), el("div", "d", s.d));
+      pipe.append(li);
+    }
+
+    // the machine
+    const grouped = pts.some((p) => (p.span || step) > 1);
+    const gb = (mb) => (mb == null ? "–" : (mb / 1024).toFixed(mb < 10240 ? 1 : 0) + " GB");
+    C.chart("c-cpu", {
+      kind: "lines",
+      height: 180,
+      ymax: 100,
+      times,
+      series: [
+        { name: "Mean", color: S(1), values: pts.map((p) => p.host?.cpu ?? null) },
+        ...(grouped ? [{ name: "Peak second", color: css("--series-1-soft"), thin: true, values: pts.map((p) => p.host?.cpu_peak ?? null) }] : []),
+      ],
+      fmt: (v) => (v < 10 ? v.toFixed(1) : Math.round(v)) + "%",
+      tick: (v) => v + "%",
+      empty: "Nothing recorded in this range",
+    });
+    C.chart("c-mem", {
+      kind: "lines",
+      height: 180,
+      ymax: lastH ? lastH.host.mem_total_mb : undefined,
+      times,
+      series: [
+        { name: "In use", color: S(1), values: pts.map((p) => p.host?.mem_used_mb ?? null) },
+        { name: "Installed", color: css("--deemph"), ref: true, values: pts.map((p) => p.host?.mem_total_mb ?? null) },
+      ],
+      fmt: gb,
+      tick: (v) => (v / 1024).toFixed(0) + " GB",
+      empty: "Nothing recorded in this range",
+    });
+    $("cpu-now").textContent = lastH ? `${lastH.host.cpu < 10 ? lastH.host.cpu.toFixed(1) : Math.round(lastH.host.cpu)}% now` : "";
+    $("cpu-sub").textContent = lastH ? `${lastH.host.cores} cores · load ${lastH.host.load1}` : "";
+    $("mem-now").textContent = lastH ? `${gb(lastH.host.mem_used_mb)} of ${gb(lastH.host.mem_total_mb)}` : "";
+    $("mem-sub").textContent = lastH ? pct(lastH.host.mem_used_mb / lastH.host.mem_total_mb) : "";
+
+    C.chart("c-pool", {
+      kind: "lines",
+      height: 180,
+      times,
+      series: [
+        { name: "Running", color: S(1), values: pts.map((p) => p.queue?.running ?? null) },
+        { name: "Queued", color: S(2), values: pts.map((p) => p.queue?.queued ?? null) },
+        { name: "Slots", color: css("--deemph"), ref: true, values: pts.map((p) => p.queue?.concurrency ?? null) },
+      ],
+      fmt: (v) => compact(v),
+      empty: "No agent activity in " + RANGE_NAME[state.range],
+    });
+    const models = new Map();
+    for (const p of pts) for (const [m, c] of Object.entries(p.agent.by_model)) models.set(m, (models.get(m) || 0) + c);
+    const names = [...models.keys()].sort().slice(0, 4);
+    const cs = names.map((n, i) => ({ name: n.replace(/^claude-/, ""), color: S(i + 1), values: pts.map((p) => p.agent.by_model[n] ?? 0) }));
+    if (models.size > 4) cs.push({ name: "Other", color: css("--deemph"), values: pts.map((p) => Object.entries(p.agent.by_model).reduce((a, [k, v]) => a + (names.includes(k) ? 0 : v), 0)) });
+    C.chart("c-cost", { kind: "columns", height: 180, times, series: cs.length ? cs : [{ name: "Spend", color: S(1), values: pts.map(() => 0) }], fmt: usd, tick: usd, empty: "No model spend in " + RANGE_NAME[state.range] });
+  }
+
+  // ---------------------------------------------------------------- the feed
+  function stepsLine(it, live) {
+    const out = [];
+    let notes = 0;
+    const flush = () => {
+      if (notes) out.push(notes === 1 ? "thought" : `thought ×${notes}`);
+      notes = 0;
+    };
+    for (const s of it.steps ?? []) {
+      if (s.k === "note") {
+        notes++;
+        continue;
+      }
+      flush();
+      if (s.k === "tool") out.push((TOOL[s.name] ?? (() => s.name))(s) + (s.err ? " (failed)" : ""));
+      else if (s.k === "commit") out.push(`saved ${s.n} change${s.n === 1 ? "" : "s"}`);
+      else if (s.k === "conflict") out.push("data changed underneath, ran again");
+      else if (s.k === "retry") out.push("retried");
+      else if (s.k === "error") out.push("failed");
+      else if (s.k === "attempt" && s.n > 1) out.push("attempt " + s.n);
+    }
+    flush();
+    if (live) out.push(it.state === "queued" ? "queued" : "working");
+    if (!out.length) out.push("no tools");
+    return out.join("  →  ");
+  }
+
+  function metaLine(it) {
+    const parts = [];
+    const m = it.models && Object.keys(it.models).length ? Object.entries(it.models).map(([k, c]) => k.replace(/^claude-/, "") + (c ? " " + usd(c) : "")).join(" + ") : it.model ? it.model.replace(/^claude-/, "") : "";
+    if (m) parts.push(m);
+    if (it.turns) parts.push(it.turns + (it.turns === 1 ? " turn" : " turns"));
+    if (it.run_ms != null) parts.push(secs(it.run_ms) + (it.state === "running" ? " so far" : ""));
+    if (it.queue_ms > 500) parts.push("waited " + secs(it.queue_ms));
+    if (it.cost_usd && !(it.models && Object.keys(it.models).length)) parts.push(usd(it.cost_usd));
+    if (it.warm != null && it.state !== "running") parts.push(it.warm ? "warm start" : "cold start");
+    return parts.join(" · ");
+  }
+
+  function pre(title, value) {
+    const d = el("div");
+    d.append(el("h4", null, title), el("pre", null, typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+    return d;
+  }
+  const maybeJSON = (s) => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s;
+    }
+  };
+  function traceView(it) {
+    const box = el("div", "trace");
+    const { access, ...request } = it.request ?? {};
+    box.append(pre("Request", { method: request.method, path: request.path, query: request.query, body: maybeJSON(request.body), user: request.user, received_at: request.received_at }));
+    if (access) box.append(pre("Access context the agent was given", access));
+    for (const s of it.trace ?? []) {
+      if (s.kind === "tool") box.append(pre(`Tool ${s.name}${s.error ? " (error)" : ""} · ${ms(s.ms)}`, `args:   ${s.args}\nresult: ${s.result}`));
+      else if (s.kind === "note") box.append(pre("Agent's note", s.text));
+      else if (s.kind === "commit") box.append(pre("Saved", s.writes.join("\n")));
+      else if (s.kind === "conflict") box.append(pre("Write conflict", s.key));
+      else if (s.kind === "retry" || s.kind === "error") box.append(pre(s.kind === "retry" ? "Retry" : "Error", s.reason ?? s.message ?? ""));
+    }
+    if (it.response) box.append(pre(`Response ${it.response.status}`, maybeJSON(it.response.body)));
+    if (it.error) box.append(pre("Error", it.error));
+    return box;
+  }
+
+  // The run list: one line per run, newest first, at most 200 of however many are on
+  // record. A row opens in place to show the run's detail, fetched when first opened.
+  const KIND_NOUN = { http: ["request", "requests"], ops: ["ops check", "ops checks"], all: ["run", "runs"] };
+  const details = new Map(); // ref -> the opened detail cell (kept across refreshes)
+  let feedSig = "";
+  const sameDay = (t) => new Date(t).toDateString() === new Date().toDateString();
+  const clock = (t) => (sameDay(t) ? "" : new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " ") + new Date(t).toLocaleTimeString(undefined, { hour12: false });
+  const spanTotal = (it) => (it.spans ?? []).reduce((a, x) => a + (x.ms || 0), 0);
+
+  function detailView(it) {
+    const box = el("div", "rd");
+    const facts = el("dl", "rd-facts");
+    const add = (k, v) => v != null && v !== "" && facts.append(el("dt", null, k), el("dd", null, String(v)));
+    const live = it.state === "queued" || it.state === "running";
+    add("Model", it.models && Object.keys(it.models).length ? Object.entries(it.models).map(([m, c]) => m.replace(/^claude-/, "") + (c ? " " + usd(c) : "")).join(" + ") : it.model?.replace(/^claude-/, ""));
+    add("Start", it.warm == null ? null : it.warm ? "warm" : "cold");
+    add("Queued", secs(it.queue_ms));
+    add("Ran", it.run_ms != null ? secs(it.run_ms) + (it.state === "running" ? " so far" : "") : null);
+    add("Tokens", it.input_tokens != null ? `${compact(it.input_tokens)} in · ${compact(it.output_tokens ?? 0)} out · ${compact(it.cache_read_tokens ?? 0)} cached` : null);
+    add("Attempts", it.attempts > 1 ? it.attempts : null);
+    add("Steps", stepsLine(it, live));
+    box.append(facts);
+    if (it.spans?.length) {
+      const wf = el("div", "wf");
+      wf.append(...waterfall(it.spans, Math.max(1, it.queue_ms + (it.run_ms ?? 0))));
+      box.append(wf);
+    }
+    if (it.request || it.trace) box.append(traceView(it));
+    return box;
+  }
+
+  async function openRun(ref, cell) {
+    try {
+      const d = await getJSON("/_ia/info/run?ref=" + ref);
+      cell.replaceChildren(detailView(d.run));
+    } catch {
+      cell.replaceChildren(el("p", "empty-note", "This run is no longer on record."));
+    }
+  }
+
+  function renderFeed() {
+    const items = state.feed;
+    const noun = KIND_NOUN[state.feedFilter];
+    $("feed-count").textContent = state.feedTotal == null ? "" : `${state.feedTotal.toLocaleString()} ${state.feedTotal === 1 ? noun[0] : noun[1]}` + (state.feedTotal > items.length ? ` · newest ${items.length} shown` : "");
+
+    const w = $("working");
+    w.textContent = "";
+    const running = items.filter((it) => it.state === "running" || it.state === "queued");
+    if (!running.length) w.append(el("li", "empty", "No agent running."));
+    for (const it of running.slice(0, 8)) {
+      const li = el("li", "t-run");
+      li.append(el("span", "dot"), el("span", null, label(it.route)), el("span", "sub", [it.state === "running" ? "working" : "queued", it.run_ms != null ? secs(it.run_ms) : ""].filter(Boolean).join(" · ")));
+      w.append(li);
+    }
+
+    // Rebuild only when something a row shows has changed: an open row and the scroll
+    // position survive the 3-second refresh.
+    const sig = state.feedFilter + "|" + items.map((it) => it.ref + it.state + (it.state === "running" ? Math.floor((it.run_ms ?? 0) / 1000) : "")).join(",");
+    if (sig === feedSig) return;
+    feedSig = sig;
+    const body = $("feed");
+    body.textContent = "";
+    $("feed-empty").hidden = items.length > 0;
+    $("feed-wrap").hidden = !items.length;
+    const longest = Math.max(1, ...items.map(spanTotal));
+    for (const it of items) {
+      const [tone, text] = outcome(it);
+      const tr = el("tr", "run t-" + (tone || "idle") + (!state.firstFeed && !state.seen.has(it.ref) ? " new" : ""));
+      state.seen.add(it.ref);
+      const first = el("td", "c-dot");
+      first.append(el("span", "dot"));
+      const time = el("td", "c-time", clock(it.created_at));
+      time.title = ago(it.created_at);
+      const line = el("td", "c-strip");
+      if (it.spans?.length) line.append(strip(it.spans, spanTotal(it) / longest));
+      const total = it.run_ms != null ? it.queue_ms + it.run_ms : null;
+      tr.append(first, time, el("td", "c-what", label(it.route)), el("td", "c-num", text), el("td", "c-num", total != null ? secs(total) : "–"), el("td", "c-num", it.turns ?? "–"), el("td", "c-num", it.cost_usd ? usd(it.cost_usd) : "–"), line, el("td", "c-open"));
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      const detail = el("tr", "run-detail-row");
+      const cell = details.get(it.ref) ?? el("td");
+      cell.colSpan = 9;
+      detail.append(cell);
+      const set = (open) => {
+        tr.setAttribute("aria-expanded", String(open));
+        detail.hidden = !open;
+        if (!open) return state.open.delete(it.ref);
+        state.open.add(it.ref);
+        if (!details.has(it.ref)) {
+          details.set(it.ref, cell);
+          cell.append(el("p", "empty-note", "Loading"));
+          openRun(it.ref, cell);
+        }
+      };
+      set(state.open.has(it.ref));
+      const toggle = () => set(detail.hidden);
+      tr.addEventListener("click", toggle);
+      tr.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()));
+      body.append(tr, detail);
+    }
+    for (const ref of [...details.keys()]) if (!items.some((it) => it.ref === ref)) details.delete(ref), state.open.delete(ref);
+    state.firstFeed = false;
+  }
+
+  // ---------------------------------------------------------------- visitors
+  const TRAFFIC_LISTS = [
+    ["paths", "Pages"],
+    ["referrers", "Came from"],
+    ["browsers", "Browsers"],
+    ["systems", "Operating systems"],
+    ["devices", "Devices"],
+  ];
+  function renderTraffic() {
+    const t = state.overview?.traffic;
+    $("traffic").hidden = !t;
+    if (!t) return;
+    const w = state.range <= 86_400 ? t.day : state.range <= 604_800 ? t.week : t.month;
+    $("traffic-sub").textContent = w.hours === 24 ? "24 hours" : w.hours === 168 ? "7 days" : "30 days";
+    const totals = $("traffic-totals");
+    totals.textContent = "";
+    totals.append(stat("Page views", compact(w.totals.page_views ?? 0)), stat("Visitors", compact(w.totals.visitors ?? 0)), stat("Sessions", compact(w.totals.sessions ?? 0)));
+    const lists = $("traffic-lists");
+    lists.textContent = "";
+    for (const [key, title] of TRAFFIC_LISTS) {
+      const rows = w[key] ?? [];
+      const box = el("div", "tlist");
+      box.append(el("h3", null, title));
+      if (!rows.length) box.append(el("p", "empty-note", "None"));
+      const max = Math.max(1, ...rows.map((r) => r.page_views));
+      const ol = el("ol");
+      for (const r of rows) {
+        const li = el("li");
+        li.title = `${r.name}: ${r.page_views} page view${r.page_views === 1 ? "" : "s"}, ${r.visitors} visitor${r.visitors === 1 ? "" : "s"}`;
+        const track = el("span", "tbar");
+        const fill = el("span", "tfill");
+        fill.style.width = Math.max(2, (r.page_views / max) * 100) + "%";
+        track.append(fill);
+        li.append(el("span", "tname", r.name), track, el("span", "tval", compact(r.page_views)));
+        ol.append(li);
+      }
+      if (rows.length) box.append(ol);
+      lists.append(box);
+    }
+  }
+
+  // ---------------------------------------------------------------- models, safeguards, ops
+  const OPS_SHORT = 4;
+  function renderOverview() {
+    const o = state.overview;
+    if (!o) return;
+    renderTraffic();
+    const md = o.models.default;
+    const kv = $("models");
+    kv.textContent = "";
+    const add = (k, v) => kv.append(el("dt", null, k), el("dd", null, v));
+    const short = (m) => (m ? m.replace(/^claude-/, "") : "none");
+    add("Request model", `${short(md.model)}, ${md.effort} effort`);
+    add("Advisor", short(md.advisor_model));
+    add("Fallback", short(md.fallback_model));
+    add("Ops model", `${short(o.models.ops.model)}, ${o.models.ops.effort} effort`);
+    add("Agent pool", `${o.concurrency} slots${o.worker_alive ? "" : " · worker down"}`);
+    add("Edge cache", !o.edge.enabled ? "off" : o.edge.synced ? `synced, ${o.edge.routes} paths` : "short TTL");
+    add("Blocked now", String(o.restricted_now));
+    add("Escalated, 24 h", String(o.escalations_24h));
+    if (o.database) add("Database", o.database.tables.map((t) => `${t.name} ${compact(t.rows)}`).join(" · ") + ` · schema v${o.database.migrations}`);
+    add("Agent jobs, 24 h", compact(o.jobs_24h));
+
+    const ops = $("ops");
+    ops.textContent = "";
+    if (!o.events.length) ops.append(el("li", "empty-note", "No checks yet."));
+    for (const e of state.opsAll ? o.events : o.events.slice(0, OPS_SHORT)) {
+      const d = e.data ?? {};
+      let tone, text;
+      if (e.kind === "ops.check") [tone, text] = [d.healthy ? "good" : "warn", (d.summary ?? "") + (d.actions?.length ? " Actions: " + d.actions.join("; ") : "")];
+      else if (e.kind === "knob.changed") [tone, text] = ["warn", `Changed ${d.name}: ${d.from} → ${d.to}. ${d.reason ?? ""}`];
+      else [tone, text] = ["idle", e.kind.replace(/[._]/g, " ")];
+      const li = el("li", "t-" + tone);
+      li.append(el("span", "dot"), el("span", "when", ago(e.at)), el("span", null, text));
+      ops.append(li);
+    }
+    const more = $("ops-more");
+    more.hidden = o.events.length <= OPS_SHORT;
+    more.textContent = state.opsAll ? "Show fewer" : `Show all ${o.events.length}`;
+  }
+
+  // ---------------------------------------------------------------- data
+  // A token in the URL (?token=...) is passed once; the gateway turns it into a cookie.
+  let token = new URLSearchParams(location.search).get("token");
+  if (token) history.replaceState(null, "", location.pathname);
+  async function getJSON(url) {
+    const u = token ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : url;
+    const r = await fetch(u, { credentials: "same-origin", headers: { accept: "application/json" } });
+    token = null;
+    if (!r.ok) throw new Error(url + " " + r.status);
+    const j = await r.json();
+    if (j.admin !== state.admin) {
+      state.admin = !!j.admin;
+      $("admin-badge").hidden = !state.admin;
+    }
+    return j;
+  }
+
+  const setLive = (live, text) => {
+    $("live").classList.toggle("on", live);
+    $("live-text").textContent = text;
+  };
+
+  async function loadSeries() {
+    try {
+      const d = await getJSON("/_ia/info/series?range=" + state.range + (state.range <= 300 ? "&step=1" : ""));
+      state.points = d.points;
+      state.step = d.step;
+      render();
+      if (state.range > 300) setLive(true, new Date().toLocaleTimeString());
+    } catch {
+      setLive(false, "Offline");
+    }
+  }
+  async function loadAgent() {
+    try {
+      state.agent = await getJSON("/_ia/info/agent?range=" + state.range);
+      renderAgent();
+    } catch {}
+  }
+  async function loadFeed() {
+    try {
+      const kind = state.feedFilter;
+      const d = await getJSON("/_ia/info/feed?kind=" + kind);
+      if (kind !== state.feedFilter) return; // the filter changed while this was loading
+      state.feed = d.items;
+      state.feedTotal = d.total;
+      renderFeed();
+    } catch {}
+  }
+  async function loadOverview() {
+    try {
+      state.overview = await getJSON("/_ia/info/overview");
+      renderOverview();
+    } catch {}
+  }
+
+  function stream(live) {
+    state.es?.close();
+    state.es = null;
+    if (!live) return;
+    const es = new EventSource("/_ia/info/stream");
+    let queued = false;
+    es.onopen = () => setLive(true, "Live");
+    es.onmessage = (ev) => {
+      state.points.push(JSON.parse(ev.data));
+      const from = Date.now() - state.range * 1000;
+      while (state.points.length && state.points[0].t < from) state.points.shift();
+      if (!queued) {
+        queued = true;
+        requestAnimationFrame(() => ((queued = false), render()));
+      }
+    };
+    es.onerror = () => setLive(false, "Reconnecting");
+    state.es = es;
+  }
+
+  async function setRange(r) {
+    state.range = r;
+    for (const b of $("ranges").querySelectorAll("button")) b.setAttribute("aria-checked", String(Number(b.dataset.range) === r));
+    for (const t of state.timers) clearInterval(t);
+    state.timers = [];
+    $("main").classList.add("loading"); // keep the frame: the old render stays, dimmed, until the new one lands
+    renderTraffic();
+    await Promise.all([loadSeries(), loadAgent()]);
+    $("main").classList.remove("loading");
+    stream(r <= 300);
+    const visible = (f) => () => !document.hidden && f();
+    if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000));
+  }
+
+  for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
+  for (const b of $("feed-filter").querySelectorAll("button"))
+    b.addEventListener("click", () => {
+      state.feedFilter = b.dataset.f;
+      for (const x of $("feed-filter").querySelectorAll("button")) x.setAttribute("aria-checked", String(x === b));
+      state.firstFeed = true;
+      loadFeed();
+    });
+  $("wf-prev").addEventListener("click", () => (state.runIx--, renderPhases()));
+  $("wf-next").addEventListener("click", () => (state.runIx++, renderPhases()));
+  $("ops-more").addEventListener("click", () => ((state.opsAll = !state.opsAll), renderOverview()));
+  let rz;
+  addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent()), 150))));
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent()));
+
+  loadOverview();
+  loadFeed();
+  setRange(state.range);
+})();

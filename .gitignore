@@ -1,0 +1,48 @@
+# Dependencies (restored with `npm ci` from package-lock.json)
+node_modules/
+
+# Runtime data: SQLite queue/state (src/db.ts), default IA_DATA_DIR
+.data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.duckdb
+*.duckdb.wal
+
+# Secrets / local env (deploy/env.example is the committed template)
+.env
+.env.*
+!.env.example
+env
+!deploy/env.example
+*.pem
+*.key
+
+# Build / tooling output (the app runs .ts directly; these shouldn't appear)
+dist/
+build/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+
+# Logs and npm debris
+*.log
+npm-debug.log*
+.npm/
+
+# Claude Code local settings (shared .claude/settings.json stays tracked)
+.claude/settings.local.json
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Precompressed static copies (setup.sh writes them for nginx gzip_static)
+site/public/*.gz
+site/public/**/*.gz

@@ -1,0 +1,24 @@
+{
+  "name": "Too Online",
+  "max_turns": 8,
+  "routes": [
+    {
+      "match": "POST /api/quiz/answer",
+      "priority": 2,
+      "sync_wait_ms": 30000,
+      "max_turns": 6,
+      "spares": 4
+    },
+    {
+      "match": "POST /api/register",
+      "priority": 3,
+      "sync_wait_ms": 30000
+    },
+    {
+      "match": "* /api/*",
+      "priority": 5
+    }
+  ],
+  "hidden_columns": ["users.password_hash"],
+  "egress": []
+}

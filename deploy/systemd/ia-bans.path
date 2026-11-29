@@ -1,0 +1,9 @@
+[Unit]
+Description=intelligent-app: watch the list of banned addresses
+
+[Path]
+PathChanged=/var/lib/intelligent-app/nginx-bans.list
+Unit=ia-bans.service
+
+[Install]
+WantedBy=multi-user.target

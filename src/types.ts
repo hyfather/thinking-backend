@@ -1,0 +1,70 @@
+// What the agent sees for one HTTP request. Only allowlisted headers are passed.
+export interface NormalizedRequest {
+  request_id: string; // unique, usable as a record id
+  received_at: string; // ISO timestamp
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  headers: Record<string, string>;
+  client: string; // salted hash of IP + user agent: stable per visitor, not reversible
+  // The logged-in user, from a session cookie the gateway verified (src/auth.ts); null = not logged in.
+  user?: { id: string; username: string } | null;
+  body: string | null;
+}
+
+// What the agent (or a compiled handler) returns.
+export interface HttpResponse {
+  status: number;
+  content_type: string;
+  body: string;
+  headers?: Record<string, string>;
+  // "public": the same for everyone, cacheable by nginx and the gateway for cache_ttl_s.
+  // "private": depends on the caller. "none": never cache.
+  cache?: "public" | "private" | "none";
+  cache_ttl_s?: number;
+}
+
+export type JobKind = "http" | "ops";
+export type JobState = "queued" | "running" | "done" | "failed";
+
+export interface JobRow {
+  id: string;
+  kind: JobKind;
+  state: JobState;
+  priority: number;
+  client: string;
+  route: string;
+  coalesce_key: string | null;
+  idem_key: string | null;
+  request: string;
+  response: string | null;
+  error: string | null;
+  attempts: number;
+  worker: string | null;
+  lease_until: number | null;
+  created_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  model: string | null;
+  warm: number | null;
+  turns: number | null;
+  cost_usd: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  trace: string | null;
+  model_usage: string | null;
+  sealed: string | null; // JSON SealedMap: values the agent may store but not read (src/auth.ts)
+}
+
+export interface RunStats {
+  model: string;
+  warm: boolean;
+  turns: number;
+  cost_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  // Every model the run used (main, advisor, fallback, helpers) with its share.
+  model_usage?: Record<string, { cost_usd: number; input_tokens: number; output_tokens: number }>;
+}

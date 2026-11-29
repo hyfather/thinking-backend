@@ -1,0 +1,345 @@
+import { existsSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Every setting comes from the environment (systemd loads /etc/intelligent-app/env).
+// The app's own behaviour (instructions, routes, egress allowlist) lives in site/.
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const PLATFORM_DIR = path.resolve(here, "..");
+
+const env = process.env;
+const num = (name: string, def: number) => {
+  const v = env[name];
+  if (v === undefined || v === "") return def;
+  const n = Number(v);
+  if (!Number.isFinite(n)) throw new Error(`${name} must be a number, got ${v}`);
+  return n;
+};
+const str = (name: string, def: string) => (env[name] === undefined || env[name] === "" ? def : env[name]!);
+const bool = (name: string, def: boolean) => {
+  const v = env[name];
+  if (v === undefined || v === "") return def;
+  return v === "1" || v === "true" || v === "on" || v === "yes";
+};
+
+// Claude Code processes are mostly idle (waiting on the API) and memory-bound,
+// so the default pool size comes from RAM, not CPU.
+function defaultConcurrency(): number {
+  const mb = os.totalmem() / 1024 / 1024;
+  return Math.max(1, Math.min(32, Math.floor((mb - 1024) / 400)));
+}
+
+export const config = {
+  dataDir: str("IA_DATA_DIR", path.join(PLATFORM_DIR, ".data")),
+  siteDir: str("IA_SITE_DIR", path.join(PLATFORM_DIR, "site")),
+
+  // gateway (the "backend for frontend")
+  host: str("IA_HOST", "127.0.0.1"),
+  port: num("IA_PORT", 8080),
+  maxBodyBytes: num("IA_MAX_BODY_BYTES", 64 * 1024),
+  syncWaitMs: num("IA_SYNC_WAIT_MS", 25_000), // hold the HTTP request open this long, then 202
+  maxQueue: num("IA_MAX_QUEUE", 500), // queued jobs before new work gets 503
+  maxQueuedPerClient: num("IA_MAX_QUEUED_PER_CLIENT", 8), // fairness: one client can't fill the queue
+  clientSalt: str("IA_CLIENT_SALT", "dev-salt"),
+  passHeaders: str("IA_PASS_HEADERS", "content-type,accept,accept-language,user-agent")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
+  trustProxy: bool("IA_TRUST_PROXY", true), // nginx sets X-Real-IP
+
+  // state-coherent edge cache (src/edge.ts + deploy/nginx/ia_edge.js)
+  edge: bool("IA_EDGE", true),
+  edgeSyncUrl: str("IA_EDGE_SYNC_URL", "http://127.0.0.1:8089/_ia_edge/sync"),
+  edgeTtlS: num("IA_EDGE_TTL_S", 86_400), // how long nginx keeps a coherent entry (it is dropped sooner when its data changes)
+
+  // observability (src/observe.ts)
+  obsUdpPort: num("IA_OBS_UDP_PORT", 5514), // nginx sends one JSON access-log line per request here (syslog over UDP); 0 = off
+  nginxStatusUrl: str("IA_NGINX_STATUS_URL", "http://127.0.0.1:8089/nginx_status"),
+  // Lets /_ia/dash be opened from outside the machine: visit /_ia/dash?token=<this> once.
+  adminToken: env.IA_ADMIN_TOKEN || "",
+  // Signs login cookies (src/auth.ts). Unset: derived from IA_CLIENT_SALT, which setup.sh makes random.
+  sessionSecret: env.IA_SESSION_SECRET || "",
+
+  // worker (the core agentic loop)
+  engine: str("IA_ENGINE", "claude") as "claude" | "mock",
+  concurrency: num("IA_CONCURRENCY", defaultConcurrency()),
+  maxConcurrency: num("IA_MAX_CONCURRENCY", Math.max(1, defaultConcurrency() * 2)),
+  // Pre-started Claude Code processes kept ready for the default request profile.
+  // -1 = half the concurrency. 0 disables (every request pays process start-up).
+  spares: num("IA_SPARES", -1),
+  jobTimeoutMs: num("IA_JOB_TIMEOUT_MS", 120_000),
+  // A running job's lease; the worker renews it every heartbeat (5 s), so it only
+  // lapses when the worker is gone. Jobs of a dead worker are re-queued after this.
+  leaseMs: num("IA_LEASE_MS", 30_000),
+  maxAttempts: num("IA_MAX_ATTEMPTS", 2),
+  pollMs: num("IA_POLL_MS", 25),
+  opsIntervalS: num("IA_OPS_INTERVAL_S", 300), // 0 disables the operations agent
+  // Finished jobs (with their traces) and the activity log are kept this long.
+  retainDays: num("IA_RETAIN_DAYS", 7),
+  ipBans: bool("IA_IP_BANS", true), // the operations agent may ban addresses at nginx (src/bans.ts)
+  banMaxHours: num("IA_BAN_MAX_HOURS", 168),
+  banNever: str("IA_BAN_NEVER", "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean), // your own addresses
+  traffic: bool("IA_TRAFFIC", true), // page-view log in traffic.duckdb (src/traffic.ts)
+  trafficRetainDays: num("IA_TRAFFIC_RETAIN_DAYS", 30),
+  maxBudgetUsdPerJob: num("IA_MAX_BUDGET_USD_PER_JOB", 0.5),
+  claudeExecutable: env.IA_CLAUDE_EXECUTABLE || undefined,
+
+  // integrations
+  supportWebhookUrl: env.IA_SUPPORT_WEBHOOK_URL || "",
+  handlersEnabled: bool("IA_HANDLERS", true),
+  handlerTimeoutMs: num("IA_HANDLER_TIMEOUT_MS", 50),
+};
+
+export type Config = typeof config;
+
+// ---------- site/app.json ----------
+
+export interface RouteConfig {
+  match: string; // "METHOD /path/prefix*" or "METHOD /exact"; METHOD may be *
+  model?: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  max_turns?: number;
+  priority?: number; // lower runs first
+  sync_wait_ms?: number;
+  shared?: boolean; // response does not depend on who asks: coalesce identical requests across clients
+  stale_ok?: boolean; // cache by TTL only, even if the state it read has changed since
+  spares?: number; // warm processes for this route's own model/effort (the default profile always has some)
+  advisor_model?: string | null; // from site/models.json
+  fallback_model?: string | null;
+}
+
+export interface AppConfig {
+  name: string;
+  model: string;
+  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  max_turns: number;
+  ops_model: string;
+  ops_effort: "low" | "medium" | "high" | "xhigh" | "max";
+  // From site/models.json (null/absent = off). See loadModels.
+  advisor_model?: string | null;
+  fallback_model?: string | null;
+  ops_advisor_model?: string | null;
+  ops_fallback_model?: string | null;
+  routes: RouteConfig[];
+  egress: { host: string; auth_env?: string; auth_header?: string }[];
+  // "table.column" the agent can write but never read back (password hashes). Its
+  // queries see NULL there; the app's own frontend-server code sees the real value.
+  hidden_columns?: string[];
+}
+
+export function loadApp(siteDir = config.siteDir): { app: AppConfig; instructions: string } {
+  const file = path.join(siteDir, "app.json");
+  let app: AppConfig;
+  try {
+    app = JSON.parse(readFileSync(file, "utf8")) as AppConfig;
+  } catch (e) {
+    throw new Error(`${file}: ${(e as Error).message}`);
+  }
+  // site/models.json fills in / overrides the model settings before validation,
+  // so app.json may leave them out entirely.
+  const modelsFile = env.IA_MODELS_FILE || path.join(siteDir, "models.json");
+  if (app && typeof app === "object" && Array.isArray(app.routes) && existsSync(modelsFile)) {
+    const mp = applyModels(app, modelsFile);
+    if (mp.length) throw new Error(`${modelsFile} is invalid:\n  - ${mp.join("\n  - ")}`);
+  }
+  if (app && typeof app === "object") {
+    app.effort ??= "low";
+    app.ops_effort ??= "medium";
+  }
+  const problems = validateApp(app);
+  if (problems.length) throw new Error(`${file} is invalid (model settings may also come from ${modelsFile}):\n  - ${problems.join("\n  - ")}`);
+  const instructions = readFileSync(path.join(siteDir, "APP.md"), "utf8");
+  if (!instructions.trim()) throw new Error(`${path.join(siteDir, "APP.md")} is empty`);
+  return { app, instructions };
+}
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+export function validateApp(app: AppConfig): string[] {
+  const p: string[] = [];
+  const isStr = (v: unknown) => typeof v === "string" && v.length > 0;
+  if (!app || typeof app !== "object") return ["must be a JSON object"];
+  if (!isStr(app.name)) p.push("name: required string");
+  if (!isStr(app.model)) p.push("model: required string (or default.model in models.json)");
+  if (!isStr(app.ops_model)) p.push("ops_model: required string (or ops.model in models.json)");
+  if (!EFFORTS.includes(app.effort)) p.push(`effort: one of ${EFFORTS.join(", ")}`);
+  if (!EFFORTS.includes(app.ops_effort)) p.push(`ops_effort: one of ${EFFORTS.join(", ")}`);
+  if (!Number.isInteger(app.max_turns) || app.max_turns < 1 || app.max_turns > 50) p.push("max_turns: integer 1..50");
+  if (!Array.isArray(app.routes)) p.push("routes: required array");
+  else
+    app.routes.forEach((r, i) => {
+      if (!/^(\*|GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) \/\S*$/.test(r?.match ?? "")) p.push(`routes[${i}].match: "METHOD /path" or "METHOD /prefix*"`);
+      if (r.effort !== undefined && !EFFORTS.includes(r.effort)) p.push(`routes[${i}].effort: one of ${EFFORTS.join(", ")}`);
+      if (r.max_turns !== undefined && (!Number.isInteger(r.max_turns) || r.max_turns < 1 || r.max_turns > app.max_turns))
+        p.push(`routes[${i}].max_turns: integer 1..max_turns (${app.max_turns})`);
+      if (r.priority !== undefined && !Number.isInteger(r.priority)) p.push(`routes[${i}].priority: integer`);
+      if (r.sync_wait_ms !== undefined && !(Number.isInteger(r.sync_wait_ms) && r.sync_wait_ms >= 0 && r.sync_wait_ms <= 60_000))
+        p.push(`routes[${i}].sync_wait_ms: integer 0..60000`);
+      if (r.spares !== undefined && !(Number.isInteger(r.spares) && r.spares >= 0 && r.spares <= 16)) p.push(`routes[${i}].spares: integer 0..16`);
+    });
+  if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");
+  if (app.hidden_columns !== undefined && !(Array.isArray(app.hidden_columns) && app.hidden_columns.every((c) => /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(c)))) {
+    p.push('hidden_columns: an array of "table.column"');
+  }
+  else
+    app.egress.forEach((e, i) => {
+      if (!/^[a-z0-9.-]+$/.test(e?.host ?? "")) p.push(`egress[${i}].host: a hostname like api.example.com`);
+    });
+  return p;
+}
+
+// ---------- site/models.json ----------
+//
+// Which models answer requests, in one place an operator can edit without
+// touching the app's routes. Everything here overrides the model fields of
+// app.json; anything left out keeps the app.json value.
+//
+//   {
+//     "default": { "model": "...", "effort": "low", "advisor_model": null, "fallback_model": null },
+//     "ops":     { "model": "...", "effort": "medium" },
+//     "routes":  { "GET /api/summary": { "effort": "medium" } }   // keys = app.json route "match"
+//   }
+//
+// default: every request (unless its route overrides it). ops: the scheduled
+// operations agent. routes: per-route overrides on top of default.
+// advisor_model turns on Claude Code's server-side advisor tool with that model
+// (it must be at least as capable as the main model; null = off).
+// fallback_model is used when the main model is overloaded or unavailable.
+// Comments (// and /* */) are allowed. Reload: sudo systemctl reload ia-worker.
+
+interface ModelBlock {
+  model?: string;
+  effort?: RouteConfig["effort"];
+  advisor_model?: string | null;
+  fallback_model?: string | null;
+}
+
+// JSON with // and /* */ comments and trailing commas.
+export function parseJsonc(text: string): unknown {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const start = i;
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+      out += text.slice(start, i + 1);
+    } else if (c === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      out += "\n";
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 1;
+    } else out += c;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
+}
+
+function checkBlock(b: unknown, where: string, p: string[]): ModelBlock {
+  if (b === undefined) return {};
+  if (!b || typeof b !== "object" || Array.isArray(b)) {
+    p.push(`${where}: must be an object`);
+    return {};
+  }
+  const blk = b as Record<string, unknown>;
+  for (const k of Object.keys(blk)) {
+    if (!["model", "effort", "advisor_model", "fallback_model"].includes(k)) p.push(`${where}.${k}: unknown setting (model, effort, advisor_model, fallback_model)`);
+  }
+  const optModel = (k: string) => {
+    const v = blk[k];
+    if (v !== undefined && v !== null && !(typeof v === "string" && /^[\w.:@/\[\]-]{3,200}$/.test(v))) p.push(`${where}.${k}: a model id string, or null`);
+  };
+  if (blk.model !== undefined && !(typeof blk.model === "string" && /^[\w.:@/\[\]-]{3,200}$/.test(blk.model))) p.push(`${where}.model: a model id string`);
+  if (blk.effort !== undefined && !EFFORTS.includes(blk.effort as string)) p.push(`${where}.effort: one of ${EFFORTS.join(", ")}`);
+  optModel("advisor_model");
+  optModel("fallback_model");
+  return blk as ModelBlock;
+}
+
+function applyModels(app: AppConfig, file: string): string[] {
+  const p: string[] = [];
+  let m: Record<string, unknown>;
+  try {
+    m = parseJsonc(readFileSync(file, "utf8")) as Record<string, unknown>;
+  } catch (e) {
+    return [`not valid JSON: ${(e as Error).message}`];
+  }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return ["must be a JSON object"];
+  for (const k of Object.keys(m)) if (!["default", "ops", "routes"].includes(k)) p.push(`${k}: unknown section (default, ops, routes)`);
+  const def = checkBlock(m.default, "default", p);
+  const ops = checkBlock(m.ops, "ops", p);
+  const routes = (m.routes ?? {}) as Record<string, unknown>;
+  if (typeof routes !== "object" || Array.isArray(routes)) p.push("routes: must be an object keyed by app.json route match");
+  const perRoute = new Map<string, ModelBlock>();
+  for (const [k, v] of Object.entries(routes)) {
+    if (!app.routes.some((r) => r.match === k)) {
+      p.push(`routes["${k}"]: no such route in app.json (have: ${app.routes.map((r) => r.match).join(", ")})`);
+      continue;
+    }
+    perRoute.set(k, checkBlock(v, `routes["${k}"]`, p));
+  }
+  if (p.length) return p;
+
+  const pick = <T>(v: T | undefined, d: T) => (v === undefined ? d : v);
+  app.model = pick(def.model, app.model);
+  app.effort = pick(def.effort, app.effort);
+  app.advisor_model = pick(def.advisor_model, app.advisor_model ?? null);
+  app.fallback_model = pick(def.fallback_model, app.fallback_model ?? null);
+  app.ops_model = pick(ops.model, app.ops_model);
+  app.ops_effort = pick(ops.effort, app.ops_effort);
+  app.ops_advisor_model = pick(ops.advisor_model, app.ops_advisor_model ?? null);
+  app.ops_fallback_model = pick(ops.fallback_model, app.ops_fallback_model ?? null);
+  for (const r of app.routes) {
+    const o = perRoute.get(r.match);
+    if (!o) continue;
+    if (o.model !== undefined) r.model = o.model;
+    if (o.effort !== undefined) r.effort = o.effort;
+    if (o.advisor_model !== undefined) r.advisor_model = o.advisor_model;
+    if (o.fallback_model !== undefined) r.fallback_model = o.fallback_model;
+  }
+  // Claude Code rejects a fallback equal to the main model.
+  const same = (a?: string | null, b?: string | null) => !!a && a === b;
+  if (same(app.fallback_model, app.model)) p.push("default.fallback_model: must differ from default.model");
+  if (same(app.ops_fallback_model, app.ops_model)) p.push("ops.fallback_model: must differ from ops.model");
+  for (const r of app.routes) {
+    const model = r.model ?? app.model;
+    const fb = r.fallback_model !== undefined ? r.fallback_model : app.fallback_model;
+    if (perRoute.has(r.match) && same(fb, model)) p.push(`routes["${r.match}"]: fallback_model must differ from its model (${model})`);
+  }
+  return p;
+}
+
+// The models each kind of job runs with, after app.json and models.json (for `ia models`).
+export function effectiveModels(app: AppConfig) {
+  const row = (model: string, effort: string, advisor?: string | null, fallback?: string | null) => ({
+    model,
+    effort,
+    advisor_model: advisor ?? null,
+    fallback_model: fallback ?? null,
+  });
+  return {
+    default: row(app.model, app.effort, app.advisor_model, app.fallback_model),
+    ops: row(app.ops_model, app.ops_effort, app.ops_advisor_model, app.ops_fallback_model),
+    routes: Object.fromEntries(
+      app.routes.map((r) => [
+        r.match,
+        row(
+          r.model ?? app.model,
+          r.effort ?? app.effort,
+          r.advisor_model !== undefined ? r.advisor_model : app.advisor_model,
+          r.fallback_model !== undefined ? r.fallback_model : app.fallback_model,
+        ),
+      ]),
+    ),
+  };
+}
+
+export function matchRoute(app: AppConfig, method: string, pathname: string): RouteConfig | null {
+  for (const r of app.routes) {
+    const [m, p] = r.match.split(/\s+/, 2);
+    if (m !== "*" && m.toUpperCase() !== method) continue;
+    if (p.endsWith("*") ? pathname.startsWith(p.slice(0, -1)) : pathname === p) return r;
+  }
+  return null;
+}

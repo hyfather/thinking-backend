@@ -1,0 +1,44 @@
+/* Shared chart styles (src/dash/charts.js), used by /_ia/dash and /info.
+   The page defines the color roles: --surface-1, --text-primary, --text-secondary,
+   --grid, --axis, --border, --series-1..5, --deemph. */
+.chart { position: relative; min-height: 240px; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .baseline { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .tick { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .endlabel { fill: var(--text-primary); font-size: 11px; font-weight: 500; }
+.chart .cross { stroke: var(--text-secondary); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .empty { fill: var(--text-secondary); font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 8px; padding: 0; list-style: none; font-size: 12px; color: var(--text-secondary); align-items: center; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend .sw { width: 10px; height: 10px; border-radius: 3px; }
+.legend .ln { width: 14px; height: 2px; border-radius: 1px; }
+.legend .tbtn { margin-left: auto; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 6px; padding: 1px 8px; font-size: 12px; }
+.legend .tbtn[aria-pressed="true"] { color: var(--text-primary); border-color: var(--text-secondary); }
+.chart-table { max-height: 240px; overflow: auto; }
+
+.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 8px 10px; font-size: 12px; min-width: 150px; }
+.tip .tt { color: var(--text-secondary); margin-bottom: 4px; }
+.tip .row { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; align-items: center; }
+.tip .row b { font-variant-numeric: tabular-nums; text-align: left; }
+.tip .row span:last-child { color: var(--text-secondary); }
+.tip .key { width: 12px; height: 2px; border-radius: 1px; }
+
+
+/* marks respond to hover: the others step back */
+.chart .mark { transition: opacity .12s; }
+.chart .mark.dim { opacity: .22; }
+.legend li[tabindex] { cursor: default; border-radius: 4px; }
+.chart .marker { stroke: var(--text-primary); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .markerlabel { fill: var(--text-primary); font-size: 11px; font-weight: 600; }
+.segbar { display: flex; gap: 2px; height: 28px; }
+.segbar .seg { display: flex; align-items: center; min-width: 3px; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; transition: opacity .12s; }
+.segbar .seg.dim { opacity: .3; }
+.segbar .seg.none { flex: 1; background: var(--wash); color: var(--text-secondary); font-weight: 400; }
+.seglegend { margin: 10px 0 0; }
+.seglegend b { color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 2px; }
+.legend .pt { width: 8px; height: 8px; border-radius: 50%; }
+.legend .ln.thick { height: 4px; border-radius: 2px; }
+.segbar .seg.bare { padding: 0; }
+.tip .row.nokey { grid-template-columns: auto 1fr; }
+.tip .row b, .tip .row span { white-space: nowrap; }

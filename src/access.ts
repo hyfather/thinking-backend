@@ -1,0 +1,216 @@
+import { createHash } from "node:crypto";
+import type { DB } from "./db.ts";
+
+// Recent access patterns per visitor, for the agent's threat judgement.
+//
+// Fed by every nginx access-log line (so it includes requests nginx answered
+// alone, from the edge cache, or rejected with 429), keyed by the same salted
+// hash of IP + user agent the gateway uses as `client`, plus a per-IP rollup.
+// When a request is queued for the agent, the gateway attaches context(): a
+// compact, platform-computed summary the model can trust (unlike the request
+// itself) to spot bursts, scanning, retry storms and repeat offenders.
+
+const WINDOW_MS = 15 * 60_000;
+const MAX_EVENTS = 300; // per client
+const MAX_CLIENTS = 20_000;
+const MAX_IPS = 20_000;
+
+// Paths automated scanners probe for; never legitimate on this kind of app.
+const PROBE = /(^|\/)(\.env|\.git|\.aws|\.ssh|wp-(admin|login|content|includes)|xmlrpc\.php|phpmyadmin|cgi-bin|actuator|server-status|etc\/passwd|boaform|vendor\/phpunit|HNAP1)|\.(php|asp|aspx|jsp|cgi)$|\.\.\//i;
+
+interface Ev {
+  t: number;
+  route: string; // "GET /api/entries"
+  s: number;
+  edge: boolean;
+  limited: boolean;
+}
+
+interface ClientRec {
+  ip: string; // ip hash
+  ua: string;
+  first: number;
+  ev: Ev[];
+}
+
+export interface AccessContext {
+  window_min: number;
+  client: {
+    requests: number;
+    last_min: number;
+    first_seen_min_ago: number;
+    status: { "2xx": number; "3xx": number; "4xx": number; "5xx": number };
+    rate_limited: number;
+    blocked: number;
+    not_found: number;
+    writes: number;
+    edge_hits: number;
+    distinct_paths: number;
+    top: [string, number][];
+    probes: string[];
+  } | null; // null: no traffic seen from this visitor in the window
+  same_ip: { other_clients: number; requests: number; last_min: number } | null;
+  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number }[];
+  recent_rejections: string[];
+  site: { requests_last_min: number; clients_last_min: number; rate_limited_last_min: number };
+  restricted_until: string | null;
+}
+
+export class AccessTracker {
+  private salt: string;
+  private clients = new Map<string, ClientRec>();
+  private ips = new Map<string, { clients: Set<string>; ev: number[] }>();
+  private ids = new Map<string, string>(); // "ip|ua" -> client id (memo)
+  private site: { t: number; client: string; limited: boolean }[] = [];
+
+  constructor(salt: string) {
+    this.salt = salt;
+  }
+
+  // Same derivation as the gateway's clientId().
+  clientId(ip: string, ua: string): string {
+    const k = ip + "|" + ua;
+    let id = this.ids.get(k);
+    if (!id) {
+      id = createHash("sha256").update(`${this.salt}|${ip}|${ua}`).digest("hex").slice(0, 32);
+      if (this.ids.size > 50_000) this.ids.clear();
+      this.ids.set(k, id);
+    }
+    return id;
+  }
+
+  ipKey(ip: string): string {
+    return createHash("sha256").update(`${this.salt}|ip|${ip}`).digest("hex").slice(0, 16);
+  }
+
+  record(ip: string, ua: string, method: string, path: string, status: number, edge: boolean, limited: boolean, t = Date.now()): void {
+    if (!ip) return;
+    const id = this.clientId(ip, ua);
+    const ipk = this.ipKey(ip);
+    let c = this.clients.get(id);
+    if (c) this.clients.delete(id); // LRU: re-insert at the end
+    else c = { ip: ipk, ua: ua.slice(0, 160), first: t, ev: [] };
+    c.ev.push({ t, route: `${method} ${path.slice(0, 120)}`, s: status, edge, limited });
+    if (c.ev.length > MAX_EVENTS) c.ev.splice(0, c.ev.length - MAX_EVENTS);
+    this.clients.set(id, c);
+    if (this.clients.size > MAX_CLIENTS) this.clients.delete(this.clients.keys().next().value!);
+
+    let p = this.ips.get(ipk);
+    if (p) this.ips.delete(ipk);
+    else p = { clients: new Set(), ev: [] };
+    p.clients.add(id);
+    p.ev.push(t);
+    if (p.ev.length > MAX_EVENTS * 4) p.ev.splice(0, p.ev.length - MAX_EVENTS * 4);
+    this.ips.set(ipk, p);
+    if (this.ips.size > MAX_IPS) this.ips.delete(this.ips.keys().next().value!);
+
+    this.site.push({ t, client: id, limited });
+    if (this.site.length > 200_000) this.site.splice(0, this.site.length - 200_000);
+  }
+
+  sweep(): void {
+    const cutoff = Date.now() - WINDOW_MS;
+    for (const [id, c] of this.clients) {
+      while (c.ev.length && c.ev[0].t < cutoff) c.ev.shift();
+      if (!c.ev.length) this.clients.delete(id);
+    }
+    for (const [k, p] of this.ips) {
+      while (p.ev.length && p.ev[0] < cutoff) p.ev.shift();
+      if (!p.ev.length) this.ips.delete(k);
+    }
+    const siteCut = Date.now() - 60_000;
+    let i = 0;
+    while (i < this.site.length && this.site[i].t < siteCut) i++;
+    if (i) this.site.splice(0, i);
+  }
+
+  context(db: DB, client: string, restrictedUntil: number | null): AccessContext {
+    const now = Date.now();
+    const cutoff = now - WINDOW_MS;
+    const c = this.clients.get(client);
+    let summary: AccessContext["client"] = null;
+    let sameIp: AccessContext["same_ip"] = null;
+    if (c) {
+      const ev = c.ev.filter((e) => e.t >= cutoff);
+      const status = { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 };
+      const routes = new Map<string, number>();
+      const probes = new Set<string>();
+      let limited = 0, blocked = 0, nf = 0, writes = 0, edge = 0, lastMin = 0;
+      for (const e of ev) {
+        status[e.s >= 500 ? "5xx" : e.s >= 400 ? "4xx" : e.s >= 300 ? "3xx" : "2xx"]++;
+        routes.set(e.route, (routes.get(e.route) ?? 0) + 1);
+        if (e.limited) limited++;
+        if (e.s === 403) blocked++;
+        if (e.s === 404) nf++;
+        if (!e.route.startsWith("GET ") && !e.route.startsWith("HEAD ")) writes++;
+        if (e.edge) edge++;
+        if (e.t >= now - 60_000) lastMin++;
+        const path = e.route.slice(e.route.indexOf(" ") + 1);
+        if (PROBE.test(path) && probes.size < 6) probes.add(path);
+      }
+      summary = {
+        requests: ev.length,
+        last_min: lastMin,
+        first_seen_min_ago: Math.round((now - c.first) / 60_000),
+        status,
+        rate_limited: limited,
+        blocked,
+        not_found: nf,
+        writes,
+        edge_hits: edge,
+        distinct_paths: routes.size,
+        top: [...routes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5),
+        probes: [...probes],
+      };
+      const p = this.ips.get(c.ip);
+      if (p) {
+        const pe = p.ev.filter((t) => t >= cutoff);
+        sameIp = { other_clients: Math.max(0, p.clients.size - 1), requests: pe.length, last_min: pe.filter((t) => t >= now - 60_000).length };
+      }
+    }
+
+    // What the agent itself decided for this visitor lately.
+    const jobs = db
+      .prepare(
+        `SELECT route, state, response FROM jobs
+         WHERE client = ? AND kind = 'http' AND created_at > ? AND state IN ('done','failed')
+         ORDER BY created_at DESC LIMIT 100`,
+      )
+      .all(client, now - 3_600_000) as { route: string; state: string; response: string | null }[];
+    const byRoute = new Map<string, { route: string; n: number; ok: number; held: number; rejected: number; failed: number }>();
+    const reasons: string[] = [];
+    for (const j of jobs) {
+      const r = byRoute.get(j.route) ?? { route: j.route, n: 0, ok: 0, held: 0, rejected: 0, failed: 0 };
+      r.n++;
+      let status = 0;
+      let err = "";
+      try {
+        const res = j.response ? JSON.parse(j.response) : null;
+        status = res?.status ?? 0;
+        if (status >= 400 && status < 500) err = String(JSON.parse(res.body)?.error ?? "");
+      } catch {}
+      if (j.state === "failed" || status >= 500) r.failed++;
+      else if (status === 202) r.held++;
+      else if (status >= 400) r.rejected++;
+      else r.ok++;
+      if (err && reasons.length < 3 && !reasons.includes(err)) reasons.push(err.slice(0, 160));
+      byRoute.set(j.route, r);
+    }
+
+    const siteCut = now - 60_000;
+    const recent = this.site.filter((e) => e.t >= siteCut);
+    return {
+      window_min: WINDOW_MS / 60_000,
+      client: summary,
+      same_ip: sameIp,
+      recent_agent_decisions: [...byRoute.values()],
+      recent_rejections: reasons,
+      site: {
+        requests_last_min: recent.length,
+        clients_last_min: new Set(recent.map((e) => e.client)).size,
+        rate_limited_last_min: recent.filter((e) => e.limited).length,
+      },
+      restricted_until: restrictedUntil ? new Date(restrictedUntil).toISOString() : null,
+    };
+  }
+}

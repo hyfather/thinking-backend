@@ -1,0 +1,6 @@
+[Unit]
+Description=intelligent-app: apply banned addresses to nginx and reload it
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ia-nginx-bans

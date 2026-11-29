@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>intelligent-app · dashboard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
+<link rel="stylesheet" href="/_ia/dash/dash.css?v=3">
+<script src="/_ia/assets/charts.js?v=3" defer></script>
+<script src="/_ia/dash/dash.js?v=6" defer></script>
+</head>
+<body class="viz-root">
+<header class="top">
+  <div class="top-l">
+    <span class="mark" aria-hidden="true">ia</span>
+    <div>
+      <h1 id="app-name">intelligent-app</h1>
+      <p class="muted small" id="subtitle">Live view of the request path: nginx → gateway → agents</p>
+    </div>
+  </div>
+  <div class="top-r">
+    <span class="health" id="health" role="status"><span class="hicon" aria-hidden="true"></span><span id="health-text">Connecting…</span></span>
+  </div>
+</header>
+
+<nav class="filters" aria-label="Time range">
+  <div class="seg" role="radiogroup" aria-label="Time range" id="ranges">
+    <button type="button" role="radio" data-range="300" aria-checked="true">Live 5 min</button>
+    <button type="button" role="radio" data-range="900" aria-checked="false">15 min</button>
+    <button type="button" role="radio" data-range="3600" aria-checked="false">1 hour</button>
+    <button type="button" role="radio" data-range="86400" aria-checked="false">24 hours</button>
+    <button type="button" role="radio" data-range="604800" aria-checked="false">7 days</button>
+    <button type="button" role="radio" data-range="2592000" aria-checked="false">30 days</button>
+    <button type="button" role="radio" data-range="31536000" aria-checked="false">1 year</button>
+  </div>
+  <span class="muted small" id="updated" aria-live="off"></span>
+</nav>
+
+<main id="main">
+  <section class="hero card" aria-labelledby="hero-l">
+    <div>
+      <p class="label" id="hero-l">Answered without the model</p>
+      <p class="hero-v" id="hero-v">–</p>
+      <p class="muted small" id="hero-sub">Share of API requests served by the edge cache, frontend server, gateway cache or compiled handlers.</p>
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="card wide" aria-labelledby="c-tiers-h">
+    <div class="card-h"><h2 id="c-tiers-h">Where requests were answered</h2><span class="muted small">requests per second</span></div>
+    <div class="chart" id="c-tiers"></div>
+  </section>
+
+  <div class="grid2">
+    <section class="card" aria-labelledby="c-lat-h">
+      <div class="card-h"><h2 id="c-lat-h">Latency, 95th percentile</h2><span class="muted small">ms, log scale</span></div>
+      <div class="chart" id="c-lat"></div>
+    </section>
+    <section class="card" aria-labelledby="c-pool-h">
+      <div class="card-h"><h2 id="c-pool-h">Agent pool</h2><span class="muted small">jobs</span></div>
+      <div class="chart" id="c-pool"></div>
+    </section>
+    <section class="card" aria-labelledby="c-cost-h">
+      <div class="card-h"><h2 id="c-cost-h">Model spend</h2><span class="muted small">USD per interval, by model</span></div>
+      <div class="chart" id="c-cost"></div>
+    </section>
+    <section class="card" aria-labelledby="c-conn-h">
+      <div class="card-h"><h2 id="c-conn-h">nginx connections</h2><span class="muted small">active</span></div>
+      <div class="chart" id="c-conn"></div>
+    </section>
+  </div>
+
+  <div class="grid2">
+    <section class="card" aria-labelledby="edge-h">
+      <div class="card-h"><h2 id="edge-h">Coherent edge cache</h2><span class="pill" id="edge-pill"></span></div>
+      <p class="muted small">nginx keeps each shareable read until the agent writes to data that path read. Below: what each path depends on.</p>
+      <dl class="kv" id="edge-kv"></dl>
+      <div class="table-wrap"><table class="tbl" id="edge-routes"><thead><tr><th>Path</th><th>Reads</th></tr></thead><tbody></tbody></table></div>
+    </section>
+    <section class="card" aria-labelledby="routes-h">
+      <div class="card-h"><h2 id="routes-h">Routes</h2><span class="muted small">in the selected range</span></div>
+      <div class="table-wrap"><table class="tbl" id="routes"><thead><tr><th>Route</th><th class="num">Requests</th><th class="num">From edge</th><th class="num">Avg origin ms</th></tr></thead><tbody></tbody></table></div>
+    </section>
+  </div>
+
+  <section class="card wide" aria-labelledby="jobs-h">
+    <div class="card-h"><h2 id="jobs-h">Recent agent runs</h2><span class="muted small" id="models-line"></span></div>
+    <div class="table-wrap"><table class="tbl" id="jobs"><thead><tr><th>When</th><th>Route</th><th>Outcome</th><th>Models</th><th class="num">Turns</th><th class="num">Duration</th><th class="num">Cost</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="card wide" aria-labelledby="restr-h">
+    <div class="card-h"><h2 id="restr-h">Restricted visitors</h2><span class="muted small">blocked by the agent from access patterns · lift with <code>sudo ia unrestrict &lt;client&gt;</code></span></div>
+    <div class="table-wrap"><table class="tbl" id="restrictions"><thead><tr><th>Client</th><th>Since</th><th>Until</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="card wide" aria-labelledby="events-h">
+    <div class="card-h"><h2 id="events-h">Operations log</h2><span class="muted small">ops-agent checks, knob changes, failures</span></div>
+    <div class="table-wrap"><table class="tbl" id="events"><thead><tr><th>When</th><th>Level</th><th>Event</th><th>Details</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
+</body>
+</html>

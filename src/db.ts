@@ -1,0 +1,286 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// One SQLite file (WAL mode) is the queue, the app's state and the ops log.
+// The gateway and the worker are separate processes that share it; WAL lets
+// readers and the single writer proceed concurrently. A single EC2 box doing
+// a few hundred jobs/minute is nowhere near SQLite's limits; the expensive
+// part of every request is the model, not the database.
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS jobs (
+  id            TEXT PRIMARY KEY,
+  kind          TEXT NOT NULL,              -- http | ops
+  state         TEXT NOT NULL,              -- queued | running | done | failed
+  priority      INTEGER NOT NULL DEFAULT 5, -- lower runs first
+  client        TEXT NOT NULL DEFAULT '',
+  route         TEXT NOT NULL DEFAULT '',
+  coalesce_key  TEXT,
+  idem_key      TEXT,
+  request       TEXT NOT NULL,
+  response      TEXT,
+  error         TEXT,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  worker        TEXT,
+  lease_until   INTEGER,
+  created_at    INTEGER NOT NULL,
+  started_at    INTEGER,
+  finished_at   INTEGER,
+  model         TEXT,
+  warm          INTEGER,
+  turns         INTEGER,
+  cost_usd      REAL,
+  input_tokens  INTEGER,
+  output_tokens INTEGER,
+  cache_read_tokens INTEGER,
+  trace         TEXT,                       -- JSON steps, see src/trace.ts
+  model_usage   TEXT                        -- JSON {model: {cost_usd, input_tokens, output_tokens}}, incl. advisor/fallback
+);
+CREATE INDEX IF NOT EXISTS jobs_claim ON jobs(state, priority, created_at);
+CREATE INDEX IF NOT EXISTS jobs_coalesce ON jobs(coalesce_key, state);
+CREATE INDEX IF NOT EXISTS jobs_idem ON jobs(idem_key);
+CREATE INDEX IF NOT EXISTS jobs_client ON jobs(client, state);
+CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
+
+-- What each browser session asked for and how it was answered (the frontend's
+-- activity panel). Answers the gateway gave itself (bff, cache, handler,
+-- rejected) are stored here; agent answers are read from the job row.
+CREATE TABLE IF NOT EXISTS activity (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  session    TEXT NOT NULL,
+  at         INTEGER NOT NULL,
+  method     TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  query      TEXT NOT NULL DEFAULT '{}',
+  body       TEXT,                         -- request body preview
+  handled_by TEXT NOT NULL,                -- bff | cache | handler | agent | coalesced | gateway
+  job_id     TEXT,
+  status     INTEGER,                      -- for answers not produced by a job
+  response   TEXT,                         -- response body preview, same
+  ms         INTEGER
+);
+CREATE INDEX IF NOT EXISTS activity_session ON activity(session, id);
+CREATE INDEX IF NOT EXISTS activity_at ON activity(at);
+
+-- (The app's own data lives in app.sqlite, src/store.ts. Older versions kept it
+-- here in a key-value table "kv"; migration 002_import_kv copies it across.)
+
+-- Gateway response cache (src/cache.ts): answers the agent marked public, each
+-- with the epochs of the app tables it read; stale as soon as one of them moves.
+CREATE TABLE IF NOT EXISTS cache (
+  key        TEXT PRIMARY KEY,
+  response   TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  deps       TEXT NOT NULL DEFAULT '{}'   -- {table: epoch} the response was computed from
+);
+
+CREATE TABLE IF NOT EXISTS knobs (
+  name       TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS handlers (
+  id              TEXT PRIMARY KEY,
+  route           TEXT NOT NULL,           -- "GET /api/entries"
+  code            TEXT NOT NULL,
+  rationale       TEXT NOT NULL DEFAULT '',
+  state           TEXT NOT NULL,           -- proposed | shadow | active | rejected
+  job_id          TEXT,
+  created_at      INTEGER NOT NULL,
+  shadow_match    INTEGER NOT NULL DEFAULT 0,
+  shadow_mismatch INTEGER NOT NULL DEFAULT 0,
+  last_mismatch   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS escalations (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  at         INTEGER NOT NULL,
+  severity   TEXT NOT NULL,
+  subject    TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  job_id     TEXT,
+  delivered  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id    INTEGER PRIMARY KEY AUTOINCREMENT,
+  at    INTEGER NOT NULL,
+  level TEXT NOT NULL,
+  kind  TEXT NOT NULL,
+  data  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_at ON events(at);
+
+-- Random id of this database, so edge-cache keys built from namespace epochs
+-- can never collide with entries cached from a previous (wiped) database.
+CREATE TABLE IF NOT EXISTS meta (
+  name  TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO meta (name, value) VALUES ('instance', lower(hex(randomblob(6))));
+
+-- Which state namespaces each shareable GET path reads (learned from responses).
+-- nginx builds its cache key from the current epochs of exactly these, so a
+-- cached read is served until one of them is written. deps '-' = TTL only.
+CREATE TABLE IF NOT EXISTS edge_routes (
+  route      TEXT PRIMARY KEY,           -- "GET /api/entries"
+  deps       TEXT NOT NULL,              -- "entries,stats" | "" (reads nothing) | "-"
+  updated_at INTEGER NOT NULL
+);
+
+-- (Observability series live in obs.sqlite, src/observe.ts.)
+
+-- Visitors the agent restricted (restrict_client tool); the gateway turns them away until then.
+CREATE TABLE IF NOT EXISTS restrictions (
+  client     TEXT PRIMARY KEY,
+  until      INTEGER NOT NULL,
+  reason     TEXT NOT NULL,
+  job_id     TEXT,
+  created_at INTEGER NOT NULL
+);
+
+-- Page views waiting for the worker to move them into traffic.duckdb (src/traffic.ts).
+CREATE TABLE IF NOT EXISTS traffic_inbox (
+  id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  at   INTEGER NOT NULL,
+  data TEXT NOT NULL                     -- JSON Hit
+);
+
+-- Addresses nginx turns away (src/bans.ts): added by the operations agent or the operator.
+CREATE TABLE IF NOT EXISTS ip_bans (
+  ip         TEXT PRIMARY KEY,
+  until      INTEGER NOT NULL,
+  reason     TEXT NOT NULL,
+  by         TEXT NOT NULL,              -- ops:<job id> | operator
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS heartbeats (
+  name TEXT PRIMARY KEY,
+  at   INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+`;
+
+export type DB = DatabaseSync;
+
+export function dbInstance(db: DB): string {
+  return (db.prepare("SELECT value FROM meta WHERE name = 'instance'").get() as { value: string }).value;
+}
+
+// Remember which namespaces a shareable GET path read (union with what we knew).
+export function noteEdgeRoute(db: DB, route: string, deps: string[] | "-"): void {
+  try {
+    const row = db.prepare("SELECT deps FROM edge_routes WHERE route = ?").get(route) as { deps: string } | undefined;
+    let next: string;
+    if (deps === "-") next = "-";
+    else {
+      const have = row && row.deps !== "-" ? row.deps.split(",").filter(Boolean) : [];
+      next = [...new Set([...have, ...deps])].sort().join(",");
+    }
+    if (row && row.deps === next) return;
+    db.prepare(
+      "INSERT INTO edge_routes (route, deps, updated_at) VALUES (?, ?, ?) ON CONFLICT(route) DO UPDATE SET deps = excluded.deps, updated_at = excluded.updated_at",
+    ).run(route, next, Date.now());
+    // bounded: scanners hitting random paths must not grow this forever
+    db.prepare("DELETE FROM edge_routes WHERE route NOT IN (SELECT route FROM edge_routes ORDER BY updated_at DESC LIMIT 2000)").run();
+  } catch {
+    /* an optimisation; never fail a request over it */
+  }
+}
+
+export function openDb(dataDir: string): DB {
+  mkdirSync(dataDir, { recursive: true });
+  const db = new DatabaseSync(path.join(dataDir, "ia.sqlite"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA foreign_keys = ON;
+    PRAGMA temp_store = MEMORY;
+  `);
+  db.exec(SCHEMA);
+  migrate(db);
+  return db;
+}
+
+function migrate(db: DB): void {
+  addColumn(db, "cache", "deps", "TEXT NOT NULL DEFAULT '{}'");
+  addColumn(db, "jobs", "trace", "TEXT");
+  addColumn(db, "jobs", "model_usage", "TEXT");
+  addColumn(db, "jobs", "sealed", "TEXT");
+  // Who made each request, for the Activity panel (own requests; everyone's for the owner).
+  addColumn(db, "activity", "ip", "TEXT");
+  addColumn(db, "activity", "ua", "TEXT");
+  addColumn(db, "activity", "host", "TEXT");
+  addColumn(db, "activity", "client", "TEXT");
+}
+
+function addColumn(db: DB, table: string, column: string, type: string): void {
+  const cols = (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (cols.includes(column)) return;
+  try {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  } catch (e) {
+    // the gateway and the worker start together; the other one may have just added it
+    if (!/duplicate column/i.test((e as Error).message)) throw e;
+  }
+}
+
+// BEGIN IMMEDIATE takes the write lock up front, so two processes never both
+// read-then-write the same rows.
+export function tx<T>(db: DB, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    db.exec("COMMIT");
+    return out;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
+export function event(db: DB, level: "info" | "warn" | "error", kind: string, data: unknown): void {
+  db.prepare("INSERT INTO events (at, level, kind, data) VALUES (?, ?, ?, ?)").run(
+    Date.now(),
+    level,
+    kind,
+    JSON.stringify(data),
+  );
+}
+
+export function heartbeat(db: DB, name: string, data: unknown): void {
+  db.prepare(
+    "INSERT INTO heartbeats (name, at, data) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET at = excluded.at, data = excluded.data",
+  ).run(name, Date.now(), JSON.stringify(data));
+}
+
+// ---------- knobs: runtime settings the ops agent (or an operator) may turn ----------
+
+export interface Knobs {
+  concurrency: number;
+  shed_load: boolean; // new non-cached work gets 503 (nginx then serves stale copies)
+  sync_wait_ms: number;
+  cache_floor_s: number; // minimum TTL applied to shareable GETs while under load
+}
+
+export function knobDefaults(cfg: { concurrency: number; syncWaitMs: number }): Knobs {
+  return { concurrency: cfg.concurrency, shed_load: false, sync_wait_ms: cfg.syncWaitMs, cache_floor_s: 0 };
+}
+
+export function getKnobs(db: DB, defaults: Knobs): Knobs {
+  const rows = db.prepare("SELECT name, value FROM knobs").all() as { name: string; value: string }[];
+  const out = { ...defaults } as Record<string, unknown>;
+  for (const r of rows) if (r.name in out) out[r.name] = JSON.parse(r.value);
+  return out as unknown as Knobs;
+}
+
+export function setKnob(db: DB, name: keyof Knobs, value: unknown, by: string): void {
+  db.prepare(
+    "INSERT INTO knobs (name, value, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+  ).run(name, JSON.stringify(value), Date.now(), by);
+}

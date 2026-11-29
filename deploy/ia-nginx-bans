@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Turns the worker's list of banned addresses into nginx configuration and reloads nginx.
+# Runs as root from ia-bans.service whenever the list changes (ia-bans.path). The list is
+# written by an unprivileged process, so nothing in it is trusted: only lines that are a
+# single public IP address are used, and if nginx rejects the result the previous file stays.
+set -uo pipefail
+
+SRC="${1:-/var/lib/intelligent-app/nginx-bans.list}"
+OUT=/etc/nginx/ia-bans.conf
+OCTET='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+V4="^$OCTET\\.$OCTET\\.$OCTET\\.$OCTET\$"
+V6='^[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7}$'
+# Never ban this machine or private networks, whatever the list says.
+KEEP_OUT='^(127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|22[4-9]\.|2[3-5][0-9]\.|::1?$|f[cdef])'
+
+tmp="$(mktemp /etc/nginx/.ia-bans.XXXXXX)" || exit 1
+trap 'rm -f "$tmp"' EXIT
+{
+  echo "# Banned addresses, written by ia-nginx-bans. Do not edit: change them with 'sudo ia ban|unban'."
+  if [[ -f "$SRC" && ! -L "$SRC" ]]; then
+    head -c 65536 "$SRC" | head -n 1000 | tr -d '\r' | { grep -E -e "$V4" -e "$V6" || true; } | { grep -v -E "$KEEP_OUT" || true; } | sort -u | sed 's/$/ 1;/'
+  fi
+} > "$tmp"
+chmod 644 "$tmp"
+
+if [[ -f "$OUT" ]] && cmp -s "$tmp" "$OUT"; then exit 0; fi
+[[ -f "$OUT" ]] && cp -p "$OUT" "$OUT.prev"
+mv "$tmp" "$OUT"
+trap - EXIT
+if ! nginx -t >/dev/null 2>&1; then
+  echo "ia-nginx-bans: nginx rejected the new ban list; keeping the previous one" >&2
+  if [[ -f "$OUT.prev" ]]; then mv "$OUT.prev" "$OUT"; else echo "# empty" > "$OUT"; fi
+  exit 1
+fi
+rm -f "$OUT.prev"
+systemctl reload nginx
+echo "ia-nginx-bans: $(($(wc -l < "$OUT") - 1)) address(es) banned"

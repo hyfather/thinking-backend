@@ -1,0 +1,35 @@
+[Unit]
+Description=intelligent-app worker: the core agentic loop (Claude Code pool)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ia
+Group=ia
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=/etc/intelligent-app/env
+Environment=HOME=/var/lib/intelligent-app/home NODE_ENV=production
+ExecStart=__NODE__ --disable-warning=ExperimentalWarning src/worker.ts
+# Re-read site/APP.md and site/app.json without dropping work.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+# SIGTERM goes to the worker only: it stops claiming, lets running jobs finish
+# (IA_STOP_GRACE_MS), re-queues the rest and closes its Claude Code processes.
+KillMode=mixed
+TimeoutStopSec=90
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/intelligent-app
+
+[Install]
+WantedBy=multi-user.target

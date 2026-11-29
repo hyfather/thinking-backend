@@ -1,0 +1,117 @@
+// "Too Online" quiz: the parts of the API that need no judgement.
+// Runs inside the gateway before anything is queued (see src/bff.ts). Return a response
+// to answer directly, `forward(...)` to hand the agent a cleaned-up request, or
+// undefined to hand it over as it is.
+//
+// The database is read-only here: accounts, answers and scores are written by the agent.
+// What this code does that the agent must never do: handle passwords. It hashes one at
+// registration (the agent stores the hash sealed, unseen) and checks one at login.
+
+const TOTAL = 56;
+const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
+const PASS_MIN = 8, PASS_MAX = 200;
+
+const isObject = (b) => !!b && typeof b === "object" && !Array.isArray(b);
+const progressOf = (u) => ({ answered: Number(u.answered), score: Number(u.score), total: TOTAL });
+// Only what a player may see before answering: never `answer`, `explanation` or `source`.
+const publicQuestion = (q) => (q ? { id: Number(q.id), round: q.round, question: q.question, choices: JSON.parse(q.choices), image: q.image, image_w: q.image_w, image_h: q.image_h } : null);
+
+// The player's row, if their session still points at an account that may play.
+function player(ctx) {
+  if (!ctx.user) return null;
+  const u = ctx.db.get("users", ctx.user.id);
+  return u && u.status !== "blocked" ? u : null;
+}
+
+export default {
+  // ---- accounts ----
+  async "POST /api/register"({ body, bodyError, db, json, ip, auth, forward }) {
+    if (bodyError || !isObject(body)) return json(400, { error: 'Send JSON like {"username": "...", "password": "..."}.' });
+    const { username, password } = body;
+    if (typeof username !== "string" || !USERNAME.test(username)) return json(422, { error: "Usernames are 3 to 20 letters, numbers or underscores.", field: "username" });
+    if (typeof password !== "string" || password.length < PASS_MIN || password.length > PASS_MAX) return json(422, { error: `Passwords need at least ${PASS_MIN} characters.`, field: "password" });
+    if (db.get("users", username.toLowerCase())) return json(409, { error: "That username is taken.", field: "username" });
+    // The agent creates the account. It gets the username; the hash and the address go
+    // along sealed, so it can store them in these columns but never read them.
+    return forward({
+      body: { username },
+      sealed: {
+        password_hash: { value: await auth.hashPassword(password), columns: ["users.password_hash"] },
+        ip: { value: ip, columns: ["users.signup_ip"], query: true },
+      },
+    });
+  },
+
+  async "POST /api/login"({ body, bodyError, db, json, auth }) {
+    if (bodyError || !isObject(body) || typeof body.username !== "string" || typeof body.password !== "string") {
+      return json(400, { error: 'Send JSON like {"username": "...", "password": "..."}.' });
+    }
+    const row = USERNAME.test(body.username) ? db.get("users", body.username.toLowerCase()) : null;
+    const ok = await auth.verifyPassword(body.password.slice(0, PASS_MAX), row?.password_hash); // same time taken whether or not the user exists
+    if (!ok) return json(401, { error: "Wrong username or password." });
+    if (row.status === "blocked") return json(403, { error: "This account can't play." });
+    return json(200, { user: { username: row.username }, progress: progressOf(row) }, { headers: { "set-cookie": auth.sessionCookie({ id: row.id, username: row.username }) } });
+  },
+
+  "POST /api/logout"({ json, auth }) {
+    return json(200, { ok: true }, { headers: { "set-cookie": auth.clearCookie() } });
+  },
+
+  "GET /api/me"(ctx) {
+    const u = player(ctx);
+    return ctx.json(200, u ? { user: { username: u.username }, progress: progressOf(u) } : { user: null, progress: null });
+  },
+
+  // ---- the quiz ----
+  // The next question for this player, and nothing about any later one.
+  "GET /api/quiz"(ctx) {
+    const u = player(ctx);
+    if (!u) return ctx.json(401, { error: "Log in to play." });
+    const next = Number(u.answered) + 1;
+    return ctx.json(200, { user: { username: u.username }, progress: progressOf(u), question: next <= TOTAL ? publicQuestion(ctx.db.get("questions", next)) : null });
+  },
+
+  // Shape and order are checked here; judging and recording go to the agent.
+  "POST /api/quiz/answer"(ctx) {
+    const { body, bodyError, json, ip, forward } = ctx;
+    const u = player(ctx);
+    if (!u) return json(401, { error: "Log in to play." });
+    if (bodyError || !isObject(body) || !Number.isInteger(body.question) || !Number.isInteger(body.choice)) {
+      return json(400, { error: 'Send JSON like {"question": 1, "choice": 0}.' });
+    }
+    if (body.choice < 0 || body.choice > 3 || body.question < 1 || body.question > TOTAL) return json(422, { error: "No such question or choice." });
+    const next = Number(u.answered) + 1;
+    // A repeat of an answered question (a retry after a lost response) goes to the agent, which returns the stored result.
+    if (body.question > next) return json(409, { error: `Answer question ${next} next.`, next });
+    return forward({ body: { question: body.question, choice: body.choice }, sealed: { ip: { value: ip, columns: ["answers.ip"] } } });
+  },
+
+  // Everything the player has answered so far, with the right answers and explanations.
+  "GET /api/quiz/review"(ctx) {
+    const u = player(ctx);
+    if (!u) return ctx.json(401, { error: "Log in to play." });
+    const rows = ctx.db.all(
+      `SELECT q.id, q.round, q.question, q.choices, q.answer, q.explanation, q.source, q.image, a.choice, a.correct
+       FROM answers a JOIN questions q ON q.id = a.question_id WHERE a.user_id = ? ORDER BY q.id`,
+      [u.id],
+    );
+    return ctx.json(200, {
+      progress: progressOf(u),
+      answers: rows.map((r) => ({ id: Number(r.id), round: r.round, question: r.question, choices: JSON.parse(r.choices), answer: Number(r.answer), choice: Number(r.choice), correct: !!r.correct, explanation: r.explanation, source: r.source, image: r.image })),
+    });
+  },
+
+  // The same for everyone: served from the edge until a score changes.
+  "GET /api/leaderboard"({ db, json }) {
+    const players = db.all(
+      `SELECT username, score, answered, finished_at FROM users
+       WHERE status = 'active' AND answered > 0 ORDER BY score DESC, last_answer_at ASC LIMIT 50`,
+    );
+    const n = db.one("SELECT COUNT(*) AS n FROM users WHERE status != 'blocked'");
+    return json(
+      200,
+      { players: players.map((p) => ({ username: p.username, score: Number(p.score), answered: Number(p.answered), finished: !!p.finished_at })), registered: Number(n.n), total: TOTAL },
+      { cache: "public" },
+    );
+  },
+};

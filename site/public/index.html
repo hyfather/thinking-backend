@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="same-origin">
+<title>Too Online · Silicon Valley Trivia</title>
+<meta name="description" content="56 illustrated questions on Silicon Valley and internet culture. Five rounds, four choices each, judged by an AI agent. Looking it up is spiritually disqualifying.">
+<meta property="og:title" content="Too Online · Silicon Valley Trivia">
+<meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css?v=8">
+<link rel="stylesheet" href="/quiz.css?v=2">
+<script src="/activity.js?v=3" defer></script>
+<script src="/quiz.js?v=2" defer></script>
+<script src="/track.js?v=2" defer></script>
+</head>
+<body class="quiz">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topnav">
+  <div class="topnav-inner">
+    <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
+    <nav class="navlinks" aria-label="Site">
+      <a href="/info">How it works</a>
+      <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false" aria-controls="drawer">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="activity-label">Activity</span>
+        <span class="badge" id="activity-badge" hidden></span>
+      </button>
+      <!-- the player: a name that opens a small menu, so signing out is never one stray click away -->
+      <details class="account" id="account" hidden>
+        <summary><span class="avatar" id="avatar" aria-hidden="true"></span><span id="who"></span></summary>
+        <div class="menu" role="menu">
+          <p class="menu-note">Signed in as <b id="who-full"></b></p>
+          <p class="menu-note" id="who-score"></p>
+          <button type="button" role="menuitem" id="logout">Log out</button>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<div class="layout">
+  <main id="main">
+    <noscript><p class="banner">This quiz needs JavaScript.</p></noscript>
+    <p class="banner" id="notice" hidden></p>
+
+    <!-- not logged in -->
+    <section id="v-auth" hidden>
+      <p class="kicker">A 56-question illustrated packet</p>
+      <h1 class="title">Too<br>Online<span class="brand-dot">.</span></h1>
+      <p class="deck">Silicon Valley trivia. Five rounds, four choices each, one try per question. An AI agent judges every answer. Looking it up is spiritually disqualifying.</p>
+
+      <div class="tabs" role="tablist" aria-label="Account">
+        <button type="button" role="tab" id="tab-register" aria-selected="true" aria-controls="f-auth">Register</button>
+        <button type="button" role="tab" id="tab-login" aria-selected="false" aria-controls="f-auth">Log in</button>
+      </div>
+      <form id="f-auth" class="auth" novalidate>
+        <fieldset id="auth-fs">
+          <label class="field">
+            <span>Username</span>
+            <input id="username" name="username" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" required aria-describedby="username-err">
+            <span class="err" id="username-err"></span>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="password" name="password" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="password-err">
+            <span class="err" id="password-err"></span>
+          </label>
+          <div class="actions">
+            <button type="submit" class="primary" id="auth-submit">Register and start</button>
+            <span class="hint" id="auth-hint">3 to 20 letters, numbers or underscores. Your name shows on the leaderboard.</span>
+          </div>
+        </fieldset>
+        <div class="status" id="auth-status" role="status" aria-live="polite"></div>
+      </form>
+    </section>
+
+    <!-- playing -->
+    <section id="v-play" hidden>
+      <figure class="shot"><img id="q-img" alt="" decoding="async"></figure>
+      <div class="q-meta"><span class="q-round" id="q-round"></span><span class="q-no" id="q-no"></span></div>
+      <h1 class="q-text" id="q-text" tabindex="-1"></h1>
+      <ol class="choices" id="choices"></ol>
+      <div class="status" id="q-status" role="status" aria-live="polite"></div>
+      <div class="reveal" id="reveal" hidden>
+        <p class="verdict" id="verdict"></p>
+        <p class="explain" id="explain"></p>
+        <p class="source"><a id="source" target="_blank" rel="noopener noreferrer">Source</a></p>
+        <button type="button" class="primary" id="next">Next question</button>
+      </div>
+      <div class="progress" aria-label="Progress">
+        <div class="bar"><span id="bar-fill"></span></div>
+        <span class="muted small" id="progress-text"></span>
+      </div>
+    </section>
+
+    <!-- finished -->
+    <section id="v-done" hidden>
+      <p class="kicker">Final score</p>
+      <h1 class="title score"><span id="final-score"></span><span class="of"> / 56</span></h1>
+      <p class="deck" id="final-line"></p>
+      <div class="actions"><a class="primary share" id="share" target="_blank" rel="noopener noreferrer">Share your score</a></div>
+      <div class="rounds" id="rounds"></div>
+      <details class="review"><summary>Review your answers</summary><ol id="review"></ol></details>
+    </section>
+
+    <section id="board-wrap" aria-labelledby="board-h" hidden>
+      <div class="section-head"><h2 id="board-h">Leaderboard</h2><span class="muted small" id="board-sub"></span></div>
+      <ol class="board" id="board"></ol>
+      <p class="muted small" id="board-empty" hidden>Nobody has answered yet. Be first.</p>
+    </section>
+
+    <footer class="foot muted small"><a href="/credits">Image credits</a> · <a href="/info">How this site works</a></footer>
+  </main>
+
+  <aside class="drawer" id="drawer" aria-labelledby="drawer-h" hidden>
+    <div class="drawer-head">
+      <div>
+        <h2 id="drawer-h">Activity</h2>
+        <p class="muted small">Each request, who made it and how it was answered. Kept for 7 days.</p>
+      </div>
+      <button type="button" class="icon-btn" id="drawer-close" aria-label="Hide the activity panel" title="Hide (Esc)">⇥</button>
+    </div>
+    <div class="act-controls">
+      <div class="seg" role="radiogroup" aria-label="Show" id="act-filter">
+        <button type="button" role="radio" aria-checked="true" data-filter="actions">Actions</button>
+        <button type="button" role="radio" aria-checked="false" data-filter="all">All requests</button>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Whose" id="act-scope" hidden>
+        <button type="button" role="radio" aria-checked="true" data-scope="mine">Mine</button>
+        <button type="button" role="radio" aria-checked="false" data-scope="all">Everyone</button>
+      </div>
+    </div>
+    <ol class="act-list" id="act-list" aria-live="off"></ol>
+    <p class="act-empty muted" id="act-empty" hidden></p>
+    <button type="button" class="more" id="act-more" hidden>Older activity</button>
+  </aside>
+</div>
+</body>
+</html>

@@ -1,0 +1,1122 @@
+[
+ {
+  "n": 1,
+  "question": "What did Jack Dorsey call the service in the first tweet, \"just setting up my ___\"?",
+  "choices": [
+   "Twitter",
+   "Status",
+   "Odeo",
+   "twttr"
+  ],
+  "round": "The Feed",
+  "answer": 3,
+  "answer_text": "twttr",
+  "explanation": "The original branding dropped the vowels.",
+  "source": "https://blog.x.com/en/company/nine-years-and-counting",
+  "image": "/quiz/q01.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 2,
+  "question": "Which band's album did Apple give to iTunes customers in 2014, whether or not they'd been waiting for it?",
+  "choices": [
+   "Coldplay",
+   "U2",
+   "Radiohead",
+   "Arcade Fire"
+  ],
+  "round": "The Feed",
+  "answer": 1,
+  "answer_text": "U2",
+  "explanation": "The album was Songs of Innocence.",
+  "source": "https://www.apple.com/newsroom/2014/09/09Apple-U2-Release-Songs-of-Innocence-Exclusively-for-iTunes-Store-Customers/",
+  "image": "/quiz/q02.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 3,
+  "question": "A QR code bounced around the screen like a DVD screensaver during Super Bowl LVI. Who paid for the ad?",
+  "choices": [
+   "Coinbase",
+   "FTX",
+   "Crypto.com",
+   "Binance"
+  ],
+  "round": "The Feed",
+  "answer": 0,
+  "answer_text": "Coinbase",
+  "explanation": "Coinbase used the code to drive people to a promotional landing page.",
+  "source": "https://investor.coinbase.com/news/news-details/2026/Everybody-Coinbase-Is-Back-Again-with-a-Karaoke-Ode-to-Crypto-in-Sundays-Big-Game/default.aspxANSWERS",
+  "image": "/quiz/q03.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 4,
+  "question": "Reddit gave users a giant blank canvas and let them place one pixel at a time. What was the experiment called?",
+  "choices": [
+   "r/Layer",
+   "r/Sequence",
+   "r/Place",
+   "r/TheButton"
+  ],
+  "round": "The Feed",
+  "answer": 2,
+  "answer_text": "r/Place",
+  "explanation": "The original collaborative canvas was a 2017 April Fools' experiment.",
+  "source": "https://redditinc.com/news/april-fools-on-reddit-is-no-joke-bringing-back-r-place",
+  "image": "/quiz/q04.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 5,
+  "question": "In 2022, which publisher bought Josh Wardle's five-letter daily puzzle?",
+  "choices": [
+   "The New York Times",
+   "The Washington Post",
+   "The Wall Street Journal",
+   "The Guardian"
+  ],
+  "round": "The Feed",
+  "answer": 0,
+  "answer_text": "The New York Times",
+  "explanation": "Wordle joined the Times' lineup of games.",
+  "source": "https://ttabvue.uspto.gov/ttabvue/ttabvue-91292140-OPP-1.pdf",
+  "image": "/quiz/q05.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 6,
+  "question": "At Threads' July 2023 launch, which existing account did Meta tell users to log in with?",
+  "choices": [
+   "Facebook",
+   "WhatsApp",
+   "Messenger",
+   "Instagram"
+  ],
+  "round": "The Feed",
+  "answer": 3,
+  "answer_text": "Instagram",
+  "explanation": "Threads let users bring over their Instagram username and verification.",
+  "source": "https://about.fb.com/news/2023/07/introducing-threads-new-app-text-sharing/ANSWERS",
+  "image": "/quiz/q06.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 7,
+  "question": "Which third-party iOS Reddit app did developer Christian Selig shut down in June 2023 after Reddit's API pricing changes?",
+  "choices": [
+   "Narwhal",
+   "Apollo",
+   "BaconReader",
+   "Reddit is Fun"
+  ],
+  "round": "The Feed",
+  "answer": 1,
+  "answer_text": "Apollo",
+  "explanation": "Selig announced that Apollo would close on June 30.",
+  "source": "https://www.reddit.com/r/apolloapp/comments/144f6xm/apollo_will_close_down_on_june_30th_reddits/",
+  "image": "/quiz/q07.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 8,
+  "question": "What protocol did Bluesky build its social network on?",
+  "choices": [
+   "ActivityPub",
+   "Nostr",
+   "AT Protocol",
+   "Matrix"
+  ],
+  "round": "The Feed",
+  "answer": 2,
+  "answer_text": "AT Protocol",
+  "explanation": "Bluesky built the Authenticated Transfer Protocol, known as AT Protocol.",
+  "source": "https://bsky.social/about/faq",
+  "image": "/quiz/q08.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 9,
+  "question": "Before he became a fixture on the X timeline, Nikita Bier sold which teen social app to Facebook in 2017?",
+  "choices": [
+   "Gas",
+   "Yik Yak",
+   "TBH",
+   "Secret"
+  ],
+  "round": "The Feed",
+  "answer": 2,
+  "answer_text": "TBH",
+  "explanation": "Bier co-founded the anonymous compliment app TBH ('To Be Honest'), which Facebook acquired in October 2017; Gas was a later Bier app, sold to Discord.",
+  "source": "https://techcrunch.com/2017/10/16/facebook-acquires-anonymous-teen-compliment-app-tbh-will-let-it-run/ANSWERS",
+  "image": "/quiz/q09.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 10,
+  "question": "Elon Musk's acquisition of Twitter, which closed in October 2022, was valued at about:",
+  "choices": [
+   "$21 billion",
+   "$54 billion",
+   "$30 billion",
+   "$44 billion"
+  ],
+  "round": "The Feed",
+  "answer": 3,
+  "answer_text": "$44 billion",
+  "explanation": "The take-private deal was $54.20 per share, or about $44 billion in total equity value; $54 billion is the usual off-by-one from the per-share price.",
+  "source": "https://www.cnbc.com/2022/10/27/elon-musk-owns-twitter.html",
+  "image": "/quiz/q10.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 11,
+  "question": "Which startup helped fund itself in 2008 by selling Obama O's and Cap'n McCain's cereal?",
+  "choices": [
+   "Groupon",
+   "Etsy",
+   "TaskRabbit",
+   "Airbnb"
+  ],
+  "round": "Startup Lore",
+  "answer": 3,
+  "answer_text": "Airbnb",
+  "explanation": "The founders sold election-themed cereal while they were getting their lodging marketplace off the ground.",
+  "source": "https://news.airbnb.com/wp-content/uploads/sites/4/2018/08/The-Airbnb-Story-Timeline-EN-GLOBAL.pdf",
+  "image": "/quiz/q11.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 12,
+  "question": "What did Bloomberg's reporters use to get juice out of a Juicero pouch without the Wi-Fi-enabled press?",
+  "choices": [
+   "Their hands",
+   "A rolling pin",
+   "A garlic press",
+   "A salad spinner"
+  ],
+  "round": "Startup Lore",
+  "answer": 0,
+  "answer_text": "Their hands",
+  "explanation": "The reporters squeezed the pouches by hand.",
+  "source": "https://www.businesstimes.com.sg/companies-markets/consumer-healthcare/silicon-valleys-us400-juicer-may-be-feeling-squeezeANSWERS",
+  "image": "/quiz/q12.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 13,
+  "question": "Drew Houston's 2007 Hacker News demo said, \"Throw away your USB drive.\" What was he pitching?",
+  "choices": [
+   "Box",
+   "Evernote",
+   "Dropbox",
+   "SugarSync"
+  ],
+  "round": "Startup Lore",
+  "answer": 2,
+  "answer_text": "Dropbox",
+  "explanation": "Houston posted Dropbox's demo under that title on Hacker News.",
+  "source": "https://news.ycombinator.com/item?id=8863",
+  "image": "/quiz/q13.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 14,
+  "question": "Humane's Ai Pin didn't have a conventional screen. What surface did its Laser Ink Display turn into one?",
+  "choices": [
+   "A wall",
+   "Your palm",
+   "A tabletop",
+   "Your sleeve"
+  ],
+  "round": "Startup Lore",
+  "answer": 1,
+  "answer_text": "Your palm",
+  "explanation": "Humane's launch materials showed the projector displaying controls on the user's hand.",
+  "source": "https://www.prnewswire.com/news-releases/humane-launches-ai-pin---marking-a-new-beginning-for-personal-ai-devices-301983548.html",
+  "image": "/quiz/q14.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 15,
+  "question": "Which design studio co-designed the bright orange rabbit r1?",
+  "choices": [
+   "IDEO",
+   "frog",
+   "Ammunition",
+   "teenage engineering"
+  ],
+  "round": "Startup Lore",
+  "answer": 3,
+  "answer_text": "teenage engineering",
+  "explanation": "Rabbit and teenage engineering are both credited for the design.",
+  "source": "https://hole.rabbit.tech/newsroom/introducing-r1ANSWERS",
+  "image": "/quiz/q15.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 16,
+  "question": "What ticker did The We Company propose for its 2019 IPO that didn't go through?",
+  "choices": [
+   "WORK",
+   "WE",
+   "OFFC",
+   "WCO"
+  ],
+  "round": "Startup Lore",
+  "answer": 1,
+  "answer_text": "WE",
+  "explanation": "The We Company's filing proposed WE. The question is about the withdrawn 2019 offering.",
+  "source": "https://www.sec.gov/Archives/edgar/data/1533523/000119312519220499/d781982ds1.htm",
+  "image": "/quiz/q16.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 17,
+  "question": "What inventor's name did Theranos give one of its blood-testing devices?",
+  "choices": [
+   "Tesla",
+   "Bell",
+   "Edison",
+   "Faraday"
+  ],
+  "round": "Startup Lore",
+  "answer": 2,
+  "answer_text": "Edison",
+  "explanation": "Federal court records identify the Theranos device as the Edison.",
+  "source": "https://cdn.ca9.uscourts.gov/datastore/opinions/2025/12/22/23-1040.pdf",
+  "image": "/quiz/q17.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 18,
+  "question": "Which New York neighborhood did Amazon select for part of HQ2 before scrapping the plan in 2019?",
+  "choices": [
+   "Long Island City",
+   "Hudson Yards",
+   "Downtown Brooklyn",
+   "DUMBO"
+  ],
+  "round": "Startup Lore",
+  "answer": 0,
+  "answer_text": "Long Island City",
+  "explanation": "Amazon selected Long Island City in Queens, then withdrew the New York plan.",
+  "source": "https://www.aboutamazon.com/news/company-news/amazon-selects-new-york-city-and-northern-virginia-for-new-headquartersANSWERS",
+  "image": "/quiz/q18.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 19,
+  "question": "Who is the president and CEO of Y Combinator?",
+  "choices": [
+   "Michael Seibel",
+   "Jessica Livingston",
+   "Paul Graham",
+   "Garry Tan"
+  ],
+  "round": "Startup Lore",
+  "answer": 3,
+  "answer_text": "Garry Tan",
+  "explanation": "Garry Tan, a YC alumnus and former Initialized Capital cofounder, is Y Combinator's president and CEO.",
+  "source": "https://www.ycombinator.com/people/garry-tan",
+  "image": "/quiz/q19.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 20,
+  "question": "The wood-paneled breakfast spot in Woodside where Netscape, PayPal, and other early internet deals were hashed out is:",
+  "choices": [
+   "Madera at the Rosewood",
+   "Buck's of Woodside",
+   "Il Fornaio in Palo Alto",
+   "The Battery in San Francisco"
+  ],
+  "round": "Startup Lore",
+  "answer": 1,
+  "answer_text": "Buck's of Woodside",
+  "explanation": "Buck's of Woodside is the kitschy diner that became Silicon Valley's unofficial term-sheet cafeteria in the 1990s and 2000s.",
+  "source": "https://en.wikipedia.org/wiki/Buck%27s_of_Woodside",
+  "image": "/quiz/q20.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 21,
+  "question": "Sand Hill Road, the peninsula's canonical venture-capital strip, is in:",
+  "choices": [
+   "Palo Alto",
+   "Mountain View",
+   "Menlo Park",
+   "Cupertino"
+  ],
+  "round": "Startup Lore",
+  "answer": 2,
+  "answer_text": "Menlo Park",
+  "explanation": "Sand Hill Road runs through Menlo Park, just west of Stanford; people often misplace it in Palo Alto, which is next door but not where the big firms sit.",
+  "source": "https://en.wikipedia.org/wiki/Sand_Hill_RoadANSWERS",
+  "image": "/quiz/q21.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 22,
+  "question": "WeWork's IPO materials made which homemade metric a running joke on tech Twitter?",
+  "choices": [
+   "Contribution margin after love",
+   "Community-adjusted EBITDA",
+   "Occupancy-adjusted ARR",
+   "Mission-positive cash flow"
+  ],
+  "round": "Startup Lore",
+  "answer": 1,
+  "answer_text": "Community-adjusted EBITDA",
+  "explanation": "WeWork highlighted 'community-adjusted EBITDA,' which added back basic costs so the number looked much healthier than ordinary earnings, and the internet did not let it go.",
+  "source": "https://www.sec.gov/Archives/edgar/data/1533523/000119312519220499/d781982ds1.htm",
+  "image": "/quiz/q22.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 23,
+  "question": "Who wrote the April 2020 essay 'It's Time to Build,' a pandemic-era tech-Twitter rallying cry?",
+  "choices": [
+   "Marc Andreessen",
+   "Paul Graham",
+   "Patrick Collison",
+   "Sam Altman"
+  ],
+  "round": "The Timeline",
+  "answer": 0,
+  "answer_text": "Marc Andreessen",
+  "explanation": "Marc Andreessen published 'It's Time to Build' on the a16z site in April 2020, arguing that the U.S. had lost the will and capacity to build physical and institutional things.",
+  "source": "https://a16z.com/its-time-to-build/",
+  "image": "/quiz/q23.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 24,
+  "question": "The All-In Podcast's fourth host, alongside Chamath Palihapitiya, Jason Calacanis, and David Friedberg, is:",
+  "choices": [
+   "Keith Rabois",
+   "David Sacks",
+   "Bill Gurley",
+   "Roelof Botha"
+  ],
+  "round": "The Timeline",
+  "answer": 1,
+  "answer_text": "David Sacks",
+  "explanation": "David Sacks, the former PayPal COO and Craft Ventures general partner, is the fourth regular All-In host.",
+  "source": "https://en.wikipedia.org/wiki/All-In_(podcast)ANSWERS",
+  "image": "/quiz/q24.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 25,
+  "question": "In startup-Twitter shorthand, a16z is:",
+  "choices": [
+   "Accel",
+   "Andreessen Horowitz",
+   "Index Ventures",
+   "Founders Fund"
+  ],
+  "round": "The Timeline",
+  "answer": 1,
+  "answer_text": "Andreessen Horowitz",
+  "explanation": "a16z is a numeronym for Andreessen Horowitz, the same way i18n stands for internationalization: A, then 16 letters, then z.",
+  "source": "https://a16z.com/about/",
+  "image": "/quiz/q25.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 26,
+  "question": "Paul Graham's 2024 'Founder Mode' essay was sparked by a talk from which CEO?",
+  "choices": [
+   "Patrick Collison",
+   "Jensen Huang",
+   "Brian Chesky",
+   "Reed Hastings"
+  ],
+  "round": "The Timeline",
+  "answer": 2,
+  "answer_text": "Brian Chesky",
+  "explanation": "Graham wrote 'Founder Mode' after Airbnb CEO Brian Chesky described ignoring conventional 'hire good managers and get out of the way' advice and staying deep in the details.",
+  "source": "https://www.paulgraham.com/foundermode.html",
+  "image": "/quiz/q26.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 27,
+  "question": "'American Dynamism' is the name of which firm's investment thesis and practice around defense, manufacturing, and national infrastructure?",
+  "choices": [
+   "Andreessen Horowitz",
+   "Founders Fund",
+   "Sequoia Capital",
+   "Lux Capital"
+  ],
+  "round": "The Timeline",
+  "answer": 0,
+  "answer_text": "Andreessen Horowitz",
+  "explanation": "Katherine Boyle coined and led a16z's American Dynamism practice, later a dedicated fund, focused on startups serving the national interest.",
+  "source": "https://a16z.com/building-american-dynamism/ANSWERS",
+  "image": "/quiz/q27.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 28,
+  "question": "The industry newsletter Stratechery is written by:",
+  "choices": [
+   "Benedict Evans",
+   "Packy McCormick",
+   "Ben Thompson",
+   "Casey Newton"
+  ],
+  "round": "The Timeline",
+  "answer": 2,
+  "answer_text": "Ben Thompson",
+  "explanation": "Ben Thompson has written Stratechery since 2013; Evans, McCormick (Not Boring), and Newton (Platformer) are neighboring but distinct newsletter voices.",
+  "source": "https://stratechery.com/about/",
+  "image": "/quiz/q28.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 29,
+  "question": "TBPN, the weekday Silicon Valley talk show streamed on X, is hosted by:",
+  "choices": [
+   "Jason Calacanis and Chamath Palihapitiya",
+   "John Coogan and Jordi Hays",
+   "Kara Swisher and Scott Galloway",
+   "Kevin Roose and Casey Newton"
+  ],
+  "round": "The Timeline",
+  "answer": 1,
+  "answer_text": "John Coogan and Jordi Hays",
+  "explanation": "TBPN is hosted by John Coogan and Jordi Hays; the other pairings host All-In-adjacent shows, Pivot, and Hard Fork respectively.",
+  "source": "https://en.wikipedia.org/wiki/TBPN",
+  "image": "/quiz/q29.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 30,
+  "question": "Which Balaji Srinivasan book argues that online communities should 'exit' into new startup societies?",
+  "choices": [
+   "The Network State",
+   "The Sovereign Individual",
+   "The Beginning of Infinity",
+   "Zero to One"
+  ],
+  "round": "The Timeline",
+  "answer": 0,
+  "answer_text": "The Network State",
+  "explanation": "Srinivasan's 2022 book The Network State sketches a path from a tightly aligned online community to a crowdfunded, diplomatically recognized society.",
+  "source": "https://thenetworkstate.com/ANSWERS",
+  "image": "/quiz/q30.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 31,
+  "question": "Complete Marc Andreessen's 2011 essay title: \"Why ___ Is Eating the World.\"",
+  "choices": [
+   "The Internet",
+   "Venture Capital",
+   "Software",
+   "Silicon Valley"
+  ],
+  "round": "The Timeline",
+  "answer": 2,
+  "answer_text": "Software",
+  "explanation": "The original essay was titled Why Software Is Eating the World.",
+  "source": "https://a16z.com/why-software-is-eating-the-world/",
+  "image": "/quiz/q31.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 32,
+  "question": "At F8 in 2014, Facebook swapped \"Move fast and break things\" for which decidedly less quotable motto?",
+  "choices": [
+   "Move fast and stay open",
+   "Move fast with stable infrastructure",
+   "Move fast and ship safely",
+   "Move fast with better defaults"
+  ],
+  "round": "The Timeline",
+  "answer": 1,
+  "answer_text": "Move fast with stable infrastructure",
+  "explanation": "Facebook's engineering team used the new motto in its 2014 open-source recap.",
+  "source": "https://engineering.fb.com/2014/06/27/core-infra/9-9-million-lines-of-code-and-still-moving-fast-facebook-open-source-in-2014/",
+  "image": "/quiz/q32.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 33,
+  "question": "On tech Twitter, e/acc stands for:",
+  "choices": [
+   "Effective Accelerationism",
+   "Effective Altruism",
+   "Existential Acceleration",
+   "Ethical Accumulation"
+  ],
+  "round": "The Timeline",
+  "answer": 0,
+  "answer_text": "Effective Accelerationism",
+  "explanation": "e/acc is effective accelerationism, a loosely organized, techno-optimist meme-ideology often set against 'decel' or pause-AI camps; it is not Effective Altruism.",
+  "source": "https://en.wikipedia.org/wiki/Effective_accelerationismANSWERS",
+  "image": "/quiz/q33.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 34,
+  "question": "Which company released Tay, the Twitter chatbot that lasted less than a day before being taken offline?",
+  "choices": [
+   "Google",
+   "Microsoft",
+   "IBM",
+   "Facebook"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 1,
+  "answer_text": "Microsoft",
+  "explanation": "Microsoft's postmortem says Tay was taken offline within its first 24 hours.",
+  "source": "https://blogs.microsoft.com/blog/2016/03/25/learning-tays-introduction/",
+  "image": "/quiz/q34.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 35,
+  "question": "The 2017 paper 'Attention Is All You Need' introduced which architecture?",
+  "choices": [
+   "LSTM",
+   "The GAN",
+   "The diffusion model",
+   "The Transformer"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 3,
+  "answer_text": "The Transformer",
+  "explanation": "Vaswani et al. introduced the Transformer, the attention-only architecture that later became the backbone of modern large language models.",
+  "source": "https://arxiv.org/abs/1706.03762",
+  "image": "/quiz/q35.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 36,
+  "question": "Which image model did Stability AI publicly release in August 2022 with LMU Munich and Runway?",
+  "choices": [
+   "Imagen",
+   "Firefly",
+   "Stable Diffusion",
+   "DALL·E 2"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 2,
+  "answer_text": "Stable Diffusion",
+  "explanation": "Stability AI traces the original public Stable Diffusion release to August 22, 2022.",
+  "source": "https://stability.ai/news-updates/celebrating-one-year-of-stable-diffusionANSWERS",
+  "image": "/quiz/q36.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 37,
+  "question": "Google's February 2023 Bard demo credited the wrong telescope with taking the first pictures of an exoplanet. Which telescope did it name?",
+  "choices": [
+   "Hubble",
+   "Spitzer",
+   "James Webb",
+   "Kepler"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 2,
+  "answer_text": "James Webb",
+  "explanation": "The demo named Webb; the first direct exoplanet image was made with the Very Large Telescope in 2004.",
+  "source": "https://www.marketscreener.com/quote/stock/ALPHABET-INC-24203373/news/Google-AI-chatbot-BARD-offers-inaccurate-information-in-company-ad-42930951/",
+  "image": "/quiz/q37.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 38,
+  "question": "Which Google product launched Audio Overviews, where two AI hosts talk through the source material you give it?",
+  "choices": [
+   "NotebookLM",
+   "Google Podcasts",
+   "Google Scholar",
+   "Google Recorder"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 0,
+  "answer_text": "NotebookLM",
+  "explanation": "NotebookLM introduced the two-host Audio Overview format in September 2024.",
+  "source": "https://blog.google/innovation-and-ai/products/notebooklm-audio-overviews/",
+  "image": "/quiz/q38.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 39,
+  "question": "Who was named interim OpenAI CEO in the November 17, 2023 announcement of Sam Altman's departure?",
+  "choices": [
+   "Mira Murati",
+   "Emmett Shear",
+   "Greg Brockman",
+   "Ilya Sutskever"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 0,
+  "answer_text": "Mira Murati",
+  "explanation": "The initial announcement named Murati; Shear came later, which is why the date matters.",
+  "source": "https://openai.com/blog/openai-announces-leadership-transition/ANSWERS",
+  "image": "/quiz/q39.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 40,
+  "question": "Who is the CEO of Anthropic?",
+  "choices": [
+   "Daniela Amodei",
+   "Dario Amodei",
+   "Chris Olah",
+   "Jared Kaplan"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 1,
+  "answer_text": "Dario Amodei",
+  "explanation": "Dario Amodei is Anthropic's cofounder and CEO; his sister Daniela Amodei is the cofounder and president, a common mix-up.",
+  "source": "https://www.anthropic.com/company/leadership",
+  "image": "/quiz/q40.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 41,
+  "question": "After leaving OpenAI, Ilya Sutskever cofounded which lab?",
+  "choices": [
+   "Thinking Machines Lab",
+   "Anthropic",
+   "Safe Superintelligence",
+   "Inflection AI"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 2,
+  "answer_text": "Safe Superintelligence",
+  "explanation": "In June 2024 Sutskever launched Safe Superintelligence (SSI) with Daniel Gross and Daniel Levy, saying the company's one goal was a safe superintelligence.",
+  "source": "https://ssi.inc/",
+  "image": "/quiz/q41.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 42,
+  "question": "Who coined the phrase 'vibe coding'?",
+  "choices": [
+   "Andrej Karpathy",
+   "Simon Willison",
+   "swyx",
+   "George Hotz"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 0,
+  "answer_text": "Andrej Karpathy",
+  "explanation": "Andrej Karpathy coined 'vibe coding' in a February 2025 post describing a style of building software by letting the model write the code and barely reading the diffs.",
+  "source": "https://x.com/karpathy/status/1886192184808149383ANSWERS",
+  "image": "/quiz/q42.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 43,
+  "question": "What was the name of the reasoning model DeepSeek released on January 20, 2025?",
+  "choices": [
+   "DeepSeek-V2",
+   "DeepSeek-R1",
+   "DeepSeek-Coder",
+   "DeepSeek-VL"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 1,
+  "answer_text": "DeepSeek-R1",
+  "explanation": "DeepSeek's January 20 announcement introduced R1 and its distilled variants.",
+  "source": "https://deepseek.com/en/news/deepseek-r1/",
+  "image": "/quiz/q43.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 44,
+  "question": "Which game did Anthropic use to show off Claude 3.7 Sonnet's ability to keep working toward a goal over thousands of steps?",
+  "choices": [
+   "Pokémon Crystal",
+   "Pokémon Emerald",
+   "Pokémon Platinum",
+   "Pokémon Red"
+  ],
+  "round": "AI Had A Moment",
+  "answer": 3,
+  "answer_text": "Pokémon Red",
+  "explanation": "Anthropic used Pokémon Red and tracked how far different Claude models progressed.",
+  "source": "https://www.anthropic.com/news/visible-extended-thinking",
+  "image": "/quiz/q44.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 45,
+  "question": "In Anthropic's 2025 experiment with an AI-run office shop, which decidedly non-snack item did employees persuade the bot to stock?",
+  "choices": [
+   "Copper bars",
+   "Steel bearings",
+   "Brass paperweights",
+   "Tungsten cubes"
+  ],
+  "round": "Deep Cuts",
+  "answer": 3,
+  "answer_text": "Tungsten cubes",
+  "explanation": "Project Vend's AI shopkeeper, Claudius, ended up ordering and selling tungsten cubes.",
+  "source": "https://www.anthropic.com/research/project-vend-1ANSWERS",
+  "image": "/quiz/q45.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 46,
+  "question": "Anthropic has said its assistant Claude is named after:",
+  "choices": [
+   "Claude Monet",
+   "Claude Shannon",
+   "Claude Debussy",
+   "Claude Lévi-Strauss"
+  ],
+  "round": "Deep Cuts",
+  "answer": 1,
+  "answer_text": "Claude Shannon",
+  "explanation": "Cofounder Dario Amodei has said Claude is named after Claude Shannon, the mathematician often called the father of information theory.",
+  "source": "https://en.wikipedia.org/wiki/Claude_(language_model)",
+  "image": "/quiz/q46.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 47,
+  "question": "The company that builds the Cursor editor is called:",
+  "choices": [
+   "Anysphere",
+   "Cursor Labs",
+   "Magic",
+   "Cognition"
+  ],
+  "round": "Deep Cuts",
+  "answer": 0,
+  "answer_text": "Anysphere",
+  "explanation": "Cursor is the product; the underlying company is Anysphere, Inc., which is easy to miss if you only ever see the editor's name.",
+  "source": "https://en.wikipedia.org/wiki/Cursor_(company)",
+  "image": "/quiz/q47.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 48,
+  "question": "Who wrote the 2024 essay 'Situational Awareness: The Decade Ahead'?",
+  "choices": [
+   "Leopold Aschenbrenner",
+   "Zvi Mowshowitz",
+   "Gwern Branwen",
+   "Eliezer Yudkowsky"
+  ],
+  "round": "Deep Cuts",
+  "answer": 0,
+  "answer_text": "Leopold Aschenbrenner",
+  "explanation": "Former OpenAI researcher Leopold Aschenbrenner self-published the long 2024 essay arguing that AGI in this decade was 'strikingly plausible' and that a compute-and-security race would follow.",
+  "source": "https://situational-awareness.ai/ANSWERS",
+  "image": "/quiz/q48.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 49,
+  "question": "Worldcoin's Orb is designed to scan which biometric in order to issue a 'proof of unique person'?",
+  "choices": [
+   "Fingerprints",
+   "Face geometry",
+   "Irises",
+   "Voiceprints"
+  ],
+  "round": "Deep Cuts",
+  "answer": 2,
+  "answer_text": "Irises",
+  "explanation": "The Orb, built by Tools for Humanity, takes near-infrared images of a person's irises and turns them into an iris code used to check uniqueness.",
+  "source": "https://world.org/blog/world/understanding-orb-why-worldcoin-uses-biometrics",
+  "image": "/quiz/q49.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 50,
+  "question": "xAI's chatbot name 'Grok' is taken from which novel, where the word means to understand something so completely you merge with it?",
+  "choices": [
+   "Dune",
+   "Stranger in a Strange Land",
+   "Neuromancer",
+   "The Moon Is a Harsh Mistress"
+  ],
+  "round": "Deep Cuts",
+  "answer": 1,
+  "answer_text": "Stranger in a Strange Land",
+  "explanation": "Robert A. Heinlein coined 'grok' as a Martian word in his 1961 novel Stranger in a Strange Land, and xAI has pointed to that source for the name.",
+  "source": "https://en.wikipedia.org/wiki/Grok_(chatbot)",
+  "image": "/quiz/q50.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 51,
+  "question": "The 2021 paper 'On the Dangers of Stochastic Parrots' uses that phrase to argue that large language models:",
+  "choices": [
+   "Can produce fluent language without genuine understanding",
+   "Will become conscious if they are scaled far enough",
+   "Should be trained only on synthetic data",
+   "Already qualify as legal persons"
+  ],
+  "round": "Deep Cuts",
+  "answer": 0,
+  "answer_text": "Can produce fluent language without genuine understanding",
+  "explanation": "Bender, Gebru, McMillan-Major, and Shmitchell used 'stochastic parrots' to describe models that stitch together likely sequences from training data without the understanding the fluency can imply.",
+  "source": "https://doi.org/10.1145/3442188.3445922ANSWERS",
+  "image": "/quiz/q51.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 52,
+  "question": "dang, the lead moderator of Hacker News, is:",
+  "choices": [
+   "Daniel Gross",
+   "Dan Kan",
+   "Daniel Gackle",
+   "Dan Lyons"
+  ],
+  "round": "Deep Cuts",
+  "answer": 2,
+  "answer_text": "Daniel Gackle",
+  "explanation": "Daniel Gackle, known on the site as dang, is Y Combinator's head of Hacker News and the moderator whose calm, slightly formal replies are a lore unto themselves.",
+  "source": "https://www.newyorker.com/news/letter-from-silicon-valley/the-lonely-work-of-moderating-hacker-news",
+  "image": "/quiz/q52.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 53,
+  "question": "When OpenAI created its 'capped-profit' subsidiary in 2019, first-round investor returns were originally capped at:",
+  "choices": [
+   "10×",
+   "100×",
+   "20×",
+   "1,000×"
+  ],
+  "round": "Deep Cuts",
+  "answer": 1,
+  "answer_text": "100×",
+  "explanation": "OpenAI's 2019 launch of OpenAI LP said first-round returns were capped at 100× the investment, with anything above that going back to the nonprofit.",
+  "source": "https://openai.com/index/openai-lp/",
+  "image": "/quiz/q53.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 54,
+  "question": "Which city's ride-hailing waitlist did Waymo remove in June 2024, opening the service to everyone there?",
+  "choices": [
+   "Los Angeles",
+   "Austin",
+   "Phoenix",
+   "San Francisco"
+  ],
+  "round": "Deep Cuts",
+  "answer": 3,
+  "answer_text": "San Francisco",
+  "explanation": "Waymo announced the San Francisco change on June 25, 2024.",
+  "source": "https://waymo.com/blog/2024/06/waymo-one-is-now-open-to-everyone-in-san-francisco/ANSWERS",
+  "image": "/quiz/q54.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 55,
+  "question": "July 2024's wall of Windows blue screens had a number. Which CrowdStrike channel file did the incident report identify?",
+  "choices": [
+   "291",
+   "219",
+   "192",
+   "129"
+  ],
+  "round": "Deep Cuts",
+  "answer": 0,
+  "answer_text": "291",
+  "explanation": "CrowdStrike named Channel File 291 in its root-cause analysis.",
+  "source": "https://www.crowdstrike.com/en-us/blog/channel-file-291-rca-available/",
+  "image": "/quiz/q55.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ },
+ {
+  "n": 56,
+  "question": "Jian-Yang's food-recognition app on HBO's Silicon Valley could confidently separate everything into which two categories?",
+  "choices": [
+   "Pizza / Not Pizza",
+   "Burger / Not Burger",
+   "Taco / Not Taco",
+   "Hot Dog / Not Hot Dog"
+  ],
+  "round": "Deep Cuts",
+  "answer": 3,
+  "answer_text": "Hot Dog / Not Hot Dog",
+  "explanation": "SeeFood turned out to be a two-label hot dog classifier.",
+  "source": "https://www.youtube.com/watch?v=AJsOA4Zl6IoATTRIBUTIONS",
+  "image": "/quiz/q56.jpg",
+  "image_size": [
+   1274,
+   717
+  ]
+ }
+]

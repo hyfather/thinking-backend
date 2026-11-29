@@ -1,0 +1,77 @@
+import type { DB } from "./db.ts";
+
+// A step-by-step record of how one job was handled: every tool call the agent
+// made (with short previews of arguments and results), its interim notes, the
+// state commit, conflicts and retries. Stored on the job row and flushed after
+// every step, so the frontend can show a run while it is still in progress.
+//
+// Previews are truncated and only ever shown to the session that made the
+// request (see /_ia/activity in the gateway).
+
+export type TraceStep =
+  | { kind: "attempt"; at: number; n: number; queued_ms: number }
+  | { kind: "tool"; at: number; turn: number; name: string; args: string; result: string; error: boolean; ms: number }
+  | { kind: "note"; at: number; turn: number; text: string }
+  | { kind: "commit"; at: number; writes: string[] }
+  | { kind: "conflict"; at: number; key: string }
+  | { kind: "retry"; at: number; reason: string }
+  | { kind: "error"; at: number; message: string }
+  | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
+
+// Without `at` (filled in by add); a plain Omit would collapse the union.
+type StepInput = TraceStep extends infer S ? (S extends TraceStep ? Omit<S, "at"> : never) : never;
+
+const MAX_STEPS = 120;
+const PREVIEW = 400;
+
+export const preview = (v: unknown, n = PREVIEW): string => {
+  const s = typeof v === "string" ? v : JSON.stringify(v) ?? "";
+  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+};
+
+export class Trace {
+  private db: DB | null;
+  private jobId: string;
+  readonly steps: TraceStep[];
+  turn = 0; // the engine updates this as model turns arrive
+
+  constructor(db: DB | null, jobId: string, existing: string | null = null) {
+    this.db = db;
+    this.jobId = jobId;
+    let prev: TraceStep[] = [];
+    try {
+      const v = existing ? JSON.parse(existing) : [];
+      if (Array.isArray(v)) prev = v;
+    } catch {
+      /* corrupt trace: start over */
+    }
+    this.steps = prev;
+  }
+
+  add(step: StepInput): void {
+    if (this.steps.length >= MAX_STEPS) {
+      if (this.steps.length === MAX_STEPS) this.steps.push({ kind: "note", at: Date.now(), turn: this.turn, text: "(trace truncated)" });
+      if (step.kind !== "result" && step.kind !== "commit" && step.kind !== "error") return;
+    }
+    this.steps.push({ ...step, at: Date.now() } as TraceStep);
+    this.flush();
+  }
+
+  tool(name: string, args: unknown, resultText: string, error: boolean, ms: number): void {
+    this.add({ kind: "tool", turn: this.turn, name, args: preview(args), result: preview(resultText), error, ms });
+  }
+
+  note(text: string): void {
+    const t = text.trim();
+    if (t) this.add({ kind: "note", turn: this.turn, text: preview(t, 1000) });
+  }
+
+  private flush(): void {
+    if (!this.db) return;
+    try {
+      this.db.prepare("UPDATE jobs SET trace = ? WHERE id = ?").run(JSON.stringify(this.steps), this.jobId);
+    } catch {
+      // a trace is diagnostics; never fail a job over it
+    }
+  }
+}

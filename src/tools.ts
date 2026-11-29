@@ -1,0 +1,347 @@
+import { z } from "zod";
+import { type SealedMap, unsealParams, unsealRow } from "./auth.ts";
+import { activeBans, banIp, unbanIp } from "./bans.ts";
+import type { AppConfig, Config } from "./config.ts";
+import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
+import { metrics } from "./metrics.ts";
+import { newId } from "./queue.ts";
+import { StoreError, type Txn } from "./store.ts";
+import type { Trace } from "./trace.ts";
+import { ALL_DIMENSIONS, PUBLIC_DIMENSIONS, type TrafficStore } from "./traffic.ts";
+import type { JobRow } from "./types.ts";
+
+// The only things the agent can do. Claude Code's built-in tools (Bash, Read,
+// Write, WebFetch, ...) are switched off, so these functions are the sandbox:
+// app data goes through a transaction, egress through an allowlist, operational
+// changes through bounded knobs, and new code through a review queue.
+
+export interface ToolContext {
+  db: DB;
+  cfg: Config;
+  app: AppConfig;
+  job: JobRow;
+  tx: Txn; // the app database, for this run
+  knobDefaults: Knobs;
+  trace?: Trace;
+  traffic?: TrafficStore | null; // the page-view log, when it is on
+  sealed?: SealedMap; // values this request's agent may store but not read
+}
+
+export interface ToolDef {
+  name: string;
+  description: string;
+  shape: z.ZodRawShape;
+  run: (args: any, ctx: ToolContext) => Promise<unknown>;
+}
+
+const table = z.string().describe("Table name (see the schema in your instructions)");
+const rowId = z.union([z.string(), z.number()]).describe("Primary-key value");
+const row = z.record(z.string(), z.any()).describe("Column -> value. Objects/arrays are stored as JSON text.");
+
+// Results can be large; keep tool output (and the model's context) bounded.
+const MAX_RESULT_CHARS = 40_000;
+
+const dbQuery: ToolDef = {
+  name: "db_query",
+  description:
+    "Run a read-only SQL query (SELECT / WITH ... SELECT) on the app database, with ? placeholders and params. Use it for lists, filters, joins, counts and aggregates. Returns up to `limit` rows (default 100, max 500). It sees committed data, not this request's own pending writes.",
+  shape: {
+    sql: z.string().max(8000),
+    params: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).max(100).optional(),
+    limit: z.number().int().min(1).max(500).optional(),
+  },
+  run: async (a, c) => {
+    const r = c.tx.query(a.sql, unsealParams(c.sealed, a.params ?? []), a.limit ?? 100);
+    let rows = r.rows;
+    let text = JSON.stringify(rows);
+    let cut = false;
+    while (text.length > MAX_RESULT_CHARS && rows.length > 1) {
+      rows = rows.slice(0, Math.floor(rows.length / 2));
+      text = JSON.stringify(rows);
+      cut = true;
+    }
+    return { rows, count: rows.length, ...(r.truncated || cut ? { truncated: true, note: "more rows exist: narrow the query or page with WHERE id < ?" } : {}) };
+  },
+};
+
+const dbGet: ToolDef = {
+  name: "db_get",
+  description:
+    "Read one row by primary key (null if missing). Use this for any row your writes depend on: if it changes before this request finishes, the request is re-run on fresh data. Sees this request's own pending writes.",
+  shape: { table, id: rowId },
+  run: async (a, c) => ({ row: c.tx.get(a.table, unsealParams(c.sealed, [a.id])[0]) }),
+};
+
+const dbInsert: ToolDef = {
+  name: "db_insert",
+  description:
+    "Insert a row. Omit a TEXT primary key to get a generated time-sortable one; the id is returned. Applied atomically with this request's other writes, only if it answers with status < 500.",
+  shape: { table, row },
+  run: async (a, c) => ({ ok: true, ...c.tx.insert(a.table, unsealRow(c.sealed, a.table, a.row)) }),
+};
+
+const dbUpdate: ToolDef = {
+  name: "db_update",
+  description: "Update columns of one row by primary key (the row must exist). Applied with this request's other writes.",
+  shape: { table, id: rowId, set: row },
+  run: async (a, c) => c.tx.update(a.table, a.id, unsealRow(c.sealed, a.table, a.set)),
+};
+
+const dbDelete: ToolDef = {
+  name: "db_delete",
+  description: "Delete one row by primary key. Applied with this request's other writes.",
+  shape: { table, id: rowId },
+  run: async (a, c) => c.tx.delete(a.table, a.id),
+};
+
+const dbIncrement: ToolDef = {
+  name: "db_increment",
+  description:
+    "Add `by` (default 1, may be negative) to a numeric column of one row, creating the row if needed. Use it for counters: concurrent requests never conflict over it, so don't read-then-write counters.",
+  shape: { table, id: rowId, column: z.string(), by: z.number().optional() },
+  run: async (a, c) => c.tx.increment(a.table, a.id, a.column, a.by ?? 1),
+};
+
+const httpFetch: ToolDef = {
+  name: "http_fetch",
+  description:
+    "Call a third-party HTTP API. Only hosts in the app's egress allowlist are reachable; credentials are added for you. Response body is truncated to 20 KB.",
+  shape: {
+    url: z.string().url(),
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    body: z.string().max(32_000).optional(),
+  },
+  run: async (a, c) => {
+    const url = new URL(a.url);
+    const rule = c.app.egress.find((e) => e.host === url.hostname);
+    if (url.protocol !== "https:" || !rule) return { error: `host not allowed: ${url.hostname}` };
+    const headers: Record<string, string> = { ...(a.headers ?? {}) };
+    if (rule.auth_env && process.env[rule.auth_env]) {
+      headers[rule.auth_header ?? "authorization"] = process.env[rule.auth_env]!;
+    }
+    const res = await fetch(url, {
+      method: a.method ?? "GET",
+      headers,
+      body: a.body,
+      redirect: "manual", // a redirect could leave the allowlist
+      signal: AbortSignal.timeout(15_000),
+    });
+    const text = await res.text();
+    event(c.db, "info", "egress", { job: c.job.id, host: url.hostname, status: res.status });
+    return { status: res.status, content_type: res.headers.get("content-type"), body: text.slice(0, 20_000) };
+  },
+};
+
+const escalate: ToolDef = {
+  name: "escalate",
+  description:
+    "Hand an edge case to a human via the support portal (email/webhook). Use for things you must not decide alone: refunds, legal, abuse reports, anything ambiguous with real-world consequences.",
+  shape: {
+    severity: z.enum(["low", "normal", "high", "page"]),
+    subject: z.string().max(200),
+    body: z.string().max(4000),
+  },
+  run: async (a, c) => {
+    const r = c.db
+      .prepare("INSERT INTO escalations (at, severity, subject, body, job_id) VALUES (?, ?, ?, ?, ?) RETURNING id")
+      .get(Date.now(), a.severity, a.subject, a.body, c.job.id) as { id: number };
+    if (c.cfg.supportWebhookUrl) {
+      try {
+        const res = await fetch(c.cfg.supportWebhookUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: r.id, ...a, job_id: c.job.id, app: c.app.name }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) c.db.prepare("UPDATE escalations SET delivered = 1 WHERE id = ?").run(r.id);
+      } catch {
+        // stays undelivered; visible in `npm run ia -- escalations`
+      }
+    }
+    return { ticket: r.id };
+  },
+};
+
+const proposeHandler: ToolDef = {
+  name: "propose_handler",
+  description: `Propose plain JavaScript that answers a route without calling the model, for routes whose logic is fully mechanical (e.g. listing stored records). A human reviews it, then it runs in shadow mode next to you before it serves traffic. The code must define:
+function handle(req, db) { ... return { status, content_type, body, cache, cache_ttl_s }; }
+req has the same shape as the request you receive. db mirrors your database tools, synchronously and with the same return values: db.query(sql, params) -> {rows}, db.get(table, id) -> {row}, db.insert(table, row) -> {ok, id}, db.update(table, id, set) -> {ok}, db.delete(table, id) -> {ok}, db.increment(table, id, column, by) -> {ok}. No imports, no network, no async, must finish in ${50} ms. Propose at most once per route.`,
+  shape: {
+    route: z.string().describe('e.g. "GET /api/entries"'),
+    code: z.string().max(20_000),
+    rationale: z.string().max(1000),
+  },
+  run: async (a, c) => {
+    if (!/^(GET|HEAD|POST|PUT|PATCH|DELETE|\*) \/\S*$/.test(a.route)) return { error: "route must look like 'GET /path' or 'GET /prefix*'" };
+    const open = c.db
+      .prepare("SELECT id FROM handlers WHERE route = ? AND state IN ('proposed','shadow','active')")
+      .get(a.route) as { id: string } | undefined;
+    if (open) return { error: `route already has handler ${open.id}` };
+    const id = newId().slice(0, 12);
+    c.db
+      .prepare("INSERT INTO handlers (id, route, code, rationale, state, job_id, created_at) VALUES (?, ?, ?, ?, 'proposed', ?, ?)")
+      .run(id, a.route, a.code, a.rationale, c.job.id, Date.now());
+    event(c.db, "info", "handler.proposed", { id, route: a.route });
+    return { id, state: "proposed" };
+  },
+};
+
+// Turn away the visitor behind the current request for a while. Deliberately
+// scoped to the requester (job.client), never a client named in arguments, so a
+// crafted request can't get the agent to block somebody else.
+const restrictClient: ToolDef = {
+  name: "restrict_client",
+  description:
+    "Temporarily turn away the visitor who sent THIS request (all their API requests get 403 for the given minutes). Use only on clear evidence of abuse in <access_context> or the request itself: scanning/probing, spam or retry floods, repeated rejected submissions, attacks. Not for a single bad request or an honest mistake. Max 60 minutes; a human can see and lift it.",
+  shape: {
+    minutes: z.number().int().min(1).max(60),
+    reason: z.string().min(3).max(300).describe("Short, factual: what pattern you saw"),
+  },
+  run: async (a, c) => {
+    if (c.job.kind !== "http" || !c.job.client) return { error: "no client to restrict" };
+    const until = Date.now() + a.minutes * 60_000;
+    c.db
+      .prepare(
+        `INSERT INTO restrictions (client, until, reason, job_id, created_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until), reason = excluded.reason, job_id = excluded.job_id`,
+      )
+      .run(c.job.client, until, a.reason, c.job.id, Date.now());
+    event(c.db, "warn", "client.restricted", { client: c.job.client.slice(0, 8), minutes: a.minutes, reason: a.reason, job: c.job.id, route: c.job.route });
+    return { ok: true, until: new Date(until).toISOString() };
+  },
+};
+
+// Aggregates over the page-view log (src/traffic.ts). The request agent gets the
+// dimensions that don't identify anyone; the operations agent gets all of them.
+const trafficStats = (sensitive: boolean): ToolDef => ({
+  name: "traffic_stats",
+  description: `Visitor traffic, aggregated from the site's page-view log (one row per page load, sent by the browser; requests that load no page, such as API calls and most bots, are not in it). Returns totals and, with group_by, one row per group: page_views, visitors (distinct browsers), sessions, ips. Dimensions for group_by and filter: ${(sensitive ? ALL_DIMENSIONS : PUBLIC_DIMENSIONS).join(", ")}. "day" and "hour" are UTC and sort by time; other groupings sort by page_views.${sensitive ? "" : " Numbers are fine to share; you cannot see individual visitors."}`,
+  shape: {
+    group_by: z.array(z.string()).max(3).optional().describe("Up to 3 dimensions, e.g. [\"day\"] or [\"browser\", \"os\"]. Omit for totals only."),
+    since_hours: z.number().int().min(1).max(24 * 400).optional().describe("How far back to look. Default 24."),
+    filter: z.record(z.string(), z.string()).optional().describe("Exact matches, e.g. {\"path\": \"/info\"}"),
+    limit: z.number().int().min(1).max(200).optional(),
+  },
+  run: async (a, c) => {
+    if (!c.traffic) return { error: "the traffic log is not available" };
+    await c.traffic.ingest(c.db); // include page views from the last few seconds
+    return c.traffic.stats(a, sensitive, c.cfg.trafficRetainDays * 24);
+  },
+});
+const trafficPublic = trafficStats(false);
+const trafficOps = trafficStats(true);
+
+// ---------- ops-only ----------
+
+const metricsTool: ToolDef = {
+  name: "metrics",
+  description: "Queue depth, latency percentiles, error rate, model cost and warm-start ratio over a window.",
+  shape: { window_s: z.number().int().min(60).max(86_400).optional() },
+  run: async (a, c) => metrics(c.db, a.window_s ?? 300),
+};
+
+const recentErrors: ToolDef = {
+  name: "recent_errors",
+  description: "The most recent failed jobs and warning/error events.",
+  shape: { limit: z.number().int().min(1).max(50).optional() },
+  run: async (a, c) => {
+    const limit = a.limit ?? 20;
+    const jobs = c.db
+      .prepare("SELECT id, route, error, attempts, finished_at FROM jobs WHERE state = 'failed' ORDER BY finished_at DESC LIMIT ?")
+      .all(limit);
+    const events = c.db
+      .prepare("SELECT at, level, kind, data FROM events WHERE level != 'info' ORDER BY id DESC LIMIT ?")
+      .all(limit);
+    return { jobs, events };
+  },
+};
+
+const KNOB_RULES: Record<keyof Knobs, (v: unknown, c: ToolContext) => string | null> = {
+  concurrency: (v, c) =>
+    Number.isInteger(v) && (v as number) >= 1 && (v as number) <= c.cfg.maxConcurrency ? null : `integer 1..${c.cfg.maxConcurrency}`,
+  shed_load: (v) => (typeof v === "boolean" ? null : "boolean"),
+  sync_wait_ms: (v) => (Number.isInteger(v) && (v as number) >= 1000 && (v as number) <= 60_000 ? null : "integer 1000..60000"),
+  cache_floor_s: (v) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 600 ? null : "integer 0..600"),
+};
+
+const setKnobTool: ToolDef = {
+  name: "set_knob",
+  description: `Change a runtime setting (takes effect within seconds, no restart):
+- concurrency: Claude Code processes running in parallel (bounded by the instance's memory)
+- shed_load: true = new uncached work gets 503 so nginx serves stale copies; use only when the queue is far behind
+- sync_wait_ms: how long the gateway holds a request open before answering 202 + job id
+- cache_floor_s: minimum cache lifetime for shareable GET responses while under load (0 = off)
+Explain why in 'reason'.`,
+  shape: {
+    name: z.enum(["concurrency", "shed_load", "sync_wait_ms", "cache_floor_s"]),
+    value: z.any(),
+    reason: z.string().max(500),
+  },
+  run: async (a, c) => {
+    const err = KNOB_RULES[a.name as keyof Knobs](a.value, c);
+    if (err) return { error: `${a.name} must be ${err}` };
+    const before = getKnobs(c.db, c.knobDefaults)[a.name as keyof Knobs];
+    setKnob(c.db, a.name, a.value, `ops:${c.job.id}`);
+    event(c.db, "warn", "knob.changed", { name: a.name, from: before, to: a.value, reason: a.reason, job: c.job.id });
+    return { ok: true, from: before, to: a.value };
+  },
+};
+
+// IP bans at nginx (src/bans.ts). Operations agent only: it never sees request content,
+// so nothing a visitor writes can talk it into banning someone.
+const banIpTool: ToolDef = {
+  name: "ban_ip",
+  description:
+    "Make nginx refuse every request from one IP address (403) for a number of hours; takes effect within a few seconds. A blunt tool: an address can be an office, a school or a mobile carrier with many innocent people behind it. Use it only for clear, sustained abuse from that address that the per-visitor safeguards are not containing, with the shortest duration that will do, and say what you saw in 'reason'. Private addresses and this machine are refused. Banning again changes the duration.",
+  shape: {
+    ip: z.string().max(64).describe("One IPv4 or IPv6 address, no ranges"),
+    hours: z.number().int().min(1).max(168).describe("How long. Start with 1-24."),
+    reason: z.string().min(10).max(300).describe("Factual: what this address did, with numbers"),
+  },
+  run: async (a, c) => banIp(c.db, c.cfg, a.ip, a.hours, a.reason, `ops:${c.job.id}`),
+};
+
+const unbanIpTool: ToolDef = {
+  name: "unban_ip",
+  description: "Lift the ban on one IP address.",
+  shape: { ip: z.string().max(64) },
+  run: async (a, c) => unbanIp(c.db, c.cfg, a.ip, `ops:${c.job.id}`),
+};
+
+const ipBansTool: ToolDef = {
+  name: "ip_bans",
+  description: "The IP addresses nginx is refusing right now, with when each ban ends, why and who set it.",
+  shape: {},
+  run: async (_a, c) => ({ bans: activeBans(c.db).map((b) => ({ ip: b.ip, until: new Date(b.until).toISOString(), reason: b.reason, by: b.by })) }),
+};
+
+export function toolsFor(kind: "http" | "ops", cfg: Config, app: AppConfig): ToolDef[] {
+  if (kind === "ops") {
+    return [metricsTool, recentErrors, setKnobTool, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
+  }
+  const t = [dbQuery, dbGet, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
+  if (cfg.traffic) t.push(trafficPublic);
+  if (app.egress.length) t.push(httpFetch); // only offered when the app allows a host
+  if (cfg.handlersEnabled) t.push(proposeHandler);
+  return t;
+}
+
+// Shared wrapper: every tool returns JSON text; errors become tool errors the model can read.
+// Every call is recorded in the job's trace.
+export async function runTool(def: ToolDef, args: unknown, ctx: ToolContext): Promise<{ text: string; isError: boolean }> {
+  const t0 = Date.now();
+  let r: { text: string; isError: boolean };
+  try {
+    const parsed = z.object(def.shape).parse(args);
+    const out = await def.run(parsed, ctx);
+    const isError = typeof out === "object" && out !== null && "error" in out;
+    r = { text: JSON.stringify(out), isError };
+  } catch (e) {
+    const msg = e instanceof StoreError || e instanceof z.ZodError ? e.message : `tool failed: ${(e as Error).message}`;
+    r = { text: JSON.stringify({ error: msg }), isError: true };
+  }
+  ctx.trace?.tool(def.name, args, r.text, r.isError, Date.now() - t0);
+  return r;
+}

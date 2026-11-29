@@ -1,0 +1,292 @@
+# thinking-backend
+
+A web app whose backend is a pool of Claude Code agents. Each API request that needs
+judgement or changes state becomes a job; an agent reads the app's instructions, runs SQL
+through a small set of tools, and returns the HTTP response. Everything that needs no
+judgement is answered before it gets that far. A second, scheduled agent watches the
+metrics and keeps the site up.
+
+The included app is a quiz, "Too Online": 56 illustrated multiple-choice questions, accounts,
+a leaderboard. It runs on one EC2 instance: nginx, a Node gateway, a Node worker, SQLite and
+DuckDB.
+
+```
+ Browser
+   │
+ nginx :80 ─────────────── static frontend (site/public)
+   │  rate limits per IP, IP bans, short-lived cache for public answers,
+   │  collapses identical concurrent requests
+   ▼
+ gateway :8080  (src/gateway.ts, one Node process)
+   │  1. verify the session cookie, redact password fields
+   │  2. the app's own code, site/bff.js: lookups, validation, login (read-only database)
+   │  3. response cache   4. compiled handlers   5. enqueue a job
+   │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
+   ▼
+ ia.sqlite  jobs queue · cache · activity log · bans · knobs
+   ▲
+ worker  (src/worker.ts, one Node process + N Claude Code processes)
+   │  claims jobs by priority, pre-started agents, per-job timeout / turn / USD limits,
+   │  one transaction per run, re-run on a write conflict
+   ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
+   │                   escalate · restrict_client · propose_handler · traffic_stats
+   └── ops agent (every 5 min)   metrics · recent_errors · set_knob · ban_ip · traffic_stats
+
+ app.sqlite      the app's tables: the only data the request agent can write
+ obs.sqlite      request metrics: per second (2 h), per minute (30 d), per hour (400 d)
+ traffic.duckdb  page-view log, written and read by the worker
+```
+
+## What is in this repository
+
+| Path | What |
+|---|---|
+| `src/` | The platform: gateway, worker, queue, tools, caches, metrics, auth. TypeScript, run directly by Node (no build step). |
+| `src/dash/` | The operator dashboard and the chart kit `/info` shares with it. |
+| `site/` | The app: `APP.md` (the agent's instructions), `bff.js`, `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
+| `deploy/` | Everything that puts it on a machine: `setup.sh`, the nginx site, systemd units, the IP-ban helper, `env.example`. See [deploy/README.md](deploy/README.md). |
+| `scripts/` | `loadtest.ts` (load generator) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
+
+Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
+(`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
+name `intelligent-app` (paths, and services `ia-gateway`, `ia-worker`).
+
+## Deploy on EC2
+
+1. Launch an instance: Amazon Linux 2023 or Ubuntu 24.04, x86_64 or arm64. Memory is what
+   limits the agent pool (see Sizing). Security group: 80 (and 443) from the internet, 22 from you.
+2. On the instance, clone this repository somewhere other than `/opt/intelligent-app`
+   (your home directory is fine), then from the checkout:
+
+   ```bash
+   sudo ANTHROPIC_API_KEY=sk-ant-... deploy/setup.sh
+   ```
+
+   No key yet? `sudo deploy/setup.sh --mock` brings the whole stack up with a scripted
+   stand-in for the model; add credentials later (step 3).
+3. Credentials live in `/etc/intelligent-app/env` (mode 600). Instead of an API key you can use
+   Amazon Bedrock through the instance role: attach a role with Bedrock access, set
+   `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`, and put your region's Bedrock model ids in
+   `site/models.json`. Then `sudo systemctl restart ia-worker`.
+4. Open `http://<public-ip>/`.
+
+`setup.sh` installs nginx and Node 24, creates an `ia` system user, copies the checkout to
+`/opt/intelligent-app` (owned by root, read-only to the services), runs `npm ci` there
+(DuckDB arrives as a prebuilt binary; SQLite is built into Node), installs the nginx site, two
+hardened systemd services, the IP-ban helper, a few kernel network settings and the `ia`
+operator command. It is safe to re-run.
+
+**Update:** `git pull && sudo deploy/setup.sh`. The worker drains: running jobs finish (up to
+60 s) or go back in the queue, and clients holding a job id keep polling across the restart.
+
+**TLS:** put an ALB with an ACM certificate in front (health check `/healthz`), or run
+`certbot --nginx` on the instance.
+
+## Operate
+
+```bash
+# dashboard: http://<host>/_ia/dash?token=<IA_ADMIN_TOKEN from /etc/intelligent-app/env>
+sudo ia status            # queue depth, latency, error rate, cost per hour, knobs
+sudo ia jobs 30           # recent jobs with model, turns, cost, duration, error
+sudo ia job <id>          # full request and response of one job
+sudo ia models            # model, effort, advisor and fallback per job kind
+sudo ia knob concurrency 12
+sudo ia db                # app database: tables, row counts, schema, migrations
+sudo ia sql "SELECT username, score FROM users ORDER BY score DESC LIMIT 10"
+sudo ia migrate           # apply pending site/migrations now
+sudo ia handlers          # code the agent proposed; `ia handler <id>`, `ia promote <id>`
+sudo ia escalations       # what the agent handed to humans
+sudo ia restrictions      # visitors the agent temporarily blocked; `ia unrestrict <prefix|all>`
+sudo ia bans              # addresses nginx refuses; `ia ban <ip> [hours] [why]`, `ia unban <ip|all>`
+sudo ia events            # ops log: knob changes, ops checks, bans
+sudo ia ops               # run the ops agent now
+journalctl -fu ia-worker -u ia-gateway
+```
+
+`sudo systemctl reload ia-worker ia-gateway` re-reads `site/` (instructions, routes, models,
+new migrations) without dropping work. Changes under `src/` need a restart.
+
+## The app (`site/`)
+
+- `migrations/`: the app's schema as numbered files applied in order (`.sql`, or `.mjs` for
+  data). Add a migration to change the data model; never edit an applied one. Each runs in a
+  transaction on start or reload. The agent's system prompt carries the live schema.
+- `APP.md`: the business logic in plain language: tables, endpoints, rules. It is the request
+  agent's system prompt. Keep it stable; it is prompt-cached.
+- `bff.js`: the app's own code, run by the gateway before anything is queued. Each
+  `"METHOD /path"` function gets the request and read-only database access and either answers
+  (about a millisecond, no model) or hands the request to the agent, optionally rewritten and
+  with sealed values (below). The quiz serves the next question, the leaderboard and the
+  review this way, validates input, and handles passwords.
+- `app.json`: routes (priority, how long to hold a request, warm `spares`), `hidden_columns`,
+  and the `egress` allowlist for third-party APIs.
+- `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
+  model, effort, advisor and fallback.
+- `public/`: the frontend. It keeps no state of its own: accounts, answers and scores live in
+  the database and are written by the agent.
+
+How the agent uses the database: `db_query` runs read-only SQL (SQLite's authorizer refuses
+anything else and reports the tables read); `db_get` reads a row and makes it a dependency
+(the run repeats if it changes first); `db_insert` / `db_update` / `db_delete` are buffered and
+committed in one transaction only if the run answers below 500; `db_increment` never conflicts.
+
+### The quiz
+
+People register, answer 56 questions in order, once each, and see after every answer whether
+it was right; a public leaderboard ranks them. The agent creates accounts (judging the
+username and whether it looks like a bot), judges and records every answer, and keeps the
+scores.
+
+The questions, answer key and pictures come from a PDF packet:
+
+```bash
+python3 -I scripts/import-packet.py <packet.pdf> <work dir> site    # needs poppler-utils
+```
+
+That writes `site/quiz/questions.json` (answers included), `site/public/quiz/qNN.jpg` and
+`site/public/quiz/credits.json`; migration `002_questions.mjs` loads the questions. All three
+are committed, so a deploy needs neither the PDF nor poppler. The answer key is therefore
+public in this repository. Image attributions are served at `/credits`.
+
+### Accounts, without showing a password to the model
+
+`src/auth.ts`:
+
+- The gateway replaces password-like fields with `[redacted]` in everything that is queued,
+  logged or put in a prompt. Only `bff.js` sees the body as sent.
+- At registration `bff.js` hashes the password (scrypt, per-user salt) and forwards the request
+  with *sealed values*: the hash and the visitor's IP travel beside the job, and the agent
+  stores each by writing a placeholder (`{{sealed:password_hash}}`) as the value of the one
+  column it is allowed in. The trace shows the placeholder.
+- `hidden_columns` (`users.password_hash`) read as NULL in every agent query, however it is
+  written. `bff.js` sees the real value.
+- Logging in is a check and no write, so `bff.js` does it and sets a signed, stateless cookie
+  (`IA_SESSION_SECRET`, or derived from `IA_CLIENT_SALT`). On later requests the gateway
+  verifies the cookie and gives the agent `request.user`.
+
+## Running agents as a backend
+
+An agent run takes seconds and costs money, so most of the platform exists to run it less
+often, faster, and safely.
+
+**Run it less.** `bff.js` answers what needs no judgement. Public answers are cached by nginx
+and by the gateway, and dropped when a table they read is written (each write bumps a per-table
+epoch; with nginx's njs module the edge cache keys on those epochs, without it on short TTLs).
+Identical in-flight GETs share one job. A retried POST with the same `Idempotency-Key` returns
+the original job. A mechanical route can be turned into code the agent proposes and a person
+promotes (`ia promote`): proposed, shadow with a recorded match rate, then active.
+
+**Run it faster.** Agents are started ahead of time (`spares`); Claude Code's built-in tools,
+settings and transcripts are off; the system prompt is byte-stable so it is served from the
+prompt cache; the HTTP response is structured output; model and effort are set per route.
+
+**Do not fall over.** nginx buffers requests, rate-limits per IP (tighter for writes) and caps
+bodies at 64 KB. The gateway answers `202` with a job URL instead of letting a proxy time out.
+The queue is bounded (503 with `Retry-After`), with a per-visitor in-flight cap (429). Each job
+has a wall-clock, turn and USD limit. Jobs hold 30-second leases, so a dead worker's jobs are
+picked up again. The ops agent raises or lowers concurrency and sheds load within fixed bounds.
+
+**Sandbox.** The agent has no shell, file or web access: the tools in `src/tools.ts` are its
+entire reach. The request is passed as data. Third-party calls go only to allowlisted hosts with
+credentials added outside the model. Agent-written handlers never serve traffic before a person
+promotes them.
+
+## Abuse
+
+Every request the agent handles comes with an `<access_context>` the platform computes from
+nginx's log and the agent's own past decisions for that visitor (a salted hash of IP and user
+agent): request rate, status mix, rate-limit hits, scanner probes, recent refusals. `APP.md`
+says what the app considers abuse. With `restrict_client` the request agent can turn away the
+visitor behind the current request for up to an hour.
+
+The ops agent can also make nginx refuse an address with `ban_ip`. It does not edit nginx's
+configuration: it adds a bounded row (single public addresses, at most `IA_BAN_MAX_HOURS`,
+never this machine, a private network or `IA_BAN_NEVER`); the worker writes the active list to
+the data directory; a root-owned systemd path unit runs `deploy/ia-nginx-bans`, which
+re-validates every line, writes `/etc/nginx/ia-bans.conf`, runs `nginx -t` and reloads, keeping
+the previous file if the check fails. Put your own address in `IA_BAN_NEVER`.
+
+## Traffic log
+
+Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
+knows (page, referrer, screen, languages, timezone, platform); the gateway adds the IP, host
+and user agent and queues the hit; the worker, the only process that opens the DuckDB file,
+moves hits in every 5 s and deletes rows older than `IA_TRAFFIC_RETAIN_DAYS` (30).
+
+Agents read it through `traffic_stats`: totals and group-bys over a fixed list of dimensions.
+The request agent cannot group by IP, user agent or fingerprint; the ops agent can. It is
+aggregates, not SQL, because a DuckDB `SELECT` can read files.
+
+This stores raw IP addresses and browser details. Say so in your privacy notice and check what
+consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
+
+## Observe
+
+- `/info` (public): agent latency p50 and p90 from the job records, their distribution, what
+  a run spends its time on (queue, model responses, tool calls) with a span timeline, requests
+  by where they were answered, the machine's CPU and memory, visitors, and a table of recent
+  runs. The owner (this machine, or a browser holding the admin cookie) can open any run's
+  full trace.
+- The quiz page's Activity panel: this browser's requests and how each was answered, with the
+  same spans. The owner can switch to every visitor's.
+- `/_ia/dash`: the operator dashboard. Open it from the instance, or once from anywhere with
+  `?token=<IA_ADMIN_TOKEN>`.
+- `/_ia/obs/prometheus`, `/_ia/obs/series`, `/_ia/obs/stream` for your own tooling.
+
+Metrics need no sidecar: nginx sends one JSON line per request to the gateway over loopback
+UDP, and the gateway samples itself, the queue and the machine every second.
+
+## Sizing and cores
+
+Each Claude Code process mostly waits on the API, so the pool is limited by memory, not CPU.
+The default concurrency is `(RAM − 1 GB) / 400 MB`, at most 32, with half as many warm spares;
+set `IA_CONCURRENCY` and `IA_MAX_CONCURRENCY` in `/etc/intelligent-app/env` to change it.
+Throughput for uncached requests is roughly `concurrency / seconds per run`.
+
+How cores are used: nginx runs one worker per core; every agent is its own OS process, so the
+pool spreads across all cores; the gateway and the worker are one Node process each. At very
+high request rates the single gateway process is the limit, not the agents.
+
+One instance with SQLite is the intended scale. `src/queue.ts` and `src/store.ts` are the seam
+if the queue and state ever move to a shared database.
+
+## Develop
+
+```bash
+npm ci
+npm run typecheck
+# a mock instance that cannot touch a live install on the same machine
+IA_ENGINE=mock IA_PORT=18080 IA_DATA_DIR=$(mktemp -d) IA_EDGE=0 IA_OBS_UDP_PORT=0 \
+  IA_EDGE_SYNC_URL=http://127.0.0.1:9/x IA_NGINX_STATUS_URL=http://127.0.0.1:9/x \
+  IA_OPS_INTERVAL_S=0 npm run dev
+npm run loadtest -- --target http://127.0.0.1:18080 --events 30
+```
+
+`npm run dev` runs the gateway and worker in one process and serves `site/public` itself (no
+nginx). Its defaults (port 8080, edge sync on 8089, UDP 5514) are the ports of a live install,
+so on a machine that also runs the services always override them as above. `IA_ENGINE=mock`
+replaces the model with a scripted stand-in (`src/engine/mock.ts`) that uses the same tools;
+without it `npm run dev` needs `ANTHROPIC_API_KEY`.
+
+`npm run loadtest` drives visitor sessions (page loads, registration, login, answers, `/info`)
+and refuses a target that is not local or not on the mock engine unless given `--yes`.
+
+Node 22.18 or newer runs the TypeScript directly. There is no automated test suite yet.
+
+## Status
+
+- Running on one Amazon Linux 2023 instance (8 cores, 32 GB) with the real model: registration,
+  login, answering, the leaderboard, the ops agent, IP bans and the traffic log.
+- A quiz answer takes about 5 s at the median (p90 about 7 s): three model round trips. The
+  database tools take about 2 ms of that.
+- Load, mock engine: `scripts/loadtest.ts` with 30 sessions (700 requests) completes with no
+  errors and consistent counts.
+- `deploy/setup.sh` has not been re-run end to end since the IP-ban helper, DuckDB and the
+  self-copy guard were added; that instance was updated step by step. Run it on a fresh
+  instance before relying on it.
+- nginx on that instance has no njs module, so the edge cache there runs on short TTLs.
+
+## Credits
+
+Question pictures are credited at `/credits` (`site/public/quiz/credits.json`); several are
+CC BY or CC BY-SA and carry their attribution there. No licence has been chosen for the code yet.

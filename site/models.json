@@ -1,0 +1,33 @@
+// Which Claude models run this app. Edit, then apply without downtime:
+//   sudo systemctl reload ia-worker        (check with: sudo ia models)
+// A mistake is logged and the previous settings stay in effect.
+//
+// Each block takes:
+//   model           model id that answers (on Bedrock use your region's Bedrock ids)
+//   effort          low | medium | high | xhigh | max (more = slower, pricier, more careful)
+//   advisor_model   turns on Claude Code's advisor tool: the agent can consult this model
+//                   on hard calls. Must be at least as capable as `model`. null = off.
+//   fallback_model  used when `model` is overloaded or unavailable. null = none.
+// Anything you leave out comes from "default" (for routes) or from app.json.
+{
+  // Every API request the agent handles, unless a route below says otherwise.
+  "default": {
+    "model": "claude-haiku-5-5",
+    "effort": "low",
+    "advisor_model": "claude-opus-5-5",
+    "fallback_model": null     // e.g. "claude-sonnet-5-5"
+  },
+
+  // The operations agent that checks metrics every few minutes and turns knobs.
+  "ops": {
+    "model": "claude-opus-5-5",
+    "effort": "medium"
+  },
+
+  // Per-route overrides. Keys are the "match" strings of routes in app.json.
+  "routes": {
+    // Judging an answer is one comparison: no advisor, so it is as quick as it can be.
+    "POST /api/quiz/answer": { "advisor_model": null }
+    // "POST /api/register": { "effort": "medium" }
+  }
+}

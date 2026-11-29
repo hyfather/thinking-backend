@@ -1,0 +1,1141 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import { readSession, redactBody } from "./auth.ts";
+import { Bff, type Forward } from "./bff.ts";
+import { cacheGet, cacheKey, cachePut } from "./cache.ts";
+import { type AppConfig, type Config, config, loadApp, matchRoute } from "./config.ts";
+import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
+import { EdgeSync } from "./edge.ts";
+import { Observer, type Tier } from "./observe.ts";
+import { effectiveModels } from "./config.ts";
+import { HandlerTable } from "./handlers.ts";
+import { log } from "./log.ts";
+import { metrics } from "./metrics.ts";
+import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
+import { AppStore } from "./store.ts";
+import { preview, type TraceStep } from "./trace.ts";
+import { inboxAdd, makeHit } from "./traffic.ts";
+import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
+
+// The backend-for-frontend. nginx in front of it has already buffered the
+// whole request (slow clients never tie up this process), rate-limited it and
+// tried its own cache. Here every request takes the cheapest path that can
+// answer it:
+//
+//   0. the app's own BFF code (site/bff.js): lookups from state,
+//      input validation; anything else falls through                ~1 ms
+//   1. response cache  (agent said cache: "public")            ~0.1 ms
+//   2. active compiled handler (agent-written, human-approved)   ~1 ms
+//   3. coalesce onto an identical job already in flight
+//   4. new job in the queue for the agent pool                   seconds
+//
+// Requests carrying an X-IA-Session header (a random id the frontend keeps in
+// localStorage) are recorded in the activity log, which /_ia/activity returns
+// to that session only, with the agent's step-by-step trace for each job.
+//
+// For (3) and (4) the connection is held open up to sync_wait_ms; if the agent
+// isn't done by then the client gets 202 + a job URL to long-poll, so no
+// request ever hits a proxy timeout and a reload never loses work.
+
+// Fallback when the edge cache isn't in sync (see src/edge.ts): set on successful
+// writes so nginx bypasses its TTL cache for whoever just wrote. With the edge in
+// sync it isn't needed: a write's answer waits until nginx has the new epochs.
+const FRESH_COOKIE = "ia_fresh=1; Max-Age=20; Path=/; HttpOnly; SameSite=Lax";
+
+const JOB_PATH = /^\/_ia\/jobs\/([a-f0-9]{32})$/;
+const SESSION_RE = /^[a-f0-9]{32}$/;
+const iaPath = new WeakMap<http.ServerResponse, string>();
+const DASH_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "dash");
+const DASH_FILES: Record<string, string> = { "/_ia/dash": "index.html", "/_ia/dash/": "index.html", "/_ia/dash/dash.js": "dash.js", "/_ia/dash/dash.css": "dash.css" };
+const ASSET_FILES: Record<string, string> = { "/_ia/assets/charts.js": "charts.js", "/_ia/assets/charts.css": "charts.css" };
+const MAX_PUBLIC_STREAMS = 300;
+const DASH_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+export interface GatewayDeps {
+  db: DB;
+  store: AppStore;
+  cfg: Config;
+  app?: AppConfig;
+  serveStatic?: boolean; // local dev without nginx: serve site/public too
+}
+
+const STATIC_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".json": "application/json",
+};
+
+export function createGateway({ db, store, cfg, app: initialApp, serveStatic = false }: GatewayDeps) {
+  let app = initialApp ?? loadApp(cfg.siteDir).app;
+  store.setHidden(app.hidden_columns);
+  const sessionSecret = cfg.sessionSecret || createHash("sha256").update(`session|${cfg.clientSalt}`).digest("hex");
+  const handlers = new HandlerTable(db, cfg.handlerTimeoutMs);
+  const bff = new Bff(store, cfg.siteDir);
+  let bffReady = bff.load();
+  if (cfg.handlersEnabled) handlers.refresh();
+  const defaults = knobDefaults(cfg);
+  const edge = new EdgeSync(db, store, cfg.edgeSyncUrl, cfg.edge);
+  edge.start();
+  const obs = new Observer(db, cfg, () => edge.getStats());
+  obs.routeLabel = (m, p) => matchRoute(app, m === "HEAD" ? "GET" : m, p)?.match ?? "(no route)";
+  obs.start();
+
+  // Visitors the agent restricted (restrict_client), refreshed every second.
+  let restricted = new Map<string, number>();
+  const loadRestrictions = () => {
+    try {
+      restricted = new Map(
+        (db.prepare("SELECT client, until FROM restrictions WHERE until > ?").all(Date.now()) as { client: string; until: number }[]).map((r) => [r.client, r.until]),
+      );
+    } catch (e) {
+      log.warn("restrictions.load_failed", { error: (e as Error).message });
+    }
+  };
+  loadRestrictions();
+  const restrictTimer = setInterval(loadRestrictions, 1_000);
+  const restrictedUntil = (client: string) => {
+    const u = restricted.get(client);
+    return u && u > Date.now() ? u : null;
+  };
+
+  // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
+  function adminOk(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
+    const ip = (cfg.trustProxy && (req.headers["x-real-ip"] as string)) || req.socket.remoteAddress || "";
+    if (/^(127\.|::1$|::ffff:127\.)/.test(ip)) return true;
+    if (!cfg.adminToken) return false;
+    const cookie = /(?:^|;\s*)ia_admin=([^;]+)/.exec(String(req.headers.cookie ?? ""))?.[1];
+    const given = url.searchParams.get("token");
+    const ok = (v: string | null | undefined) => !!v && v.length === cfg.adminToken.length && timingSafeEqual(Buffer.from(v), Buffer.from(cfg.adminToken));
+    if (ok(given)) {
+      res.setHeader("set-cookie", `ia_admin=${cfg.adminToken}; Max-Age=2592000; Path=/_ia/; HttpOnly; SameSite=Strict`);
+      return true;
+    }
+    return ok(cookie);
+  }
+
+  function overview() {
+    const jobs = db
+      .prepare(
+        `SELECT id, kind, state, route, created_at, started_at, finished_at, model, warm, turns, cost_usd, model_usage, error
+         FROM jobs ORDER BY created_at DESC LIMIT 40`,
+      )
+      .all() as Record<string, unknown>[];
+    const events = db.prepare("SELECT at, level, kind, data FROM events ORDER BY id DESC LIMIT 30").all() as Record<string, unknown>[];
+    const escalations = db.prepare("SELECT id, at, severity, subject, delivered FROM escalations ORDER BY id DESC LIMIT 10").all();
+    const handlerRows = db.prepare("SELECT id, route, state, shadow_match, shadow_mismatch FROM handlers ORDER BY created_at DESC LIMIT 10").all();
+    const edgeRoutes = db.prepare("SELECT route, deps, updated_at FROM edge_routes ORDER BY updated_at DESC LIMIT 50").all();
+    const restrictions = db
+      .prepare("SELECT substr(client, 1, 8) AS client, until, reason, created_at FROM restrictions WHERE until > ? ORDER BY created_at DESC LIMIT 20")
+      .all(Date.now());
+    return {
+      now: Date.now(),
+      app: app.name,
+      models: effectiveModels(app),
+      knobs: knobsNow(),
+      edge: edge.getStats(),
+      nginx_connected: obs.nginxConnected,
+      jobs: jobs.map((j) => ({ ...j, model_usage: j.model_usage ? JSON.parse(String(j.model_usage)) : null, error: j.error ? String(j.error).slice(0, 200) : null })),
+      events: events.map((e) => ({ ...e, data: JSON.parse(String(e.data)) })),
+      escalations,
+      handlers: handlerRows,
+      edge_routes: edgeRoutes,
+      restrictions,
+      database: store.stats(),
+      analytics: obs.storageStats(),
+    };
+  }
+
+  // ---- /info: public, sanitized observability; full detail for admins ----
+  // Admin = this machine, or a browser holding the ia_admin cookie (no token in the URL here).
+  function isAdmin(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
+    return adminOk(req, url, res);
+  }
+
+  const routeName = (r: string) => (app.routes.some((x) => x.match === r) || r === "ops" ? r : "(no route)");
+
+  // Tool calls reduced to what is safe to show anyone: the tool and the data
+  // namespace it touched. No keys, values, notes, reasons or request content.
+  function publicSteps(trace: TraceStep[]) {
+    const out: Record<string, unknown>[] = [];
+    for (const s of trace) {
+      if (s.kind === "tool") {
+        let ns = "";
+        try {
+          const a = JSON.parse(s.args);
+          ns = typeof a.table === "string" ? a.table : typeof a.ns === "string" ? a.ns : ""; // the table (or namespace) it touched, never values
+          if (s.name === "http_fetch" && typeof a.url === "string") ns = new URL(a.url).host;
+        } catch {
+          ns = /"(?:table|ns)":"([a-z0-9_.-]{1,64})"/.exec(s.args)?.[1] ?? "";
+        }
+        out.push({ k: "tool", name: s.name, ns, err: s.error, ms: s.ms, at: s.at });
+      } else if (s.kind === "commit") out.push({ k: "commit", n: s.writes.length, ns: [...new Set(s.writes.map((w) => w.replace(/^delete /, "").split("/")[0]))], at: s.at });
+      else if (s.kind === "note") out.push({ k: "note", at: s.at });
+      else if (s.kind === "result") out.push({ k: "result", status: s.status, at: s.at });
+      else if (s.kind === "attempt") out.push({ k: "attempt", n: s.n, at: s.at });
+      else out.push({ k: s.kind, at: s.at });
+    }
+    return out;
+  }
+
+  // What one run spent its time on, as spans on a timeline that starts when the request
+  // was queued. A run alternates between waiting for a model response and a burst of
+  // tool calls; the trace has a timestamp for every tool result, so:
+  //   queue   created -> an agent picked it up
+  //   model   the end of the previous burst (or the start) -> the first call of the next
+  //           burst, or the final answer
+  //   calls   first call of a burst -> its last result; `exec` is the time the tools
+  //           themselves ran, the rest is the model writing the next call
+  // Tool names and the tables they touched only: nothing a visitor sent.
+  type Span =
+    | { k: "queue" | "model"; at: number; ms: number; n?: number; open?: boolean }
+    | { k: "calls"; at: number; ms: number; exec: number; calls: { name: string; ns: string; ms: number; at: number; err: boolean }[] }
+    | { k: "mark"; at: number; ms: 0; what: string };
+  function runSpans(j: { created_at: number; started_at: number | null; finished_at: number | null }, trace: TraceStep[], now: number): Span[] {
+    if (!j.started_at) return [{ k: "queue", at: 0, ms: now - j.created_at, open: true }];
+    const t0 = j.created_at;
+    const spans: Span[] = [{ k: "queue", at: 0, ms: j.started_at - t0 }];
+    let cursor = j.started_at, responses = 0, burst: Extract<Span, { k: "calls" }> | null = null, turn = -1;
+    const model = (until: number, open = false) => {
+      if (until - cursor > 0 || open) spans.push({ k: "model", at: cursor - t0, ms: Math.max(0, until - cursor), n: ++responses, ...(open ? { open } : {}) });
+      cursor = Math.max(cursor, until);
+    };
+    const pub = publicSteps(trace) as { k: string; name?: string; ns?: string; ms?: number; err?: boolean }[];
+    trace.forEach((s, i) => {
+      if (s.kind === "tool") {
+        const start = Math.max(cursor, s.at - s.ms);
+        if (!burst || s.turn !== turn) {
+          model(start);
+          burst = { k: "calls", at: start - t0, ms: 0, exec: 0, calls: [] };
+          spans.push(burst);
+          turn = s.turn;
+        }
+        burst.calls.push({ name: s.name, ns: pub[i]?.ns ?? "", ms: s.ms, at: s.at - s.ms - t0, err: s.error });
+        burst.exec += s.ms;
+        burst.ms = s.at - t0 - burst.at;
+        cursor = Math.max(cursor, s.at);
+        return;
+      }
+      if (s.kind === "note") return; // text the model wrote on the way: part of its response
+      burst = null;
+      if (s.kind === "attempt") {
+        if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
+        return;
+      }
+      model(s.at);
+      if (s.kind === "commit") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `saved ${s.writes.length} change${s.writes.length === 1 ? "" : "s"}` });
+      else if (s.kind === "conflict") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "data changed underneath, ran again" });
+      else if (s.kind === "retry") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "retried" });
+      else if (s.kind === "error") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "failed" });
+    });
+    if (j.finished_at) model(j.finished_at);
+    else model(now, true);
+    return spans;
+  }
+
+  // The run list on /info. Rows are light (no steps, no request): the page asks for one
+  // run's detail when a row is opened (runDetail). `total` counts every run still on
+  // record, however many are returned.
+  const refOf = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 12); // never the job id: that is the capability to read the result
+  function runItem(j: JobRow & { status?: number | null }, now: number) {
+    let trace: TraceStep[] = [];
+    try {
+      trace = j.trace ? JSON.parse(j.trace) : [];
+    } catch {}
+    let usage: Record<string, { cost_usd: number }> | null = null;
+    try {
+      usage = j.model_usage ? JSON.parse(j.model_usage) : null;
+    } catch {}
+    return {
+      trace,
+      item: {
+        ref: refOf(j.id),
+        kind: j.kind,
+        route: routeName(j.route),
+        state: j.state,
+        created_at: j.created_at,
+        queue_ms: (j.started_at ?? now) - j.created_at,
+        run_ms: j.started_at ? (j.finished_at ?? now) - j.started_at : null,
+        model: j.model,
+        models: usage ? Object.fromEntries(Object.entries(usage).map(([m, u]) => [m, u.cost_usd])) : null,
+        turns: j.turns,
+        cost_usd: j.cost_usd,
+        warm: j.warm === null ? null : !!j.warm,
+        attempts: j.attempts,
+        status: (j.status ?? null) as number | null,
+      } as Record<string, unknown>,
+    };
+  }
+  function feed(kind: string, limit: number) {
+    const where = kind === "http" || kind === "ops" ? "WHERE kind = ?" : "";
+    const args = where ? [kind] : [];
+    const total = (db.prepare(`SELECT COUNT(*) AS n FROM jobs ${where}`).get(...args) as { n: number }).n;
+    const rows = db
+      .prepare(
+        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace,
+                json_extract(response, '$.status') AS status
+         FROM jobs ${where} ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(...args, limit) as unknown as (JobRow & { status: number | null })[];
+    const now = Date.now();
+    const items = rows.map((j) => {
+      const { item, trace } = runItem(j, now);
+      // just enough of the spans to draw the row's strip
+      item.spans = runSpans(j, trace, now).filter((s) => s.k !== "mark").map((s) => ({ k: s.k, ms: s.ms }));
+      return item;
+    });
+    return { total, items };
+  }
+  // One run in full: its steps and spans, and for the owner the request, the trace and the response.
+  function runDetail(ref: string, admin: boolean) {
+    if (!/^[a-f0-9]{12}$/.test(ref)) return null;
+    const hit = (db.prepare("SELECT id FROM jobs ORDER BY created_at DESC LIMIT 20000").all() as { id: string }[]).find((r) => refOf(r.id) === ref);
+    const j = hit ? (db.prepare("SELECT * FROM jobs WHERE id = ?").get(hit.id) as unknown as JobRow | undefined) : undefined;
+    if (!j) return null;
+    const now = Date.now();
+    const res = j.response ? (JSON.parse(j.response) as HttpResponse) : null;
+    const { item, trace } = runItem({ ...j, status: res?.status ?? null }, now);
+    Object.assign(item, { started_at: j.started_at, finished_at: j.finished_at, input_tokens: j.input_tokens, output_tokens: j.output_tokens, cache_read_tokens: j.cache_read_tokens, steps: publicSteps(trace), spans: runSpans(j, trace, now) });
+    if (admin) {
+      let request: unknown = null;
+      try {
+        request = JSON.parse(j.request);
+      } catch {}
+      Object.assign(item, { job_id: j.id, request, response: res, error: j.error, trace });
+    }
+    return item;
+  }
+
+  // How long the agent takes to complete a request, measured exactly from the job rows
+  // (created -> finished, so time in the queue counts). Aggregates only: safe for anyone.
+  const LAT_EDGES_S = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 30, 60];
+  function agentLatency(rangeS: number) {
+    const now = Date.now();
+    const covered = Math.min(rangeS, cfg.retainDays * 86_400); // job rows are kept this long
+    const from = now - covered * 1000;
+    const rows = db
+      .prepare(
+        `SELECT route, created_at AS c, started_at AS s, finished_at AS f, state, turns, cost_usd FROM jobs
+         WHERE kind = 'http' AND finished_at >= ? AND started_at IS NOT NULL AND state IN ('done', 'failed')
+         ORDER BY finished_at DESC LIMIT 20000`,
+      )
+      .all(from) as { route: string; c: number; s: number; f: number; state: string; turns: number | null; cost_usd: number | null }[];
+    // Where the time inside a run goes, from the traces of the newest runs in the range.
+    const traced = db
+      .prepare(
+        `SELECT route, created_at, started_at, finished_at, trace FROM jobs
+         WHERE kind = 'http' AND finished_at >= ? AND started_at IS NOT NULL AND state IN ('done', 'failed') AND trace IS NOT NULL
+         ORDER BY finished_at DESC LIMIT 400`,
+      )
+      .all(from) as { route: string; created_at: number; started_at: number; finished_at: number; trace: string }[];
+    const recent: { route: string; created_at: number; total_ms: number; spans: Span[] }[] = [];
+    const ph = { runs: 0, queue: 0, model: 0, calls: 0, exec: 0, responses: 0, tool_calls: 0 };
+    const tools = new Map<string, { n: number; ms: number; max: number }>();
+    for (const t of traced) {
+      let steps: TraceStep[];
+      try {
+        steps = JSON.parse(t.trace);
+      } catch {
+        continue;
+      }
+      ph.runs++;
+      const spans = runSpans(t, steps, now);
+      if (recent.length < 8) recent.push({ route: routeName(t.route), created_at: t.created_at, total_ms: t.finished_at - t.created_at, spans });
+      for (const s of spans) {
+        if (s.k === "queue") ph.queue += s.ms;
+        else if (s.k === "model") (ph.model += s.ms), ph.responses++;
+        else if (s.k === "calls") {
+          ph.calls += s.ms;
+          ph.exec += s.exec;
+          ph.tool_calls += s.calls.length;
+          for (const c of s.calls) {
+            const o = tools.get(c.name) ?? { n: 0, ms: 0, max: 0 };
+            o.n++;
+            o.ms += c.ms;
+            o.max = Math.max(o.max, c.ms);
+            tools.set(c.name, o);
+          }
+        }
+      }
+    }
+    const per = (v: number) => (ph.runs ? v / ph.runs : null);
+    const q = (sorted: number[], p: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] : null);
+    const stats = (v: number[]) => {
+      const a = [...v].sort((x, y) => x - y);
+      return { p50: q(a, 0.5), p90: q(a, 0.9), p99: q(a, 0.99), max: a.length ? a[a.length - 1] : null };
+    };
+    const total = rows.map((r) => r.f - r.c);
+    const bins = LAT_EDGES_S.map((hi, i) => ({ lo: (LAT_EDGES_S[i - 1] ?? 0) * 1000, hi: hi * 1000, n: 0 }));
+    bins.push({ lo: LAT_EDGES_S[LAT_EDGES_S.length - 1] * 1000, hi: Infinity, n: 0 });
+    for (const t of total) (bins.find((b) => t < b.hi) ?? bins[bins.length - 1]).n++;
+    const B = 48, width = (covered * 1000) / B;
+    const buckets: number[][] = Array.from({ length: B }, () => []);
+    for (const r of rows) buckets[Math.min(B - 1, Math.max(0, Math.floor((r.f - from) / width)))].push(r.f - r.c);
+    const byRoute = new Map<string, { t: number[]; failed: number; cost: number }>();
+    for (const r of rows) {
+      const k = routeName(r.route);
+      const o = byRoute.get(k) ?? { t: [], failed: 0, cost: 0 };
+      o.t.push(r.f - r.c);
+      if (r.state === "failed") o.failed++;
+      o.cost += r.cost_usd ?? 0;
+      byRoute.set(k, o);
+    }
+    const n = rows.length;
+    return {
+      range_s: rangeS,
+      covered_s: covered,
+      n,
+      failed: rows.filter((r) => r.state === "failed").length,
+      total: stats(total),
+      run: stats(rows.map((r) => r.f - r.s)),
+      wait: stats(rows.map((r) => r.s - r.c)),
+      turns_avg: n ? rows.reduce((a, r) => a + (r.turns ?? 0), 0) / n : null,
+      // averages per run, in ms; `exec` is the part of `calls` the tools themselves ran
+      phases: { runs: ph.runs, queue: per(ph.queue), model: per(ph.model), calls: per(ph.calls), exec: per(ph.exec), responses: per(ph.responses), tool_calls: per(ph.tool_calls) },
+      recent, // the newest runs with their spans, for the timeline
+      tools: [...tools].map(([name, o]) => ({ name, calls: o.n, avg_ms: o.ms / o.n, max_ms: o.max })).sort((a, b) => b.calls - a.calls).slice(0, 12),
+      cost_avg: n ? rows.reduce((a, r) => a + (r.cost_usd ?? 0), 0) / n : null,
+      bins: bins.map((b) => ({ lo: b.lo, hi: Number.isFinite(b.hi) ? b.hi : null, n: b.n })),
+      series: buckets.map((b, i) => ({ t: Math.round(from + (i + 0.5) * width), n: b.length, ...(() => { const s = stats(b); return { p50: s.p50, p90: s.p90 }; })() })),
+      routes: [...byRoute].map(([route, o]) => ({ route, n: o.t.length, failed: o.failed, cost: o.cost, ...(() => { const s = stats(o.t); return { p50: s.p50, p90: s.p90 }; })() })).sort((a, b) => b.n - a.n).slice(0, 12),
+    };
+  }
+
+  function infoOverview() {
+    const hb = db.prepare("SELECT at, data FROM heartbeats WHERE name = 'worker'").get() as { at: number; data: string } | undefined;
+    const w = hb ? (JSON.parse(hb.data) as { started?: number; engine?: string; knobs?: { concurrency?: number }; completed?: number; failed?: number }) : null;
+    const events = (db
+      .prepare("SELECT at, level, kind, data FROM events WHERE kind IN ('ops.check','knob.changed','handler.proposed','handler.shadow','handler.active','edge.unsynced') ORDER BY id DESC LIMIT 15")
+      .all() as { at: number; level: string; kind: string; data: string }[]).map((e) => {
+      const d = JSON.parse(e.data);
+      // ops summaries are about metrics, written by the ops agent; knob changes are numbers
+      const pub = e.kind === "ops.check" ? { healthy: d.healthy, summary: String(d.summary ?? "").slice(0, 300), actions: (d.actions ?? []).slice(0, 5) } : e.kind === "knob.changed" ? { name: d.name, from: d.from, to: d.to, reason: String(d.reason ?? "").slice(0, 200) } : {};
+      return { at: e.at, level: e.level, kind: e.kind, data: pub };
+    });
+    const count = (sql: string, ...a: (string | number)[]) => (db.prepare(sql).get(...a) as { n: number }).n;
+    return {
+      now: Date.now(),
+      app: app.name,
+      engine: w?.engine ?? null,
+      worker_alive: !!hb && Date.now() - hb.at < 15_000,
+      worker_started: w?.started ?? null,
+      concurrency: knobsNow().concurrency,
+      models: effectiveModels(app),
+      edge: { enabled: edge.enabled, synced: edge.synced, epoch: edge.getStats().epoch, routes: edge.getStats().routes },
+      nginx_connected: obs.nginxConnected,
+      restricted_now: count("SELECT COUNT(*) AS n FROM restrictions WHERE until > ?", Date.now()),
+      escalations_24h: count("SELECT COUNT(*) AS n FROM escalations WHERE at > ?", Date.now() - 86_400_000),
+      handlers_active: count("SELECT COUNT(*) AS n FROM handlers WHERE state = 'active'"),
+      jobs_24h: count("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'http' AND created_at > ?", Date.now() - 86_400_000),
+      database: (() => {
+        const st = store.stats();
+        return { tables: st.tables, bytes: st.bytes, migrations: st.migrations, last_migration: st.last_migration };
+      })(),
+      traffic: (() => {
+        // Written by the worker every 15 s (src/traffic.ts summary()): aggregates only.
+        if (!cfg.traffic) return null;
+        const t = db.prepare("SELECT at, data FROM heartbeats WHERE name = 'traffic'").get() as { at: number; data: string } | undefined;
+        return t ? { at: t.at, ...JSON.parse(t.data) } : null;
+      })(),
+      events,
+    };
+  }
+
+  async function serveInfo(req: http.IncomingMessage, res: http.ServerResponse, url: URL, head: boolean): Promise<boolean> {
+    const p = url.pathname;
+    if (p in ASSET_FILES) {
+      try {
+        const f = ASSET_FILES[p];
+        const data = await readFile(path.join(DASH_DIR, f));
+        res.writeHead(200, { "content-type": STATIC_TYPES[path.extname(f)], "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" });
+        res.end(head ? undefined : data);
+      } catch {
+        send(res, errorResponse(404, "Not found"), head);
+      }
+      return true;
+    }
+    if (!p.startsWith("/_ia/info/")) return false;
+    const admin = isAdmin(req, url, res);
+    // Public answers are the same for everyone: nginx may cache them for a second.
+    const json = (v: unknown, ttl = 1) =>
+      send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ admin, ...(v as object) }), cache: admin ? "private" : "public", cache_ttl_s: admin ? 0 : ttl }, head);
+    if (p === "/_ia/info/series") {
+      const range = Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 300));
+      const step = Number(url.searchParams.get("step")) || undefined;
+      json({ range, ...obs.series(range, step) }, range <= 300 ? 1 : 5);
+    } else if (p === "/_ia/info/feed") json(feed(url.searchParams.get("kind") ?? "http", Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 200))), 2);
+    else if (p === "/_ia/info/run") {
+      const run = runDetail(url.searchParams.get("ref") ?? "", admin);
+      if (run) json({ run }, 2);
+      else send(res, errorResponse(404, "No such run"), head);
+    }
+    else if (p === "/_ia/info/overview") json(infoOverview(), 5);
+    else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
+    else if (p === "/_ia/info/stream") {
+      if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
+        send(res, errorResponse(503, "Too many live viewers; the page falls back to polling."), head, { "retry-after": "30" });
+        return true;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no", connection: "keep-alive" });
+      res.write("retry: 3000\n\n");
+      const off = obs.subscribe((pt) => res.write(`data: ${JSON.stringify(pt)}\n\n`));
+      const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+      req.on("close", () => (off(), clearInterval(ping)));
+    } else send(res, errorResponse(404, "Not found"), head);
+    return true;
+  }
+
+  async function serveAdmin(req: http.IncomingMessage, res: http.ServerResponse, url: URL, head: boolean): Promise<boolean> {
+    const p = url.pathname;
+    const isDash = p in DASH_FILES;
+    if (!isDash && !p.startsWith("/_ia/obs/")) return false;
+    if (!adminOk(req, url, res)) {
+      send(res, errorResponse(403, cfg.adminToken ? "Open /_ia/dash?token=<IA_ADMIN_TOKEN> once." : "Only from this machine (set IA_ADMIN_TOKEN to allow remote access)."), head);
+      return true;
+    }
+    const json = (v: unknown) => send(res, { status: 200, content_type: "application/json", body: JSON.stringify(v), cache: "none" }, head);
+    if (isDash) {
+      const f = DASH_FILES[p];
+      try {
+        const data = await readFile(path.join(DASH_DIR, f));
+        res.writeHead(200, {
+          "content-type": STATIC_TYPES[path.extname(f)],
+          "cache-control": "no-cache",
+          "content-security-policy": DASH_CSP,
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "same-origin",
+        });
+        res.end(head ? undefined : data);
+      } catch {
+        send(res, errorResponse(404, "Not found"), head);
+      }
+      return true;
+    }
+    if (p === "/_ia/obs/series") {
+      const range = Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 900));
+      const step = Number(url.searchParams.get("step")) || undefined;
+      json({ range, ...obs.series(range, step) });
+    } else if (p === "/_ia/obs/overview") json(overview());
+    else if (p === "/_ia/obs/prometheus") {
+      res.writeHead(200, { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" });
+      res.end(head ? undefined : obs.prometheus());
+    } else if (p === "/_ia/obs/stream") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no", connection: "keep-alive" });
+      res.write("retry: 2000\n\n");
+      const off = obs.subscribe((pt) => res.write(`data: ${JSON.stringify(pt)}\n\n`));
+      const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+      req.on("close", () => (off(), clearInterval(ping)));
+    } else send(res, errorResponse(404, "Not found"), head);
+    return true;
+  }
+
+  // Knobs change rarely (ops agent, operator); read them at most every 500 ms.
+  let knobCache: { at: number; v: Knobs } = { at: 0, v: defaults };
+  const knobsNow = () => {
+    if (Date.now() - knobCache.at > 500) knobCache = { at: Date.now(), v: getKnobs(db, defaults) };
+    return knobCache.v;
+  };
+
+  // What shareable GET paths read, learned from responses (written through to edge_routes).
+  const routeDeps = new Map<string, string>();
+  const learnRoute = (pathname: string, deps: string[] | "-") => {
+    const key = `GET ${pathname}`;
+    const v = deps === "-" ? "-" : [...deps].sort().join(",");
+    if (routeDeps.get(key) === v) return;
+    if (routeDeps.size > 5000) routeDeps.clear();
+    routeDeps.set(key, v);
+    noteEdgeRoute(db, key, deps);
+  };
+
+  // Long edge caching for a shareable GET answer, when nginx is in sync with our epochs.
+  const edgeHeaders = (method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
+    edge.synced && (method === "GET" || method === "HEAD") && r.cache === "public" && !staleOk
+      ? { "x-accel-expires": String(cfg.edgeTtlS) }
+      : {};
+
+  // ---- completion fan-out: one cheap poll for every waiting request ----
+  const waiters = new Map<string, Set<(job: JobRow) => void>>();
+  const shadows = new Map<string, { handlerId: string; out: HttpResponse | { error: string }; at: number }>();
+  let polling = false;
+  const poll = setInterval(async () => {
+    const ids = [...new Set([...waiters.keys(), ...shadows.keys()])];
+    if (ids.length === 0 || polling) return;
+    polling = true;
+    try {
+      await pollOnce(ids);
+    } catch (e) {
+      log.error("gateway.poll_failed", { error: (e as Error).message });
+    } finally {
+      polling = false;
+    }
+  }, 30);
+  async function pollOnce(ids: string[]) {
+    const finished = finishedAmong(db, ids);
+    // Writes are answered only after nginx has their new epochs (read-your-writes at the edge).
+    if (finished.length) {
+      loadRestrictions(); // a run may have restricted its visitor: enforce before answering
+      await edge.ensure();
+    }
+    for (const job of finished) {
+      const sh = shadows.get(job.id);
+      if (sh) {
+        shadows.delete(job.id);
+        if (job.state === "done" && job.response) handlers.recordShadow(sh.handlerId, sh.out, JSON.parse(job.response));
+      }
+      const set = waiters.get(job.id);
+      if (set) {
+        waiters.delete(job.id);
+        for (const fn of set) fn(job);
+      }
+    }
+    for (const [id, s] of shadows) if (Date.now() - s.at > 600_000) shadows.delete(id);
+  }
+  const refresh = setInterval(() => cfg.handlersEnabled && handlers.refresh(), 2_000);
+
+  function waitFor(id: string, ms: number): Promise<JobRow | null> {
+    const now = getJob(db, id);
+    if (!now || now.state === "done" || now.state === "failed" || ms <= 0) return Promise.resolve(now);
+    return new Promise((resolve) => {
+      let set = waiters.get(id);
+      if (!set) waiters.set(id, (set = new Set()));
+      const fn = (job: JobRow) => (clearTimeout(t), resolve(job));
+      const t = setTimeout(() => {
+        set!.delete(fn);
+        if (set!.size === 0) waiters.delete(id);
+        resolve(getJob(db, id));
+      }, ms);
+      set.add(fn);
+    });
+  }
+
+  // ---- activity log ----
+  function sessionOf(req: http.IncomingMessage): string | null {
+    const s = req.headers["x-ia-session"];
+    return typeof s === "string" && SESSION_RE.test(s) ? s : null;
+  }
+
+  // Every app request is recorded, with who made it. Requests without a session id
+  // (scripts, bots) are kept too: only the owner's "everyone" view shows those.
+  function record(
+    req: http.IncomingMessage,
+    session: string | null,
+    r: NormalizedRequest,
+    handledBy: string,
+    extra: { jobId?: string; response?: HttpResponse; ms?: number } = {},
+  ): void {
+    try {
+      db.prepare(
+        `INSERT INTO activity (ip, ua, host, client, session, at, method, path, query, body, handled_by, job_id, status, response, ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        realIp(req).replace(/^::ffff:/, "").slice(0, 64),
+        String(req.headers["user-agent"] ?? "").slice(0, 500),
+        String(req.headers.host ?? "").slice(0, 255),
+        r.client,
+        session ?? "",
+        Date.now(),
+        r.method,
+        r.path,
+        JSON.stringify(r.query),
+        r.body === null ? null : preview(r.body, 1000),
+        handledBy,
+        extra.jobId ?? null,
+        extra.response?.status ?? null,
+        extra.response ? preview(extra.response.body, 2000) : null,
+        extra.ms ?? null,
+      );
+    } catch (e) {
+      log.warn("activity.record_failed", { error: (e as Error).message });
+    }
+  }
+
+  // The part of a job's access context worth showing its own visitor.
+  function accessSummary(request: string | null) {
+    try {
+      const a = request ? JSON.parse(request).access : null;
+      if (!a) return null;
+      return {
+        window_min: a.window_min,
+        requests: a.client?.requests ?? 0,
+        last_min: a.client?.last_min ?? 0,
+        rate_limited: a.client?.rate_limited ?? 0,
+        probes: a.client?.probes?.length ?? 0,
+        recent_rejections: (a.recent_agent_decisions ?? []).reduce((n: number, d: { rejected: number }) => n + (d.rejected ?? 0), 0),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // One session's requests, or (everyone = true, owner only) every visitor's.
+  function activity(session: string, before: number | null, limit: number, everyone = false) {
+    const where = [everyone ? "" : "a.session = ?", before ? "a.id < ?" : ""].filter(Boolean).join(" AND ");
+    const params = [...(everyone ? [] : [session]), ...(before ? [before] : []), limit + 1] as (string | number)[];
+    const rows = db
+      .prepare(
+        `SELECT a.*, j.state AS j_state, j.response AS j_response, j.error AS j_error, j.attempts AS j_attempts,
+                j.model AS j_model, j.warm AS j_warm, j.turns AS j_turns, j.cost_usd AS j_cost, j.trace AS j_trace,
+                j.created_at AS j_created, j.started_at AS j_started, j.finished_at AS j_finished, j.request AS j_request,
+                j.input_tokens AS j_in, j.output_tokens AS j_out, j.cache_read_tokens AS j_cache, j.model_usage AS j_usage, j.priority AS j_priority
+         FROM activity a LEFT JOIN jobs j ON j.id = a.job_id
+         ${where ? "WHERE " + where : ""} ORDER BY a.id DESC LIMIT ?`,
+      )
+      .all(...params) as Record<string, any>[];
+    const now = Date.now();
+    const items = rows.slice(0, limit).map((a) => {
+      const base = {
+        id: a.id as number,
+        at: a.at as number,
+        method: a.method as string,
+        path: a.path as string,
+        query: JSON.parse(a.query || "{}") as Record<string, string>,
+        body: a.body as string | null,
+        handled_by: a.handled_by as string,
+        ip: (a.ip as string | null) || null,
+        ua: (a.ua as string | null) || null,
+        host: (a.host as string | null) || null,
+        client: (a.client as string | null) || null,
+        session: (a.session as string) || null,
+        mine: a.session === session,
+      };
+      if (!a.job_id) return { ...base, state: "done", status: a.status as number | null, response: a.response as string | null, ms: a.ms as number | null, job: null };
+      if (!a.j_state) return { ...base, state: "expired", status: null, response: null, ms: null, job: null }; // pruned
+      const res = a.j_response ? (JSON.parse(a.j_response) as HttpResponse) : null;
+      let trace: TraceStep[] = [];
+      try {
+        trace = a.j_trace ? JSON.parse(a.j_trace) : [];
+      } catch {
+        /* ignore */
+      }
+      return {
+        ...base,
+        state: a.j_state as string,
+        status: res?.status ?? null,
+        response: res ? preview(res.body, 2000) : null,
+        ms: (a.j_finished ?? now) - a.j_created,
+        job: {
+          id: a.job_id as string,
+          state: a.j_state as string,
+          attempts: a.j_attempts as number,
+          model: a.j_model as string | null,
+          warm: a.j_warm === null ? null : !!a.j_warm,
+          turns: a.j_turns as number | null,
+          cost_usd: a.j_cost as number | null,
+          input_tokens: a.j_in as number | null,
+          output_tokens: a.j_out as number | null,
+          cache_read_tokens: a.j_cache as number | null,
+          model_usage: a.j_usage ? (JSON.parse(a.j_usage) as unknown) : null,
+          priority: a.j_priority as number | null,
+          created_at: a.j_created as number,
+          started_at: a.j_started as number | null,
+          finished_at: a.j_finished as number | null,
+          queue_ms: a.j_started ? a.j_started - a.j_created : now - a.j_created,
+          run_ms: a.j_started ? (a.j_finished ?? now) - a.j_started : null,
+          error: a.j_error ? preview(a.j_error, 200) : null,
+          access: accessSummary(a.j_request),
+          trace,
+        },
+        // where the run's time went (same spans as /info), for the panel's strip and timeline
+        spans: runSpans({ created_at: a.j_created as number, started_at: a.j_started as number | null, finished_at: a.j_finished as number | null }, trace, now),
+      };
+    });
+    return { items, next: rows.length > limit ? items[items.length - 1].id : null };
+  }
+
+  // ---- response writing ----
+  function send(res: http.ServerResponse, r: HttpResponse, head: boolean, extra: Record<string, string> = {}) {
+    // Coherent edge entries: nginx keeps them (X-Accel-Expires, stripped before the
+    // client); browsers must revalidate, since only nginx learns about invalidations.
+    const cc = extra["x-accel-expires"]
+      ? "no-cache"
+      : r.cache === "public" && (r.cache_ttl_s ?? 0) > 0
+        ? `public, max-age=${r.cache_ttl_s}, stale-while-revalidate=${Math.max(1, Math.floor((r.cache_ttl_s ?? 0) / 2))}`
+        : r.cache === "private"
+          ? "private, no-cache"
+          : "no-store";
+    const headers: Record<string, string | string[]> = {
+      ...(r.headers ?? {}),
+      "content-type": r.content_type,
+      "cache-control": cc,
+      "x-content-type-options": "nosniff",
+      ...extra,
+    };
+    if (extra["x-ia-path"]) iaPath.set(res, extra["x-ia-path"]); // for the observer (writeHead headers aren't readable)
+    const cookies = [r.headers?.["set-cookie"], extra["set-cookie"]].filter((c): c is string => !!c);
+    if (cookies.length) headers["set-cookie"] = cookies;
+    res.writeHead(r.status, headers);
+    res.end(head ? undefined : r.body);
+  }
+
+  async function sendJob(res: http.ServerResponse, job: JobRow | null, head: boolean, path: string) {
+    if (!job) return send(res, errorResponse(404, "Unknown job"), head);
+    if ((job.state === "done" || job.state === "failed") && job.response) {
+      const r = JSON.parse(job.response) as HttpResponse;
+      const req = job.kind === "http" ? (JSON.parse(job.request) as NormalizedRequest) : null;
+      const method = req?.method ?? "GET";
+      const wrote = method !== "GET" && method !== "HEAD" && job.state === "done" && r.status < 400;
+      if (wrote) await edge.ensure();
+      const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
+      const staleOk = req ? matchRoute(app, req.method, req.path)?.stale_ok : true;
+      return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(method, r, staleOk) });
+    }
+    const poll = `/_ia/jobs/${job.id}`;
+    send(
+      res,
+      {
+        status: 202,
+        content_type: "application/json",
+        body: JSON.stringify({ status: "pending", job_id: job.id, state: job.state, poll }),
+        cache: "none",
+      },
+      head,
+      { location: poll, "retry-after": "1", "x-ia-job": job.id },
+    );
+  }
+
+  function readBody(req: http.IncomingMessage): Promise<string | null> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const tooLarge = () => Object.assign(new Error("too large"), { status: 413 });
+      if (Number(req.headers["content-length"] ?? 0) > cfg.maxBodyBytes) return reject(tooLarge());
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > cfg.maxBodyBytes) {
+          chunks.length = 0;
+          reject(tooLarge()); // keep draining (discarded) so the 413 can be delivered
+        } else chunks.push(c);
+      });
+      req.on("end", () => resolve(size ? Buffer.concat(chunks).toString("utf8") : null));
+      req.on("error", reject);
+    });
+  }
+
+  function realIp(req: http.IncomingMessage): string {
+    return (cfg.trustProxy && (req.headers["x-real-ip"] as string)) || req.socket.remoteAddress || "";
+  }
+
+  function clientId(req: http.IncomingMessage): string {
+    const ip = realIp(req);
+    return createHash("sha256")
+      .update(`${cfg.clientSalt}|${ip}|${req.headers["user-agent"] ?? ""}`)
+      .digest("hex")
+      .slice(0, 32);
+  }
+
+  function preferWait(req: http.IncomingMessage): number | "async" | null {
+    const p = String(req.headers["prefer"] ?? "");
+    if (/respond-async/i.test(p)) return "async";
+    const m = /wait=(\d+)/i.exec(p);
+    return m ? Number(m[1]) * 1000 : null;
+  }
+
+  async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const url = new URL(req.url ?? "/", "http://local");
+    const method = (req.method ?? "GET").toUpperCase();
+    const head = method === "HEAD";
+
+    // ---- platform endpoints ----
+    if (url.pathname === "/_ia/health") {
+      const m = metrics(db, 60);
+      const ok = m.worker.alive;
+      return send(res, { status: ok ? 200 : 503, content_type: "application/json", body: JSON.stringify({ ok, queue: m.queue, worker: m.worker }), cache: "none" }, head);
+    }
+    if (url.pathname === "/_ia/metrics") {
+      const w = Math.min(86_400, Math.max(60, Number(url.searchParams.get("window") ?? 300)));
+      return send(res, { status: 200, content_type: "application/json", body: JSON.stringify(metrics(db, w)), cache: "none" }, head);
+    }
+    if (url.pathname === "/_ia/activity") {
+      const session = sessionOf(req);
+      if (!session) return send(res, errorResponse(400, "X-IA-Session header required"), head);
+      const before = Number(url.searchParams.get("before")) || null;
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 40));
+      // The owner (this machine, or a browser holding the admin cookie) may ask for everyone's.
+      const admin = isAdmin(req, url, res);
+      if (url.searchParams.get("scope") === "all" && !admin) return send(res, errorResponse(403, "Only the site's owner can see everyone's activity."), head);
+      const everyone = admin && url.searchParams.get("scope") === "all";
+      return send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ admin, ...activity(session, before, limit, everyone) }), cache: "none" }, head);
+    }
+    // Page-view beacon from site/public/track.js. Always 204: logging never gets in a visitor's way.
+    if (url.pathname === "/_ia/t") {
+      if (method !== "POST") return send(res, errorResponse(405, "POST only"), head);
+      const raw = Number(req.headers["content-length"] ?? 0) <= 4096 ? await readBody(req).catch(() => null) : null;
+      if (cfg.traffic && raw && raw.length <= 4096) {
+        let body: unknown = null;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          /* counted as a hit with only what the server knows */
+        }
+        inboxAdd(
+          db,
+          makeHit(body, {
+            ip: realIp(req),
+            host: String(req.headers.host ?? ""),
+            userAgent: String(req.headers["user-agent"] ?? ""),
+            acceptLanguage: String(req.headers["accept-language"] ?? ""),
+            client: clientId(req),
+          }),
+        );
+      } else req.resume();
+      res.writeHead(204, { "cache-control": "no-store" });
+      return void res.end();
+    }
+    if (await serveInfo(req, res, url, head)) return;
+    if (await serveAdmin(req, res, url, head)) return;
+    const jm = JOB_PATH.exec(url.pathname);
+    if (jm) {
+      const wait = Math.min(30, Math.max(0, Number(url.searchParams.get("wait") ?? 25))) * 1000;
+      return await sendJob(res, await waitFor(jm[1], wait), head, "agent");
+    }
+    if (url.pathname.startsWith("/_ia/")) return send(res, errorResponse(404, "Not found"), head);
+    if (serveStatic && !url.pathname.startsWith("/api/") && (method === "GET" || head)) {
+      const root = path.join(cfg.siteDir, "public");
+      let file = path.resolve(root, "." + (url.pathname === "/" ? "/index.html" : url.pathname));
+      if (!path.extname(file)) file += ".html"; // /info -> info.html (nginx does the same)
+      if (file.startsWith(root + path.sep)) {
+        try {
+          const data = await readFile(file);
+          res.writeHead(200, { "content-type": STATIC_TYPES[path.extname(file)] ?? "application/octet-stream" });
+          return res.end(head ? undefined : data);
+        } catch {
+          /* not a file: fall through to the app */
+        }
+      }
+    }
+
+    // ---- app request ----
+    const tStart = performance.now();
+    res.on("finish", () => {
+      const via = iaPath.get(res);
+      const status = res.statusCode;
+      const tier: Tier =
+        typeof via === "string" && ["bff", "cache", "handler", "agent", "coalesced", "blocked"].includes(via)
+          ? (via as Tier)
+          : status === 202
+            ? "pending"
+            : status >= 500 && status !== 503
+              ? "error"
+              : status === 429 || status === 503
+                ? "shed"
+                : "bff";
+      obs.origin(tier, performance.now() - tStart, status, method, url.pathname, realIp(req), String(req.headers["user-agent"] ?? ""));
+    });
+    let body: string | null = null;
+    if (method !== "GET" && method !== "HEAD") {
+      try {
+        body = await readBody(req);
+      } catch (e) {
+        return send(res, errorResponse((e as { status?: number }).status ?? 400, "Request body too large"), head, { connection: "close" });
+      }
+    }
+    const client = clientId(req);
+    const query = Object.fromEntries(url.searchParams);
+    const headers: Record<string, string> = {};
+    for (const h of cfg.passHeaders) if (typeof req.headers[h] === "string") headers[h] = (req.headers[h] as string).slice(0, 512);
+    const nreq: NormalizedRequest = {
+      request_id: newId(),
+      received_at: new Date().toISOString(),
+      method,
+      path: url.pathname,
+      query,
+      headers,
+      client,
+      user: readSession(req.headers.cookie, sessionSecret),
+      // Password-like fields never go into the queue, the logs or a prompt. Only the
+      // app's frontend-server code (below) gets the body as it was sent.
+      body: redactBody(body),
+    };
+    let sealed: Forward["sealed"];
+    const route = matchRoute(app, method, url.pathname);
+    const knobs = knobsNow();
+    const ck = method === "GET" || head ? cacheKey(method, url.pathname, query) : null;
+    const session = sessionOf(req);
+    const t0 = Date.now();
+
+    // Visitors the agent restricted are turned away before any work is done.
+    const blockedUntil = restrictedUntil(client);
+    if (blockedUntil) {
+      const r = errorResponse(403, "You've been temporarily blocked after unusual activity. Please try again later.");
+      record(req, session, nreq, "gateway", { response: r, ms: 0 });
+      return send(res, r, head, { "x-ia-path": "blocked", "retry-after": String(Math.ceil((blockedUntil - Date.now()) / 1000)) });
+    }
+
+    // 0. the app's own BFF code
+    await bffReady;
+    const br = bff.match(method, url.pathname);
+    if (br) {
+      try {
+        const ran = await bff.run(br, { ...nreq, body }, {
+          ip: realIp(req).replace(/^::ffff:/, ""),
+          userAgent: String(req.headers["user-agent"] ?? ""),
+          secure: req.headers["x-forwarded-proto"] === "https",
+          secret: sessionSecret,
+        });
+        if (ran && "forward" in ran) {
+          if (ran.body !== undefined) nreq.body = redactBody(ran.body);
+          sealed = ran.sealed;
+        } else if (ran) {
+          // Unsynced edge: a 1 s micro-cache instead of no-store, so nginx's cache lock
+          // collapses concurrent reads of a URL instead of serializing them.
+          const out = !edge.synced && ran.response.cache === "public" && !ran.response.cache_ttl_s ? { ...ran.response, cache_ttl_s: 1 } : ran.response;
+          if (ck && out.cache === "public" && out.status < 400) learnRoute(url.pathname, ran.deps);
+          record(req, session, nreq, "bff", { response: out, ms: Date.now() - t0 });
+          return send(res, out, head, { "x-ia-path": "bff", ...edgeHeaders(method, out, false) });
+        }
+      } catch (e) {
+        log.warn("bff.failed", { route: `${br.method} ${br.path}`, error: (e as Error).message });
+        // fall through: the agent can still answer
+      }
+    }
+
+    // 1. response cache
+    if (ck) {
+      const hit = cacheGet(db, ck, (t) => store.epochs(t));
+      if (hit) {
+        record(req, session, nreq, "cache", { response: hit.response, ms: Date.now() - t0 });
+        return send(res, hit.response, head, { "x-ia-path": "cache", age: String(hit.age_s), ...edgeHeaders(method, hit.response, route?.stale_ok) });
+      }
+    }
+
+    // 2. compiled handler
+    const hm = cfg.handlersEnabled ? handlers.match(method, url.pathname) : {};
+    if (hm.active) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const tx = store.txn();
+          const out = handlers.run(hm.active, nreq, tx);
+          if (out.status < 500 && tx.commit()) continue; // write conflict: run again on fresh state
+          if (ck && out.cache === "public") {
+            cachePut(db, ck, out, out.cache_ttl_s ?? 0, route?.stale_ok ? {} : tx.deps);
+            if (out.status < 400) learnRoute(url.pathname, route?.stale_ok ? "-" : Object.keys(tx.deps));
+          }
+          const wrote = !ck && out.status < 400 && tx.dirty;
+          if (wrote) await edge.ensure();
+          const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
+          record(req, session, nreq, "handler", { response: out, ms: Date.now() - t0 });
+          return send(res, out, head, { "x-ia-path": "handler", "x-ia-handler": hm.active.id, ...fresh, ...edgeHeaders(method, out, route?.stale_ok) });
+        } catch (e) {
+          log.warn("handler.failed", { id: hm.active.id, error: (e as Error).message });
+          break; // fall back to the agent
+        }
+      }
+    }
+
+    // 3/4. the agent
+    const reject = (status: number, message: string, retryAfter: string) => {
+      const r = errorResponse(status, message);
+      record(req, session, nreq, "gateway", { response: r, ms: Date.now() - t0 });
+      return send(res, r, head, { "retry-after": retryAfter });
+    };
+    if (knobs.shed_load) return reject(503, "We're very busy. Please try again shortly.", "10");
+    // Only join a job that started after the latest write, or a reader could get
+    // an answer computed before a write it already saw acknowledged.
+    const coalesceKey = ck ? `${ck}:${route?.shared ? "*" : client}:${store.globalEpoch()}` : null;
+    const idem = req.headers["idempotency-key"];
+    const idemKey = typeof idem === "string" && idem.length <= 200 ? createHash("sha256").update(`${client}|${idem}`).digest("hex") : null;
+
+    if (!coalesceKey && !idemKey) {
+      // Backpressure only for work that would add a job; coalesced requests are free.
+      if (depth(db).queued >= cfg.maxQueue) return reject(503, "We're very busy. Please try again shortly.", "5");
+      if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return reject(429, "Too many requests in progress. Wait for one to finish.", "2");
+    }
+    const { id, reused } = enqueue(db, {
+      kind: "http",
+      priority: route?.priority ?? 5,
+      client,
+      route: route?.match ?? `${method} ${url.pathname}`,
+      // Recent access patterns from nginx + the agent's own record for this visitor:
+      // trusted context for spotting abuse (src/access.ts). Kept apart from the request.
+      request: { ...nreq, access: obs.access.context(db, client, null) },
+      coalesceKey,
+      idemKey,
+      sealed,
+    });
+    // A retried write (same idempotency key) is the same action, not a new one.
+    if (!(session && reused && db.prepare("SELECT 1 FROM activity WHERE session = ? AND job_id = ?").get(session, id))) {
+      record(req, session, nreq, reused ? "coalesced" : "agent", { jobId: id });
+    }
+
+    if (hm.shadow && !reused) {
+      try {
+        shadows.set(id, { handlerId: hm.shadow.id, out: handlers.run(hm.shadow, nreq, store.txn()), at: Date.now() });
+      } catch (e) {
+        shadows.set(id, { handlerId: hm.shadow.id, out: { error: (e as Error).message }, at: Date.now() });
+      }
+    }
+
+    const pref = preferWait(req);
+    const waitMs = pref === "async" ? 0 : Math.min(60_000, pref ?? route?.sync_wait_ms ?? knobs.sync_wait_ms);
+    let closed = false;
+    res.on("close", () => (closed = true));
+    const job = await waitFor(id, waitMs);
+    if (closed) return; // client left; the job still finishes and its result stays fetchable
+    await sendJob(res, job, head, reused ? "coalesced" : "agent");
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      log.error("gateway.error", { error: (e as Error).stack });
+      if (!res.headersSent) send(res, errorResponse(500, "Internal error"), false);
+      else res.destroy();
+    });
+  });
+  // Keep upstream connections from nginx alive longer than nginx's keepalive_timeout.
+  server.keepAliveTimeout = 75_000;
+  server.headersTimeout = 80_000;
+  server.requestTimeout = 120_000;
+
+  return {
+    server,
+    async reload() {
+      const next = loadApp(cfg.siteDir).app; // validate first
+      store.setHidden(next.hidden_columns);
+      await store.migrate(db);
+      app = next;
+      bffReady = bff.load();
+    },
+    ready: () => bffReady,
+    edge,
+    obs,
+    close() {
+      edge.stop();
+      obs.stop();
+      clearInterval(restrictTimer);
+      clearInterval(poll);
+      clearInterval(refresh);
+      return new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
+
+// ---------- entrypoint ----------
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const db = openDb(config.dataDir);
+  const store = await AppStore.open(config.dataDir, config.siteDir, db);
+  const gw = createGateway({ db, store, cfg: config });
+  gw.server.listen(config.port, config.host, () => log.info("gateway.listening", { host: config.host, port: config.port }));
+  process.on("SIGHUP", () => {
+    try {
+      void gw.reload().catch((e) => log.error("reload.failed", { error: (e as Error).message }));
+    } catch (e) {
+      // keep running with the previous config; the message lists every problem
+      log.error("reload.failed", { error: (e as Error).message });
+    }
+  });
+  const shutdown = async () => {
+    log.info("gateway.stopping");
+    gw.server.closeIdleConnections();
+    await Promise.race([gw.close(), new Promise((r) => setTimeout(r, 30_000))]);
+    db.close();
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
+}

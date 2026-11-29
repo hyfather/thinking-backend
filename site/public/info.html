@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="same-origin">
+<title>How this site runs · Too Online</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
+<link rel="stylesheet" href="/info.css?v=8">
+<script src="/_ia/assets/charts.js?v=3" defer></script>
+<script src="/info.js?v=7" defer></script>
+<script src="/track.js?v=2" defer></script>
+</head>
+<body class="viz-root">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topnav">
+  <div class="wrap topnav-inner">
+    <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
+    <nav class="navlinks" aria-label="Site">
+      <a href="/">Play the quiz</a>
+      <a href="/info" aria-current="page">How it works</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section class="intro">
+    <h1>How this site runs</h1>
+    <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, and contextualizes usage analytics and server logs before responding.</p>
+    <span class="admin-note" id="admin-badge" hidden>Owner view</span>
+  </section>
+
+  <nav class="ranges" aria-label="Time range">
+    <div class="tabs" role="radiogroup" aria-label="Time range" id="ranges">
+      <button type="button" role="radio" data-range="300" aria-checked="false">Live</button>
+      <button type="button" role="radio" data-range="3600" aria-checked="false">1 hour</button>
+      <button type="button" role="radio" data-range="86400" aria-checked="true">24 hours</button>
+      <button type="button" role="radio" data-range="604800" aria-checked="false">7 days</button>
+      <button type="button" role="radio" data-range="2592000" aria-checked="false">30 days</button>
+    </div>
+    <span class="range-note"><span id="range-note"></span><span class="live" id="live"><span class="live-dot" aria-hidden="true"></span><span id="live-text">Connecting</span></span></span>
+  </nav>
+
+  <section class="lead" aria-labelledby="lat-h">
+    <h2 class="label" id="lat-h">Agent latency</h2>
+    <div class="figures">
+      <div class="figure hero"><div class="fv" id="f-p50">–</div><div class="fl"><b>p50</b></div></div>
+      <div class="figure hero second"><div class="fv" id="f-p90">–</div><div class="fl"><b>p90</b></div></div>
+      <dl class="facts" id="lat-facts"></dl>
+    </div>
+    <div class="pair">
+      <figure>
+        <figcaption><span class="cap">Distribution</span><span class="sub" id="dist-sub"></span></figcaption>
+        <div class="chart" id="c-dist"></div>
+      </figure>
+      <figure>
+        <figcaption><span class="cap">Over time</span><span class="sub">p50 to p90 per interval</span></figcaption>
+        <div class="chart" id="c-lat"></div>
+      </figure>
+    </div>
+    <table class="routes" id="routes" aria-label="Agent latency by kind of request"></table>
+  </section>
+
+  <section aria-labelledby="run-h">
+    <div class="sec-h"><h2 class="label" id="run-h">Inside a run</h2><span class="sub" id="run-sub"></span></div>
+    <dl class="stats" id="phase-stats"></dl>
+    <div id="c-phases"></div>
+    <div class="pair run-detail mt">
+      <figure>
+        <figcaption>
+          <span class="cap">One run</span><span class="sub" id="wf-title"></span>
+          <span class="stepper"><button type="button" id="wf-prev" aria-label="Newer run">←</button><button type="button" id="wf-next" aria-label="Older run">→</button></span>
+        </figcaption>
+        <div class="wf" id="wf"></div>
+      </figure>
+      <figure class="narrow">
+        <figcaption><span class="cap">Tools</span><span class="sub">time each call ran</span></figcaption>
+        <table class="routes tools" id="tools"></table>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="where-h">
+    <div class="sec-h"><h2 class="label" id="where-h">Requests</h2><span class="sub">by where each was answered</span></div>
+    <dl class="stats" id="stats"></dl>
+    <div id="c-share"></div>
+    <figure class="mt">
+      <figcaption><span class="cap">Per second</span></figcaption>
+      <div class="chart" id="c-tiers"></div>
+    </figure>
+  </section>
+
+  <section aria-labelledby="now-h">
+    <div class="sec-h"><h2 class="label" id="now-h">Now</h2><span class="sub">last 5 s</span></div>
+    <ol class="pipe" id="pipe"></ol>
+    <ul class="working" id="working"></ul>
+  </section>
+
+  <section aria-labelledby="box-h">
+    <div class="sec-h"><h2 class="label" id="box-h">Machine</h2></div>
+    <div class="pair">
+      <figure>
+        <figcaption><span class="cap">CPU</span><span class="sub" id="cpu-sub"></span><span class="now" id="cpu-now"></span></figcaption>
+        <div class="chart" id="c-cpu"></div>
+      </figure>
+      <figure>
+        <figcaption><span class="cap">Memory</span><span class="sub" id="mem-sub"></span><span class="now" id="mem-now"></span></figcaption>
+        <div class="chart" id="c-mem"></div>
+      </figure>
+    </div>
+    <div class="pair mt">
+      <figure>
+        <figcaption><span class="cap">Agent pool</span></figcaption>
+        <div class="chart" id="c-pool"></div>
+      </figure>
+      <figure>
+        <figcaption><span class="cap">Model spend</span><span class="sub">USD</span></figcaption>
+        <div class="chart" id="c-cost"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="traffic-h" id="traffic" hidden>
+    <div class="sec-h"><h2 class="label" id="traffic-h">Visitors</h2><span class="sub" id="traffic-sub"></span></div>
+    <dl class="stats" id="traffic-totals"></dl>
+    <div class="tgrid" id="traffic-lists"></div>
+    <p class="note">Page loads only. No addresses are shown.</p>
+  </section>
+
+  <section aria-labelledby="feed-h">
+    <div class="sec-h">
+      <h2 class="label" id="feed-h">Runs</h2><span class="sub" id="feed-count"></span>
+      <div class="tabs small" role="radiogroup" aria-label="Show" id="feed-filter">
+        <button type="button" role="radio" data-f="http" aria-checked="true">Requests</button>
+        <button type="button" role="radio" data-f="all" aria-checked="false">All</button>
+        <button type="button" role="radio" data-f="ops" aria-checked="false">Ops</button>
+      </div>
+    </div>
+    <div class="runs-wrap" id="feed-wrap" hidden>
+      <table class="runs" aria-label="Agent runs, newest first">
+        <thead><tr><th></th><th>Time</th><th>Request</th><th class="c-num">Status</th><th class="c-num">Took</th><th class="c-num">Turns</th><th class="c-num">Cost</th><th>Spans</th><th></th></tr></thead>
+        <tbody id="feed"></tbody>
+      </table>
+    </div>
+    <p class="empty-note" id="feed-empty" hidden>No runs yet.</p>
+  </section>
+
+  <div class="pair wide">
+    <section aria-labelledby="models-h">
+      <div class="sec-h"><h2 class="label" id="models-h">Setup</h2></div>
+      <dl class="kv" id="models"></dl>
+    </section>
+    <section aria-labelledby="ops-h">
+      <div class="sec-h"><h2 class="label" id="ops-h">Ops agent</h2><span class="sub">every 5 minutes</span></div>
+      <ol class="ops" id="ops"></ol>
+      <button type="button" class="more" id="ops-more" hidden></button>
+    </section>
+  </div>
+
+  <footer class="foot">Stack: nginx, node, sqlite, duckdb, claude code agents. <a href="https://github.com/hyfather/intelligent-app" target="_blank" rel="noopener noreferrer">GitHub</a></footer>
+</main>
+</body>
+</html>
