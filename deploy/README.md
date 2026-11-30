@@ -88,11 +88,20 @@ against real Vercel and Modal accounts yet** (see "What has been tested").
 | `../vercel.json` | The static site plus routes that pass `/api/` and the public parts of `/_ia/` to the backend, adding the origin secret. At the repository root so Vercel's Git integration and the Deploy button find it. |
 | `../.vercelignore` | Keeps the upload to `site/public` and `vercel.json`. |
 
-**With the Deploy button** (Vercel builds the frontend from your fork on every push): run
-`deploy/hosted.sh modal`, click the button in the main README, and paste the `IA_ORIGIN_URL`
-and `IA_ORIGIN_SECRET` the script printed. A project made this way has no Vercel API token on
-the backend until you add `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_ORG_ID` and
-`IA_PUBLIC_HOST` to `deploy/.env.hosted` and run `deploy/hosted.sh modal` again.
+**With the two buttons** in the main README, no terminal needed:
+
+- *Deploy to Modal* is `../.github/workflows/deploy-modal.yml`, run by hand from a fork. It
+  takes `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` and `IA_ORIGIN_SECRET` (and optionally
+  `ANTHROPIC_API_KEY`, `IA_ADMIN_TOKEN`) as repository secrets, runs `deploy/hosted.sh modal`
+  and writes the backend's URL to the run's summary. You choose `IA_ORIGIN_SECRET` yourself
+  because a workflow's log can be public, so the script never prints it there.
+- *Deploy to Vercel* is Vercel's own button. It asks for `IA_ORIGIN_URL` and
+  `IA_ORIGIN_SECRET` and builds the frontend from Git on every push.
+
+A backend deployed this way has no Vercel API token until you add `VERCEL_TOKEN`,
+`VERCEL_PROJECT_ID`, `VERCEL_ORG_ID` and `IA_PUBLIC_HOST` as repository secrets and run the
+workflow again. The two paths don't mix: the workflow starts from the secrets each time and
+does not read a `deploy/.env.hosted` from your machine.
 
 Who does what nginx does on EC2:
 

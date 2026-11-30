@@ -8,7 +8,7 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=9">
+<link rel="stylesheet" href="/info.css?v=10">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
 <script src="/info.js?v=8" defer></script>
 <script src="/track.js?v=2" defer></script>
@@ -35,12 +35,13 @@
 
     <div class="deploy" role="group" aria-labelledby="deploy-h">
       <h2 class="label" id="deploy-h">Run your own</h2>
-      <p class="deploy-what">It is open source and deploys with one command: Vercel serves the site, caches answers and holds the firewall, and one Modal container runs the gateway and the agents. Or put all of it on a single EC2 instance.</p>
+      <p class="deploy-what">It is open source. One Modal container runs the gateway and the agents; Vercel serves the site, caches answers and holds the firewall. Deploy the backend first, then put Vercel in front of it, or do both with one command:</p>
       <pre class="cmd" tabindex="0" aria-label="Deploy command"><code>git clone https://github.com/hyfather/thinking-backend
 cd thinking-backend
 deploy/hosted.sh</code></pre>
       <p class="deploy-actions">
-        <a class="btn solid" href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener"><span aria-hidden="true">▲</span> Deploy on Vercel + Modal</a>
+        <a class="btn solid" href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener"><span class="step" aria-hidden="true">1</span> Deploy to Modal</a>
+        <a class="btn solid" href="https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend&amp;project-name=thinking-backend&amp;repository-name=thinking-backend&amp;env=IA_ORIGIN_URL,IA_ORIGIN_SECRET&amp;envDescription=Both%20come%20from%20the%20Deploy%20to%20Modal%20step&amp;envLink=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend%23deploy-your-own" target="_blank" rel="noopener"><span class="step" aria-hidden="true">2</span> <span aria-hidden="true">▲</span> Deploy to Vercel</a>
         <a class="btn" href="https://github.com/hyfather/thinking-backend" target="_blank" rel="noopener">Source on GitHub</a>
       </p>
     </div>

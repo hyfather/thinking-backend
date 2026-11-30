@@ -20,6 +20,28 @@ a leaderboard.
 Nothing to look after: Vercel serves the frontend and is the CDN and the firewall, and one
 Modal container runs the gateway and the agents.
 
+[![Deploy to Modal](https://img.shields.io/badge/Deploy%20to-Modal-7FEE64?style=for-the-badge&logo=modal&logoColor=7FEE64&labelColor=black)](https://github.com/hyfather/thinking-backend/fork)
+&nbsp;
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend&project-name=thinking-backend&repository-name=thinking-backend&env=IA_ORIGIN_URL,IA_ORIGIN_SECRET&envDescription=Both%20come%20from%20the%20Deploy%20to%20Modal%20step&envLink=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend%23deploy-your-own)
+
+**1. Deploy to Modal.** Modal has no hosted deploy button, so this one is a GitHub Actions
+workflow that runs from your fork:
+
+1. Fork the repository (the button takes you there) and enable Actions on the fork.
+2. Under Settings → Secrets and variables → Actions, add `MODAL_TOKEN_ID` and
+   `MODAL_TOKEN_SECRET` (from modal.com/settings → API Tokens) and `IA_ORIGIN_SECRET`, a
+   long random string of your own (`openssl rand -hex 32`). Add `ANTHROPIC_API_KEY` too, or
+   leave it out and a scripted stand-in answers instead of the model.
+3. Actions → **Deploy to Modal** → Run workflow. Its summary shows the backend's URL.
+
+**2. Deploy to Vercel.** Click the button and paste the two values it asks for:
+`IA_ORIGIN_URL` (the URL from step 1) and `IA_ORIGIN_SECRET` (the string you chose). The
+button makes a repository of its own for the frontend; to keep everything in the fork from
+step 1, import the fork at [vercel.com/new](https://vercel.com/new) instead and set the same
+two variables.
+
+**Or both from a terminal:**
+
 ```bash
 git clone https://github.com/hyfather/thinking-backend
 cd thinking-backend
@@ -28,9 +50,8 @@ deploy/hosted.sh
 
 The script asks for an Anthropic API key, logs you in to Modal and Vercel if you aren't,
 creates the Vercel project, deploys both halves, checks that the site answers and prints its
-URL. `deploy/hosted.sh --mock` does the same without a key: a scripted stand-in answers
-instead of the model, which is enough to click through everything. Run it again to ship new
-code or changed settings. It needs the two CLIs (`pip install modal`, `npm i -g vercel`).
+URL. `deploy/hosted.sh --mock` does the same without a key. Run it again to ship new code or
+changed settings. It needs the two CLIs (`pip install modal`, `npm i -g vercel`).
 
 ```
  Browser
@@ -41,12 +62,6 @@ code or changed settings. It needs the two CLIs (`pip install modal`, `npm i -g 
  Modal    one always-on container: gateway + worker + the Claude Code agents
           SQLite and DuckDB on its disk, copied to a Modal Volume every 30 s
 ```
-
-If you would rather have Vercel build the frontend from your own fork on every push, deploy
-the backend alone with `deploy/hosted.sh modal`, then use the button and paste the two
-values the script printed:
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend&project-name=thinking-backend&repository-name=thinking-backend&env=IA_ORIGIN_URL,IA_ORIGIN_SECRET&envDescription=Both%20values%20are%20printed%20by%20deploy%2Fhosted.sh%20modal&envLink=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend%23deploy-your-own)
 
 What Vercel and Modal each do, what the optional Vercel API token adds, and what differs from
 EC2 is in [deploy/README.md](deploy/README.md#hosted-vercel-in-front-of-modal).
@@ -159,6 +174,7 @@ misleading data. Here they get refused, restricted or banned.
 | `src/dash/` | The operator dashboard and the chart kit `/info` shares with it. |
 | `site/` | The app: `APP.md` (the agent's instructions), `bff.js`, `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
 | `deploy/` | Everything that puts it somewhere: `hosted.sh` and `modal/` for Vercel + Modal; `setup.sh`, the nginx site, systemd units, the IP-ban helper and `env.example` for EC2. See [deploy/README.md](deploy/README.md). |
+| `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
 
@@ -403,7 +419,7 @@ Node 22.18 or newer runs the TypeScript directly. There is no automated test sui
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`
-  against stand-ins for both CLIs. Expect to fix something small on the first real run.
+  and the Deploy to Modal workflow's script against stand-ins for both CLIs. Expect to fix something small on the first real run.
 
 ## Credits
 
