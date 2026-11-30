@@ -1,10 +1,14 @@
 # thinking-backend
 
-A web app whose backend is a pool of Claude Code agents. Each API request that needs
-judgement or changes state becomes a job; an agent reads the app's instructions, runs SQL
-through a small set of tools, and returns the HTTP response. Everything that needs no
-judgement is answered before it gets that far. A second, scheduled agent watches the
-metrics and keeps the site up.
+This is the toy app for my essay
+[Production Is No Place for Code](https://engmanager.substack.com/p/production-is-no-place-for-code).
+The backend is a pool of Claude Code agents. When an API request needs judgement or changes
+state, it becomes a job: an agent reads the app's instructions, runs SQL through a small set
+of tools, and returns the HTTP response. Requests that need no judgement are answered before
+they get that far. A second agent runs on a schedule, watches the metrics and keeps the site
+up.
+
+There is a demo running at <http://34.218.254.65/>.
 
 The included app is a quiz, "Too Online": 56 illustrated multiple-choice questions, accounts,
 a leaderboard. It runs on one EC2 instance: nginx, a Node gateway, a Node worker, SQLite and
@@ -36,6 +40,62 @@ DuckDB.
  obs.sqlite      request metrics: per second (2 h), per minute (30 d), per hour (400 d)
  traffic.duckdb  page-view log, written and read by the worker
 ```
+
+## Why build it this way
+
+We stopped exposing database servers to users twenty years ago, and I think hand-written
+business logic is next. Code sitting on the internet learns nothing from being attacked, and
+what attacks it now is agents that change their approach on every request. In a few years I
+expect serving an API without a model to look like serving one without SSL. The essay makes
+the full case. This is how it shows up in the repo.
+
+I assume every caller is hostile, including the logged-in ones. Sessions get stolen, and a
+paying customer's agent is still an agent. So a login gets you a `request.user` and nothing
+else. Each request the agent handles comes with an `<access_context>` describing how that
+visitor has behaved recently, and each account has a `bot_score` the agent updates as the
+person plays. More under [Abuse](#abuse).
+
+nginx still does rate limits, body caps and IP bans. They are cheap and they stop the dumb
+stuff, but a fixed rule can't keep up with an attacker who reads your responses and adjusts.
+So any request that changes state is decided by a model that has read the input and the
+context around it. It can refuse, block the visitor for an hour, or hand the case to a
+person. The ops agent can ban an address or shed load.
+
+The business logic lives in `site/APP.md`, in plain English, and that file is the agent's
+system prompt. The agent writes its own queries and the platform controls what they can
+touch. From the outside it is ordinary HTTP, so the frontend needed nothing special. The
+agent also sees things application code usually ignores: request metrics, recent errors,
+the traffic log.
+
+A model in the request path can be talked into things, so I gave it very little to work
+with. It has no shell, no files and no web access. The tools in `src/tools.ts` are all it
+has, each run is one transaction, the ops agent's knobs have fixed bounds, and passwords
+never reach the model.
+
+In the essay I call loop speed the app's refresh rate: how quickly and cheaply one full
+model loop runs decides how often the app can react. Around a quarter of a second feels
+live. This one takes about 5 seconds, which is why so much of the platform code is about
+running the loop less often, or faster, or skipping it.
+
+How much model to put at the core depends on what the app is worth. A quiz isn't worth
+much, so `site/models.json` runs requests on Haiku at low effort with Opus as an advisor,
+and gives Opus to the ops agent. If this app moved money I would take a slower loop for a
+more careful one. That is a per-route setting in the same file.
+
+### What it doesn't do yet
+
+The title says no code in production, and there is code in production. `site/bff.js` and
+promoted handlers answer whatever needs no judgement, because 5 seconds is too slow and too
+expensive for a leaderboard read. `bff.js` gets read-only database access, and a handler
+the agent writes serves nothing until a person promotes it. I expect this layer to shrink
+as the loop gets faster.
+
+It doesn't switch to a stronger model when it is under attack, which the essay says it
+should. Models are set per route by hand, and the ops agent can only change concurrency and
+load shedding.
+
+It also doesn't lie to clients that are probing it. The essay floats feeding them
+misleading data. Here they get refused, restricted or banned.
 
 ## What is in this repository
 

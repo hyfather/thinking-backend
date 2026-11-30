@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "A web app whose backend is a pool of Claude Code agents: nginx, a Node gateway, a SQLite queue, DuckDB for traffic. Includes a quiz as the example app.",
+  "description": "A Model-Served API: a web app whose backend is a pool of Claude Code agents in the request path. nginx, a Node gateway, a SQLite queue, DuckDB for traffic. Includes a quiz as the example app.",
   "engines": {
     "node": ">=22.18"
   },
