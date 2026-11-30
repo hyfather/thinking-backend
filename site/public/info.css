@@ -60,6 +60,16 @@ ol, ul { list-style: none; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--deemph); }
 .live.on .live-dot { background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
+/* run your own: the one block on the page that asks for something */
+.deploy { margin-top: 28px; padding: 20px 22px 22px; border: 1px solid var(--border); border-left: 3px solid var(--accent); max-width: 68ch; }
+.deploy-what { margin-top: 8px; font-size: 14.5px; }
+.cmd { margin: 14px 0 0; background: var(--wash); padding: 12px 14px; font: 13px/1.6 var(--mono); overflow-x: auto; white-space: pre; }
+.deploy-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border: 1px solid var(--text-primary); color: var(--text-primary); font-size: 14px; font-weight: 600; text-decoration: none; }
+.btn:hover { background: var(--wash); }
+.btn.solid { background: var(--text-primary); color: var(--page); }
+.btn.solid:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .btn.solid:hover { color: #121212; } }
 .admin-note { display: inline-block; margin-top: 14px; font: 11.5px var(--mono); color: var(--text-secondary); border-bottom: 1px dotted var(--text-secondary); }
 
 /* range: plain tabs, one row above everything they scope */

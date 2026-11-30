@@ -55,16 +55,44 @@ Or re-run `sudo deploy/setup.sh` from the checkout, which does all of it.
 
 ## Hosted: Vercel in front of Modal
 
-A second way to run the same code, for when you don't want a machine. EC2 stays the
-preferred one. `deploy/hosted.sh` does all of it; it has **not been run against real Vercel
-and Modal accounts yet** (see "What has been tested").
+The same code without a machine of your own. One command does all of it, and is also how
+you deploy new code:
+
+```bash
+deploy/hosted.sh            # asks for the Anthropic API key on the first run
+deploy/hosted.sh --mock     # no key: a scripted stand-in answers instead of the model
+```
+
+What it does, in order:
+
+1. Creates `deploy/.env.hosted` from `hosted.env.example` and generates the origin secret,
+   the client salt and the admin token. Asks for `ANTHROPIC_API_KEY` if it isn't there or in
+   your shell.
+2. Finds the `modal` and `vercel` CLIs (falling back to `uvx modal` and `npx vercel`) and
+   logs you in to either if needed.
+3. Links the Vercel project `thinking-backend`, creating it if there is none, and records
+   its ids.
+4. Writes the settings to the Modal Secret `thinking-backend`, deploys `modal/app.py`, reads
+   the backend's URL from the output and waits for `/_ia/health`.
+5. Sets `IA_ORIGIN_URL` and `IA_ORIGIN_SECRET` on the Vercel project, deploys `site/public`
+   with the routes in `vercel.json`, and checks `/healthz` through Vercel.
+
+`deploy/hosted.sh modal` and `deploy/hosted.sh vercel` do one half. It has **not been run
+against real Vercel and Modal accounts yet** (see "What has been tested").
 
 | File | What it is |
 |---|---|
-| `hosted.sh` | Creates the Modal Secret, deploys the backend to Modal, sets the backend's URL and the origin secret on the Vercel project, deploys `site/public` and the routes to Vercel. Safe to re-run. |
-| `hosted.env.example` | Settings and credentials. Copy to `deploy/.env.hosted` (ignored by git). |
+| `hosted.sh` | The steps above. Safe to re-run. |
+| `hosted.env.example` | Settings and credentials; the script copies it to `deploy/.env.hosted` (ignored by git) and fills it in. |
 | `modal/app.py` | One always-on container running `src/serve.ts`: gateway and worker in one process, databases on local disk, copied to a Modal Volume. |
-| `vercel/vercel.json` | The static site plus routes that pass `/api/` and the public parts of `/_ia/` to the backend, adding the origin secret. |
+| `../vercel.json` | The static site plus routes that pass `/api/` and the public parts of `/_ia/` to the backend, adding the origin secret. At the repository root so Vercel's Git integration and the Deploy button find it. |
+| `../.vercelignore` | Keeps the upload to `site/public` and `vercel.json`. |
+
+**With the Deploy button** (Vercel builds the frontend from your fork on every push): run
+`deploy/hosted.sh modal`, click the button in the main README, and paste the `IA_ORIGIN_URL`
+and `IA_ORIGIN_SECRET` the script printed. A project made this way has no Vercel API token on
+the backend until you add `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_ORG_ID` and
+`IA_PUBLIC_HOST` to `deploy/.env.hosted` and run `deploy/hosted.sh modal` again.
 
 Who does what nginx does on EC2:
 
@@ -79,10 +107,12 @@ Who does what nginx does on EC2:
 
 API access the backend needs:
 
-- **Vercel**: `VERCEL_TOKEN` and `VERCEL_PROJECT_ID` (and `VERCEL_ORG_ID` for a team). Used for exactly
-  three calls: delete cache by tag, read the firewall's IP rules, add or remove one. Without
-  the token the site still works, with answers cached for a second or two and bans not enforced.
-  The token stays in the gateway process; agents run with a filtered environment and never see it.
+- **Vercel**, optional: `VERCEL_TOKEN` (the script fills in `VERCEL_PROJECT_ID`, `VERCEL_ORG_ID`
+  and `IA_PUBLIC_HOST`). Used for exactly three calls: delete cache by tag, read the
+  firewall's IP rules, add or remove one. Without the token the site still works, with answers
+  cached for a second or two and bans recorded but not enforced. Put it in
+  `deploy/.env.hosted` and run the script again. The token stays in the gateway process;
+  agents run with a filtered environment and never see it.
 - **Modal**: none at run time. `hosted.sh` uses your logged-in `modal` CLI to deploy; nothing
   in the backend calls Modal's API, so no Modal token is stored in it.
 
@@ -95,6 +125,9 @@ What is different from EC2, and worth knowing before relying on it:
   refuses to cache to keep that safe; as a bound on anything missed, entries expire after
   `IA_VERCEL_EDGE_TTL_S` (300). While Vercel's API is unreachable, copies cached earlier can be
   stale for up to that long, and new answers are cached for a second only.
+- **A deploy replaces the container.** `hosted.sh` stops the old one (`modal deploy --strategy
+  recreate`), which takes its last snapshot on the way out; requests in those seconds wait or
+  fail, and clients holding a job id keep polling.
 - **One container.** The queue is a SQLite file, so the backend cannot scale out; size it with
   `memory` in `modal/app.py` and `IA_CONCURRENCY`.
 - **Admins on `/info`** may briefly get the public (less detailed) copy from Vercel's cache.
@@ -102,6 +135,7 @@ What is different from EC2, and worth knowing before relying on it:
 What has been tested: on this code, locally with the mock engine against a stand-in for
 Vercel's API: the origin secret, the cache headers and tags, the purge before a write is
 answered, recovery after a failed purge, ban rules added and removed, snapshots, and a
-restore into an empty data directory. Not tested: `hosted.sh`, `modal/app.py` and
-`vercel/vercel.json` against the real services, and Claude Code running inside a Modal container.
-
+restore into an empty data directory. `vercel.json` builds with `vercel build` (Vercel CLI
+68), `modal/app.py` loads against the Modal SDK (1.6), and `hosted.sh` runs end to end
+against stand-ins for the two CLIs. Not tested: any of it against the real services, and
+Claude Code running inside a Modal container.

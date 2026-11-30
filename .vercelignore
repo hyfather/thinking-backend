@@ -1,0 +1,8 @@
+# Vercel serves only the static frontend and the routes in vercel.json; the
+# backend (src/, site/APP.md, the databases) runs elsewhere and is not uploaded.
+/*
+!/vercel.json
+!/site
+/site/*
+!/site/public
+*.gz

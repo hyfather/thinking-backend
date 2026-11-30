@@ -46,3 +46,9 @@ Thumbs.db
 # Precompressed static copies (setup.sh writes them for nginx gzip_static)
 site/public/*.gz
 site/public/**/*.gz
+
+# Vercel CLI link (deploy/hosted.sh)
+.vercel/
+
+# Python bytecode (deploy/modal/app.py)
+__pycache__/
