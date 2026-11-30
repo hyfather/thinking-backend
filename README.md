@@ -11,8 +11,62 @@ up.
 There is a demo running at <http://34.218.254.65/>.
 
 The included app is a quiz, "Too Online": 56 illustrated multiple-choice questions, accounts,
-a leaderboard. It runs on one EC2 instance: nginx, a Node gateway, a Node worker, SQLite and
-DuckDB.
+a leaderboard.
+
+## Deploy your own
+
+### Vercel + Modal
+
+Nothing to look after: Vercel serves the frontend and is the CDN and the firewall, and one
+Modal container runs the gateway and the agents.
+
+```bash
+git clone https://github.com/hyfather/thinking-backend
+cd thinking-backend
+deploy/hosted.sh
+```
+
+The script asks for an Anthropic API key, logs you in to Modal and Vercel if you aren't,
+creates the Vercel project, deploys both halves, checks that the site answers and prints its
+URL. `deploy/hosted.sh --mock` does the same without a key: a scripted stand-in answers
+instead of the model, which is enough to click through everything. Run it again to ship new
+code or changed settings. It needs the two CLIs (`pip install modal`, `npm i -g vercel`).
+
+```
+ Browser
+   │
+ Vercel   static frontend · CDN cache, purged by tag when the data changes · firewall (IP bans)
+   │  /api and /_ia, with a secret header the backend insists on
+   ▼
+ Modal    one always-on container: gateway + worker + the Claude Code agents
+          SQLite and DuckDB on its disk, copied to a Modal Volume every 30 s
+```
+
+If you would rather have Vercel build the frontend from your own fork on every push, deploy
+the backend alone with `deploy/hosted.sh modal`, then use the button and paste the two
+values the script printed:
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend&project-name=thinking-backend&repository-name=thinking-backend&env=IA_ORIGIN_URL,IA_ORIGIN_SECRET&envDescription=Both%20values%20are%20printed%20by%20deploy%2Fhosted.sh%20modal&envLink=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend%23deploy-your-own)
+
+What Vercel and Modal each do, what the optional Vercel API token adds, and what differs from
+EC2 is in [deploy/README.md](deploy/README.md#hosted-vercel-in-front-of-modal).
+
+### One EC2 instance
+
+nginx, the gateway, the worker and the databases on a machine of your own. This is what the
+demo runs on, and it is the one with the exact edge cache and per-IP rate limits.
+
+```bash
+sudo ANTHROPIC_API_KEY=sk-ant-... deploy/setup.sh
+```
+
+Details under [Deploy on EC2](#deploy-on-ec2).
+
+## How it fits together
+
+On one EC2 instance: nginx, a Node gateway, a Node worker, SQLite and DuckDB. Hosted, Vercel
+takes nginx's place and the gateway and worker share a container; everything below the
+gateway is the same code.
 
 ```
  Browser
@@ -104,7 +158,8 @@ misleading data. Here they get refused, restricted or banned.
 | `src/` | The platform: gateway, worker, queue, tools, caches, metrics, auth. TypeScript, run directly by Node (no build step). |
 | `src/dash/` | The operator dashboard and the chart kit `/info` shares with it. |
 | `site/` | The app: `APP.md` (the agent's instructions), `bff.js`, `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
-| `deploy/` | Everything that puts it on a machine: `setup.sh`, the nginx site, systemd units, the IP-ban helper, `env.example`; and `hosted.sh` with `modal/` and `vercel/` for the hosted variant. See [deploy/README.md](deploy/README.md). |
+| `deploy/` | Everything that puts it somewhere: `hosted.sh` and `modal/` for Vercel + Modal; `setup.sh`, the nginx site, systemd units, the IP-ban helper and `env.example` for EC2. See [deploy/README.md](deploy/README.md). |
+| `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
@@ -141,22 +196,6 @@ operator command. It is safe to re-run.
 
 **TLS:** put an ALB with an ACM certificate in front (health check `/healthz`), or run
 `certbot --nginx` on the instance.
-
-## Or hosted: Vercel in front of Modal
-
-EC2 is the preferred way to run this: nginx gives the exact cache and the rate limits. The
-same code also runs without a machine of your own, with Vercel doing nginx's job and one
-Modal container running the gateway and the agents:
-
-```bash
-cp deploy/hosted.env.example deploy/.env.hosted    # API key, Vercel token and project
-deploy/hosted.sh
-```
-
-The backend needs a Vercel API token (it deletes cached answers after a write and applies
-IP bans through the Vercel Firewall). It has not been deployed to either service yet; what
-is and is not tested, and what differs from EC2, is in
-[deploy/README.md](deploy/README.md#hosted-vercel-in-front-of-modal).
 
 ## Operate
 
@@ -361,6 +400,10 @@ Node 22.18 or newer runs the TypeScript directly. There is no automated test sui
   self-copy guard were added; that instance was updated step by step. Run it on a fresh
   instance before relying on it.
 - nginx on that instance has no njs module, so the edge cache there runs on short TTLs.
+- Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
+  backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
+  with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`
+  against stand-ins for both CLIs. Expect to fix something small on the first real run.
 
 ## Credits
 

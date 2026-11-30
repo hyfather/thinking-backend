@@ -432,7 +432,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       worker_started: w?.started ?? null,
       concurrency: knobsNow().concurrency,
       models: effectiveModels(app),
-      edge: { enabled: edge.enabled, synced: edge.synced, epoch: edge.getStats().epoch, routes: edge.getStats().routes },
+      edge: { provider: cfg.edgeProvider, enabled: edge.enabled, synced: edge.synced, epoch: edge.getStats().epoch, routes: edge.getStats().routes },
       nginx_connected: obs.nginxConnected,
       restricted_now: count("SELECT COUNT(*) AS n FROM restrictions WHERE until > ?", Date.now()),
       escalations_24h: count("SELECT COUNT(*) AS n FROM escalations WHERE at > ?", Date.now() - 86_400_000),

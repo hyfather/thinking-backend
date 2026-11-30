@@ -634,6 +634,7 @@
     add("Fallback", short(md.fallback_model));
     add("Ops model", `${short(o.models.ops.model)}, ${o.models.ops.effort} effort`);
     add("Agent pool", `${o.concurrency} slots${o.worker_alive ? "" : " · worker down"}`);
+    add("Served by", o.edge.provider === "vercel" ? "Vercel, in front of one container" : o.edge.provider === "nginx" ? "nginx, on one machine" : "the gateway itself");
     add("Edge cache", !o.edge.enabled ? "off" : o.edge.synced ? `synced, ${o.edge.routes} paths` : "short TTL");
     add("Blocked now", String(o.restricted_now));
     add("Escalated, 24 h", String(o.escalations_24h));

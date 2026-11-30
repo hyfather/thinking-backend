@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=8">
+<link rel="stylesheet" href="/info.css?v=9">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=7" defer></script>
+<script src="/info.js?v=8" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -32,6 +32,18 @@
     <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, and contextualizes usage analytics and server logs before responding.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
+
+    <div class="deploy" role="group" aria-labelledby="deploy-h">
+      <h2 class="label" id="deploy-h">Run your own</h2>
+      <p class="deploy-what">It is open source and deploys with one command: Vercel serves the site, caches answers and holds the firewall, and one Modal container runs the gateway and the agents. Or put all of it on a single EC2 instance.</p>
+      <pre class="cmd" tabindex="0" aria-label="Deploy command"><code>git clone https://github.com/hyfather/thinking-backend
+cd thinking-backend
+deploy/hosted.sh</code></pre>
+      <p class="deploy-actions">
+        <a class="btn solid" href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener"><span aria-hidden="true">▲</span> Deploy on Vercel + Modal</a>
+        <a class="btn" href="https://github.com/hyfather/thinking-backend" target="_blank" rel="noopener">Source on GitHub</a>
+      </p>
+    </div>
   </section>
 
   <nav class="ranges" aria-label="Time range">
@@ -161,7 +173,7 @@
     </section>
   </div>
 
-  <footer class="foot">Stack: nginx, node, sqlite, duckdb, claude code agents. <a href="https://github.com/hyfather/intelligent-app" target="_blank" rel="noopener noreferrer">GitHub</a></footer>
+  <footer class="foot">Stack: nginx or Vercel + Modal, node, sqlite, duckdb, claude code agents. <a href="https://github.com/hyfather/thinking-backend" target="_blank" rel="noopener noreferrer">GitHub</a> <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener noreferrer">Run your own</a></footer>
 </main>
 </body>
 </html>
