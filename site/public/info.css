@@ -55,6 +55,7 @@ ol, ul { list-style: none; }
 .intro h1 { font: 700 clamp(30px, 5vw, 42px)/1.05 var(--serif); letter-spacing: -.02em; margin-bottom: 12px; }
 .lede { font-size: 16px; line-height: 1.55; max-width: 68ch; color: var(--text-primary); }
 .lede + .lede { margin-top: 10px; }
+.lede a { color: var(--accent); text-underline-offset: 3px; }
 .live { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); letter-spacing: .06em; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--deemph); }
 .live.on .live-dot { background: var(--good); animation: pulse 1.6s ease-in-out infinite; }
