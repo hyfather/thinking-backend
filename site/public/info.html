@@ -30,6 +30,7 @@
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
     <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, and contextualizes usage analytics and server logs before responding.</p>
+    <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
   </section>
 
