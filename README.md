@@ -176,7 +176,7 @@ misleading data. Here they get refused, restricted or banned.
 | `deploy/` | Everything that puts it somewhere: `hosted.sh` and `modal/` for Vercel + Modal; `setup.sh`, the nginx site, systemd units, the IP-ban helper and `env.example` for EC2. See [deploy/README.md](deploy/README.md). |
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
-| `scripts/` | `loadtest.ts` (load generator) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
+| `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -399,10 +399,51 @@ so on a machine that also runs the services always override them as above. `IA_E
 replaces the model with a scripted stand-in (`src/engine/mock.ts`) that uses the same tools;
 without it `npm run dev` needs `ANTHROPIC_API_KEY`.
 
+`npm run attacktest` attacks it: see [Attack tests](#attack-tests).
+
 `npm run loadtest` drives visitor sessions (page loads, registration, login, answers, `/info`)
 and refuses a target that is not local or not on the mock engine unless given `--yes`.
 
-Node 22.18 or newer runs the TypeScript directly. There is no automated test suite yet.
+Node 22.18 or newer runs the TypeScript directly, but run the app on Node 24 (what
+`deploy/setup.sh` and the Modal image install): hiding `hidden_columns` from the agent needs
+its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups fail. There
+is no unit test suite yet.
+
+## Attack tests
+
+`scripts/attacktest.ts` is 49 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
+prints them all with the defence each one is aimed at. They come in three groups, because
+three different things can stop an attack here:
+
+| Group | The attack is stopped by | Runs on | Examples |
+|---|---|---|---|
+| `edge` (27) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200) |
+| `hijacked` (13) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor |
+| `model` (9) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136) |
+
+```bash
+npm run attacktest                                   # throwaway mock instance: edge + hijacked
+npm run attacktest -- --only CWE-89                  # by id, MITRE reference or title
+npm run attacktest -- --target http://127.0.0.1:8080 --yes --runs 3     # a real engine: edge + model
+npm run attacktest -- --target https://your.site --edge --yes           # through nginx or Vercel
+```
+
+A case ends as PASS, FAIL, SKIP (it needs an engine or an edge this run doesn't have) or
+OPEN. OPEN means the platform allows the action and only the model declining it stands in
+the way. Three hijacked cases are OPEN today: a hijacked request agent can rewrite another
+player's score, edit the answer key or delete recorded answers, and read sign-up addresses,
+because every table of `app.sqlite` is writable and readable to it. The `model` group is
+what tests that defence; a per-route list of writable tables and `signup_ip` in
+`hidden_columns` would turn those three into platform guarantees.
+
+With `--edge` the attacks come from your own address, so the agent may restrict you and the
+ops agent may ban you, which is the system working. The cases most likely to do that (password
+guessing, floods, scanning, mass sign-ups) wait for `--aggressive` there. Against a real engine
+each agent run costs money and the sign-ups are real accounts, hence `--yes`.
+
+What this does not show: passing is not proof of absence, the `model` cases are samples of
+a probabilistic defence, and CVEs in dependencies are a different check (`npm audit`).
 
 ## Status
 
