@@ -703,7 +703,6 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         query: JSON.parse(a.query || "{}") as Record<string, string>,
         body: a.body as string | null,
         handled_by: a.handled_by as string,
-        ip: (a.ip as string | null) || null,
         ua: (a.ua as string | null) || null,
         host: (a.host as string | null) || null,
         client: (a.client as string | null) || null,

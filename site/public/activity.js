@@ -270,7 +270,6 @@
     }
     function whoLine(it) {
       const parts = [];
-      if (it.ip) parts.push(it.ip);
       const b = browserOf(it.ua);
       if (b) parts.push(b);
       if (it.client) parts.push("visitor " + it.client.slice(0, 8));
@@ -291,7 +290,6 @@
       add("Status", it.status);
       add("Response", it.response);
       add("Took", it.ms != null ? dur(it.ms) : null);
-      add("IP address", it.ip);
       add("Host", it.host);
       add("User agent", it.ua);
       add("Visitor id", it.client);
