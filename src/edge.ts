@@ -22,6 +22,7 @@ import { log } from "./log.ts";
 // false and the gateway falls back to short TTLs plus the ia_fresh cookie.
 
 export interface EdgeStats {
+  provider?: string; // "vercel" when hosted; absent for nginx
   enabled: boolean;
   synced: boolean;
   instance: string;
@@ -33,10 +34,31 @@ export interface EdgeStats {
   epoch: number;
 }
 
-export class EdgeSync {
+// What the gateway needs from whatever caches in front of it. EdgeSync below is
+// the nginx implementation; VercelEdge (src/edge_vercel.ts) is the hosted one.
+export interface Edge {
+  readonly enabled: boolean;
+  readonly instance: string;
+  synced: boolean;
+  start(): void;
+  stop(): void;
+  // Resolves once the edge can no longer serve anything older than the writes committed before the call.
+  ensure(): Promise<void>;
+  getStats(): EdgeStats;
+  // Called when a GET arrives; what it returns comes back in cacheHeaders().
+  arrive(pathname: string): unknown;
+  // Headers that make the edge keep a shareable answer until its data changes, or
+  // null when this answer must not be kept that way.
+  cacheHeaders(arrival: unknown): Record<string, string> | null;
+  // The set of tables a path reads became known or changed.
+  noteRoute(pathname: string, deps: string): void;
+}
+
+export class EdgeSync implements Edge {
   private db: DB;
   private store: AppStore;
   private url: string;
+  private ttlS: number;
   readonly enabled: boolean;
   readonly instance: string;
   synced = false;
@@ -49,10 +71,11 @@ export class EdgeSync {
   private stats = { pushes: 0, failures: 0, last_push_ms: null as number | null, last_error: null as string | null };
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(db: DB, store: AppStore, url: string, enabled: boolean) {
+  constructor(db: DB, store: AppStore, url: string, enabled: boolean, ttlS = 86_400) {
     this.db = db;
     this.store = store;
     this.url = url;
+    this.ttlS = ttlS;
     this.enabled = enabled && !!url;
     // The app database's id plus a new id per gateway start: a wiped database or
     // a deploy that changes response formats never serves bodies cached before.
@@ -80,6 +103,18 @@ export class EdgeSync {
   getStats(): EdgeStats {
     return { enabled: this.enabled, synced: this.synced, instance: this.instance, ...this.stats, routes: this.routes.size, epoch: this.epoch };
   }
+
+  // nginx computes the cache key from the epochs itself when the request arrives,
+  // so there is nothing to remember per request and no route bookkeeping here.
+  arrive(): unknown {
+    return null;
+  }
+
+  cacheHeaders(): Record<string, string> | null {
+    return this.synced ? { "x-accel-expires": String(this.ttlS) } : null;
+  }
+
+  noteRoute(): void {}
 
   private snapshot() {
     const epochs: Record<string, number> = {};

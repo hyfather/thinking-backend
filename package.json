@@ -11,6 +11,7 @@
     "gateway": "node --disable-warning=ExperimentalWarning src/gateway.ts",
     "worker": "node --disable-warning=ExperimentalWarning src/worker.ts",
     "dev": "node --disable-warning=ExperimentalWarning src/dev.ts",
+    "serve": "node --disable-warning=ExperimentalWarning src/serve.ts",
     "ia": "node --disable-warning=ExperimentalWarning src/cli.ts",
     "typecheck": "tsc --noEmit",
     "loadtest": "node --disable-warning=ExperimentalWarning scripts/loadtest.ts"

@@ -7,7 +7,8 @@ import { Bff, type Forward } from "./bff.ts";
 import { cacheGet, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, loadApp, matchRoute } from "./config.ts";
 import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
-import { EdgeSync } from "./edge.ts";
+import { type Edge, EdgeSync } from "./edge.ts";
+import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
 import { effectiveModels } from "./config.ts";
 import { HandlerTable } from "./handlers.ts";
@@ -47,6 +48,7 @@ const FRESH_COOKIE = "ia_fresh=1; Max-Age=20; Path=/; HttpOnly; SameSite=Lax";
 const JOB_PATH = /^\/_ia\/jobs\/([a-f0-9]{32})$/;
 const SESSION_RE = /^[a-f0-9]{32}$/;
 const iaPath = new WeakMap<http.ServerResponse, string>();
+const arrivals = new WeakMap<http.ServerResponse, unknown>(); // what edge.arrive() returned for this request
 const DASH_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "dash");
 const DASH_FILES: Record<string, string> = { "/_ia/dash": "index.html", "/_ia/dash/": "index.html", "/_ia/dash/dash.js": "dash.js", "/_ia/dash/dash.css": "dash.css" };
 const ASSET_FILES: Record<string, string> = { "/_ia/assets/charts.js": "charts.js", "/_ia/assets/charts.css": "charts.css" };
@@ -80,8 +82,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   let bffReady = bff.load();
   if (cfg.handlersEnabled) handlers.refresh();
   const defaults = knobDefaults(cfg);
-  const edge = new EdgeSync(db, store, cfg.edgeSyncUrl, cfg.edge);
+  const edge: Edge =
+    cfg.edgeProvider === "vercel"
+      ? new VercelEdge(db, store, cfg)
+      : new EdgeSync(db, store, cfg.edgeSyncUrl, cfg.edge && cfg.edgeProvider === "nginx", cfg.edgeTtlS);
   edge.start();
+  const originSecret = cfg.originSecret ? Buffer.from(cfg.originSecret) : null;
   const obs = new Observer(db, cfg, () => edge.getStats());
   obs.routeLabel = (m, p) => matchRoute(app, m === "HEAD" ? "GET" : m, p)?.match ?? "(no route)";
   obs.start();
@@ -550,12 +556,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (routeDeps.size > 5000) routeDeps.clear();
     routeDeps.set(key, v);
     noteEdgeRoute(db, key, deps);
+    edge.noteRoute(pathname, v);
   };
 
-  // Long edge caching for a shareable GET answer, when nginx is in sync with our epochs.
-  const edgeHeaders = (method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
+  // Long edge caching for a shareable GET answer, when the edge is in sync with our epochs.
+  const edgeHeaders = (res: http.ServerResponse, method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
     edge.synced && (method === "GET" || method === "HEAD") && r.cache === "public" && !staleOk
-      ? { "x-accel-expires": String(cfg.edgeTtlS) }
+      ? (edge.cacheHeaders(arrivals.get(res)) ?? {})
       : {};
 
   // ---- completion fan-out: one cheap poll for every waiting request ----
@@ -749,9 +756,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
   // ---- response writing ----
   function send(res: http.ServerResponse, r: HttpResponse, head: boolean, extra: Record<string, string> = {}) {
-    // Coherent edge entries: nginx keeps them (X-Accel-Expires, stripped before the
-    // client); browsers must revalidate, since only nginx learns about invalidations.
-    const cc = extra["x-accel-expires"]
+    // Coherent edge entries: the edge keeps them (nginx: X-Accel-Expires, Vercel:
+    // Vercel-CDN-Cache-Control; both stripped before the client); browsers must
+    // revalidate, since only the edge learns about invalidations.
+    const cc = extra["x-accel-expires"] || extra["vercel-cdn-cache-control"]
       ? "no-cache"
       : r.cache === "public" && (r.cache_ttl_s ?? 0) > 0
         ? `public, max-age=${r.cache_ttl_s}, stale-while-revalidate=${Math.max(1, Math.floor((r.cache_ttl_s ?? 0) / 2))}`
@@ -782,7 +790,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       if (wrote) await edge.ensure();
       const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
       const staleOk = req ? matchRoute(app, req.method, req.path)?.stale_ok : true;
-      return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(method, r, staleOk) });
+      return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }
     const poll = `/_ia/jobs/${job.id}`;
     send(
@@ -839,6 +847,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const url = new URL(req.url ?? "/", "http://local");
     const method = (req.method ?? "GET").toUpperCase();
     const head = method === "HEAD";
+
+    // Hosted: only the CDN in front may talk to this process (it adds the secret),
+    // otherwise anyone could reach the origin directly and claim any X-Real-IP.
+    if (originSecret) {
+      const given = Buffer.from(String(req.headers["x-ia-origin-secret"] ?? ""));
+      if (given.length !== originSecret.length || !timingSafeEqual(given, originSecret)) {
+        return send(res, errorResponse(403, "Forbidden"), head, { connection: "close" });
+      }
+    }
 
     // ---- platform endpoints ----
     if (url.pathname === "/_ia/health") {
@@ -911,6 +928,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
     // ---- app request ----
     const tStart = performance.now();
+    if (method === "GET" || head) arrivals.set(res, edge.arrive(url.pathname));
     res.on("finish", () => {
       const via = iaPath.get(res);
       const status = res.statusCode;
@@ -986,7 +1004,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
           const out = !edge.synced && ran.response.cache === "public" && !ran.response.cache_ttl_s ? { ...ran.response, cache_ttl_s: 1 } : ran.response;
           if (ck && out.cache === "public" && out.status < 400) learnRoute(url.pathname, ran.deps);
           record(req, session, nreq, "bff", { response: out, ms: Date.now() - t0 });
-          return send(res, out, head, { "x-ia-path": "bff", ...edgeHeaders(method, out, false) });
+          return send(res, out, head, { "x-ia-path": "bff", ...edgeHeaders(res, method, out, false) });
         }
       } catch (e) {
         log.warn("bff.failed", { route: `${br.method} ${br.path}`, error: (e as Error).message });
@@ -999,7 +1017,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const hit = cacheGet(db, ck, (t) => store.epochs(t));
       if (hit) {
         record(req, session, nreq, "cache", { response: hit.response, ms: Date.now() - t0 });
-        return send(res, hit.response, head, { "x-ia-path": "cache", age: String(hit.age_s), ...edgeHeaders(method, hit.response, route?.stale_ok) });
+        return send(res, hit.response, head, { "x-ia-path": "cache", age: String(hit.age_s), ...edgeHeaders(res, method, hit.response, route?.stale_ok) });
       }
     }
 
@@ -1019,7 +1037,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
           if (wrote) await edge.ensure();
           const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
           record(req, session, nreq, "handler", { response: out, ms: Date.now() - t0 });
-          return send(res, out, head, { "x-ia-path": "handler", "x-ia-handler": hm.active.id, ...fresh, ...edgeHeaders(method, out, route?.stale_ok) });
+          return send(res, out, head, { "x-ia-path": "handler", "x-ia-handler": hm.active.id, ...fresh, ...edgeHeaders(res, method, out, route?.stale_ok) });
         } catch (e) {
           log.warn("handler.failed", { id: hm.active.id, error: (e as Error).message });
           break; // fall back to the agent

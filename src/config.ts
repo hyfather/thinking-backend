@@ -53,6 +53,29 @@ export const config = {
   edge: bool("IA_EDGE", true),
   edgeSyncUrl: str("IA_EDGE_SYNC_URL", "http://127.0.0.1:8089/_ia_edge/sync"),
   edgeTtlS: num("IA_EDGE_TTL_S", 86_400), // how long nginx keeps a coherent entry (it is dropped sooner when its data changes)
+  // What sits in front of the gateway: nginx (EC2, the default), vercel (hosted:
+  // Vercel's CDN in front of one Modal container, see deploy/README.md) or none.
+  edgeProvider: str("IA_EDGE_PROVIDER", "nginx") as "nginx" | "vercel" | "none",
+
+  // hosted on Vercel + Modal (src/vercel.ts, src/edge_vercel.ts, src/bans_vercel.ts, src/serve.ts)
+  // When set, every request must carry it in X-IA-Origin-Secret (Vercel adds it), so
+  // nobody can reach the origin directly and forge X-Real-IP.
+  originSecret: env.IA_ORIGIN_SECRET || "",
+  vercelToken: env.VERCEL_TOKEN || "",
+  vercelProjectId: env.VERCEL_PROJECT_ID || "",
+  vercelTeamId: env.VERCEL_TEAM_ID || (env.VERCEL_ORG_ID?.startsWith("team_") ? env.VERCEL_ORG_ID : "") || "",
+  vercelApiUrl: str("IA_VERCEL_API_URL", "https://api.vercel.com"),
+  // Vercel can't key its cache on our epochs, so entries are purged by tag after a
+  // write instead. The TTL bounds how long a missed purge could matter.
+  vercelEdgeTtlS: num("IA_VERCEL_EDGE_TTL_S", 300),
+  vercelPurgeSettleMs: num("IA_VERCEL_PURGE_SETTLE_MS", 300), // a purge takes this long to reach every region
+  // The hostname IP bans apply to in the Vercel Firewall (your site's domain).
+  publicHost: env.IA_PUBLIC_HOST || "",
+  // Hosted: databases live on the container's local disk and are copied here
+  // (a Modal Volume) every snapshotS seconds and on shutdown (src/snapshot.ts).
+  snapshotDir: env.IA_SNAPSHOT_DIR || "",
+  snapshotS: num("IA_SNAPSHOT_S", 30),
+  serveStatic: bool("IA_SERVE_STATIC", false), // src/serve.ts only: also serve site/public
 
   // observability (src/observe.ts)
   obsUdpPort: num("IA_OBS_UDP_PORT", 5514), // nginx sends one JSON access-log line per request here (syslog over UDP); 0 = off

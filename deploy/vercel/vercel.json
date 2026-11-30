@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "cleanUrls": true,
+  "routes": [
+    {
+      "src": "/healthz",
+      "dest": "${IA_ORIGIN_URL}/_ia/health",
+      "env": ["IA_ORIGIN_URL"],
+      "transforms": [
+        { "type": "request.headers", "op": "set", "target": { "key": "x-ia-origin-secret" }, "args": "$IA_ORIGIN_SECRET", "env": ["IA_ORIGIN_SECRET"] }
+      ]
+    },
+    {
+      "src": "/(api/.*|_ia/(?:dash|obs|info|assets|jobs)(?:/.*)?|_ia/activity|_ia/t)",
+      "dest": "${IA_ORIGIN_URL}/$1",
+      "env": ["IA_ORIGIN_URL"],
+      "transforms": [
+        { "type": "request.headers", "op": "set", "target": { "key": "x-ia-origin-secret" }, "args": "$IA_ORIGIN_SECRET", "env": ["IA_ORIGIN_SECRET"] }
+      ]
+    },
+    { "src": "/_ia/.*", "status": 404 }
+  ],
+  "rewrites": [{ "source": "/((?!api/|_ia/|healthz).*)", "destination": "/index.html" }],
+  "headers": [
+    {
+      "source": "/((?!api/|_ia/).*)",
+      "headers": [{ "key": "X-Content-Type-Options", "value": "nosniff" }]
+    }
+  ]
+}

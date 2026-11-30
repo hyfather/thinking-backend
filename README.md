@@ -44,7 +44,7 @@ DuckDB.
 | `src/` | The platform: gateway, worker, queue, tools, caches, metrics, auth. TypeScript, run directly by Node (no build step). |
 | `src/dash/` | The operator dashboard and the chart kit `/info` shares with it. |
 | `site/` | The app: `APP.md` (the agent's instructions), `bff.js`, `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
-| `deploy/` | Everything that puts it on a machine: `setup.sh`, the nginx site, systemd units, the IP-ban helper, `env.example`. See [deploy/README.md](deploy/README.md). |
+| `deploy/` | Everything that puts it on a machine: `setup.sh`, the nginx site, systemd units, the IP-ban helper, `env.example`; and `hosted.sh` with `modal/` and `vercel/` for the hosted variant. See [deploy/README.md](deploy/README.md). |
 | `scripts/` | `loadtest.ts` (load generator) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
@@ -81,6 +81,22 @@ operator command. It is safe to re-run.
 
 **TLS:** put an ALB with an ACM certificate in front (health check `/healthz`), or run
 `certbot --nginx` on the instance.
+
+## Or hosted: Vercel in front of Modal
+
+EC2 is the preferred way to run this: nginx gives the exact cache and the rate limits. The
+same code also runs without a machine of your own, with Vercel doing nginx's job and one
+Modal container running the gateway and the agents:
+
+```bash
+cp deploy/hosted.env.example deploy/.env.hosted    # API key, Vercel token and project
+deploy/hosted.sh
+```
+
+The backend needs a Vercel API token (it deletes cached answers after a write and applies
+IP bans through the Vercel Firewall). It has not been deployed to either service yet; what
+is and is not tested, and what differs from EC2, is in
+[deploy/README.md](deploy/README.md#hosted-vercel-in-front-of-modal).
 
 ## Operate
 
