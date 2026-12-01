@@ -67,6 +67,7 @@ ol, ul { list-style: none; }
 .deploy-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border: 1px solid var(--text-primary); color: var(--text-primary); font-size: 14px; font-weight: 600; text-decoration: none; }
 .btn:hover { background: var(--wash); }
+.btn .step { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid currentColor; font: 600 11px var(--mono); }
 .btn.solid { background: var(--text-primary); color: var(--page); }
 .btn.solid:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 @media (prefers-color-scheme: dark) { .btn.solid:hover { color: #121212; } }

@@ -47,13 +47,14 @@ if [[ ! -f $ENV_FILE ]]; then
   echo "created deploy/.env.hosted"
 fi
 chmod 600 "$ENV_FILE"
+# Values already in your shell are taken over, so `ANTHROPIC_API_KEY=... deploy/hosted.sh`
+# works, and so does a CI job that has them as secrets (.github/workflows/deploy-modal.yml).
+for KEY in ANTHROPIC_API_KEY VERCEL_TOKEN VERCEL_PROJECT_ID VERCEL_ORG_ID IA_PUBLIC_HOST IA_ORIGIN_SECRET IA_CLIENT_SALT IA_ADMIN_TOKEN; do
+  if [[ -z "$(get $KEY)" && -n "${!KEY:-}" ]]; then put "$KEY" "${!KEY}"; fi
+done
 [[ -n "$(get IA_ORIGIN_SECRET)" ]] || put IA_ORIGIN_SECRET "$(rand 32)"
 [[ -n "$(get IA_CLIENT_SALT)" ]] || put IA_CLIENT_SALT "$(rand 16)"
 [[ -n "$(get IA_ADMIN_TOKEN)" ]] || put IA_ADMIN_TOKEN "$(rand 18)"
-# Values already in your shell are taken over, so `ANTHROPIC_API_KEY=... deploy/hosted.sh` works.
-for KEY in ANTHROPIC_API_KEY VERCEL_TOKEN; do
-  if [[ -z "$(get $KEY)" && -n "${!KEY:-}" ]]; then put "$KEY" "${!KEY}"; fi
-done
 [[ "$(get IA_ENGINE)" == mock ]] && MOCK=1
 
 if [[ $WHAT != vercel && $MOCK == 0 && -z "$(get ANTHROPIC_API_KEY)$(get CLAUDE_CODE_USE_BEDROCK)$(get CLAUDE_CODE_USE_VERTEX)$(get ANTHROPIC_AUTH_TOKEN)$(get CLAUDE_CODE_OAUTH_TOKEN)" ]]; then
@@ -201,13 +202,16 @@ esac
 
 say "Done"
 if [[ $WHAT == modal ]]; then
+  # A CI log may be public: there the secret is the one the job was given, not shown again.
+  SHOWN="$(get IA_ORIGIN_SECRET)"
+  [[ -z "${CI:-}" ]] || SHOWN="(the IA_ORIGIN_SECRET this job was given)"
   cat << EOT
   The backend answers only requests that carry the origin secret. To put Vercel
-  in front of it, run \`deploy/hosted.sh vercel\`, or use the Deploy button in
-  the README and paste these two values when it asks:
+  in front of it, run \`deploy/hosted.sh vercel\`, or use the Deploy to Vercel
+  button in the README and paste these two values when it asks:
 
     IA_ORIGIN_URL=$(get IA_ORIGIN_URL)
-    IA_ORIGIN_SECRET=$(get IA_ORIGIN_SECRET)
+    IA_ORIGIN_SECRET=$SHOWN
 
 EOT
 else

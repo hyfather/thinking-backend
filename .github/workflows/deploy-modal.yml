@@ -1,0 +1,83 @@
+# The "Deploy to Modal" button: runs deploy/hosted.sh modal from your fork.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   MODAL_TOKEN_ID, MODAL_TOKEN_SECRET   required: modal.com/settings → API Tokens
+#   IA_ORIGIN_SECRET                     required: any long random string (openssl rand -hex 32).
+#                                        Vercel sends it with every request; you paste the same
+#                                        value into the Deploy to Vercel form.
+#   ANTHROPIC_API_KEY                    optional: without it the mock engine answers, not the model
+#   IA_ADMIN_TOKEN                       optional: opens /_ia/dash?token=<this>
+#   VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_ORG_ID, IA_PUBLIC_HOST
+#                                        optional, once the Vercel project exists: exact cache
+#                                        purges and IP bans (deploy/README.md)
+name: Deploy to Modal
+
+on:
+  workflow_dispatch:
+    inputs:
+      mock:
+        description: Use the mock engine even if ANTHROPIC_API_KEY is set
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: deploy-modal
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet modal
+      - name: Deploy the backend
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          IA_ORIGIN_SECRET: ${{ secrets.IA_ORIGIN_SECRET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IA_ADMIN_TOKEN: ${{ secrets.IA_ADMIN_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          IA_PUBLIC_HOST: ${{ secrets.IA_PUBLIC_HOST }}
+          MOCK: ${{ inputs.mock }}
+        run: |
+          missing=""
+          for name in MODAL_TOKEN_ID MODAL_TOKEN_SECRET IA_ORIGIN_SECRET; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Add these repository secrets (Settings → Secrets and variables → Actions), then run this again:$missing"
+            exit 1
+          fi
+          if [ "${#IA_ORIGIN_SECRET}" -lt 24 ]; then
+            echo "::error::IA_ORIGIN_SECRET must be at least 24 characters (openssl rand -hex 32)"
+            exit 1
+          fi
+          # Stable across deploys without one more secret to manage.
+          IA_CLIENT_SALT="$(printf 'salt:%s' "$IA_ORIGIN_SECRET" | sha256sum | cut -c1-32)"
+          export IA_CLIENT_SALT
+          flags=""
+          if [ "$MOCK" = true ] || [ -z "$ANTHROPIC_API_KEY" ]; then flags="--mock"; fi
+          deploy/hosted.sh modal $flags
+
+          url="$(sed -n 's/^IA_ORIGIN_URL=//p' deploy/.env.hosted | tail -1)"
+          {
+            echo "## The backend is on Modal"
+            echo
+            if [ -n "$flags" ]; then echo "Running on the **mock engine**: add the \`ANTHROPIC_API_KEY\` secret and run this again for the real model."; echo; fi
+            echo "Now put Vercel in front of it: import **this repository** at <https://vercel.com/new> and set two environment variables:"
+            echo
+            echo "| Name | Value |"
+            echo "|---|---|"
+            echo "| \`IA_ORIGIN_URL\` | \`$url\` |"
+            echo "| \`IA_ORIGIN_SECRET\` | the value of your \`IA_ORIGIN_SECRET\` secret |"
+            echo
+            echo "The backend answers nothing without that secret, so its URL alone is of no use to anyone."
+          } >> "$GITHUB_STEP_SUMMARY"
