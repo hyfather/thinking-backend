@@ -121,9 +121,7 @@ export class AppStore {
         else this.w.exec(sql);
         this.w.prepare("INSERT INTO _migrations (id, applied_at) VALUES (?, ?)").run(m.id, Date.now());
         // A schema change can change response formats: invalidate every cached answer.
-        this.w.exec(`INSERT INTO _epochs (tbl, epoch)
-          SELECT name, 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%'
-          ON CONFLICT(tbl) DO UPDATE SET epoch = epoch + 1`);
+        this.bumpAll();
         this.w.exec("COMMIT");
         applied.push(m.id);
         log.info("store.migrated", { migration: m.id });
@@ -181,6 +179,14 @@ export class AppStore {
   }
 
   // ---------------------------------------------------------------- epochs
+  // Every cached answer, here and at the edge, goes stale: the schema changed, or another
+  // release (src/releases.ts) answers now.
+  bumpAll(): void {
+    this.w.exec(`INSERT INTO _epochs (tbl, epoch)
+      SELECT name, 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite_%'
+      ON CONFLICT(tbl) DO UPDATE SET epoch = epoch + 1`);
+  }
+
   allEpochs(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const r of this.r.prepare("SELECT tbl, epoch FROM _epochs").all() as { tbl: string; epoch: number }[]) out[r.tbl] = r.epoch;

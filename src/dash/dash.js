@@ -301,6 +301,26 @@
       tkb.append(tr);
     }
 
+    // releases: every deploy, rollback and rollforward, and whether the ops agent could roll back now
+    const rel = o.releases;
+    const rlb = $("releases").tBodies[0];
+    rlb.textContent = "";
+    if (rel) {
+      $("rel-check").textContent = rel.live
+        ? `Live: ${rel.live.id}${rel.live.label ? ` (${rel.live.label})` : ""}, ${rel.live.how} by ${rel.live.by}. ` + (rel.check.possible ? `The ops agent could roll back now, to ${rel.check.to}.` : `The ops agent can't roll back now: ${rel.check.why_not}.`)
+        : "";
+      if (!rel.changes.length) rlb.append(emptyRow(5, "Nothing deployed yet"));
+      for (const c of rel.changes) {
+        const tr = el("tr");
+        const kind = c.how === "rollback" ? status("crit", "Rollback") : c.how === "rollforward" ? status("warn", "Rollforward") : status("good", "Deploy");
+        const ids = el("td");
+        ids.append(el("code", null, c.release), ...(c.prev ? [el("span", "muted", " from "), el("code", null, c.prev)] : []));
+        tr.append(el("td", null, ago(c.at)), el("td"), ids, el("td", null, c.by), el("td", "wrap", c.reason || "–"));
+        tr.children[1].append(kind);
+        rlb.append(tr);
+      }
+    }
+
     // events
     const evb = $("events").tBodies[0];
     evb.textContent = "";

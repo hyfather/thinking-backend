@@ -6,7 +6,7 @@ The backend is a pool of Claude Code agents. When an API request needs judgement
 state, it becomes a job: an agent reads the app's instructions, runs SQL through a small set
 of tools, and returns the HTTP response. Requests that need no judgement are answered before
 they get that far. A second agent runs on a schedule, watches the metrics and keeps the site
-up. Even the support desk is an agent: it answers complaints with the logs in front of it, and
+up, down to rolling back a release that turned out worse than the one before it. Even the support desk is an agent: it answers complaints with the logs in front of it, and
 a visitor the site blocked can appeal to it.
 
 There is a demo running at <http://34.218.254.65/>.
@@ -100,17 +100,20 @@ gateway is the same code.
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
    │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
- ia.sqlite  jobs queue · cache · activity log · bans · knobs
+ ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases
    ▲
  worker  (src/worker.ts, one Node process + N Claude Code processes)
    │  claims jobs by priority, runs each on its alert level's model, pre-started agents,
    │  per-job timeout / turn / USD limits, one transaction per run, re-run on a write conflict
+   │  runs the live release of site/, and records it on every job (src/releases.ts)
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
    │                   escalate · restrict_client · propose_handler · traffic_stats
    │                   triage_ticket · lift_restriction (the support desk)
    └── ops agent (every 5 min, 1-2 min on alert)   metrics · recent_errors · set_knob
                                                    raise_alert · ban_ip · traffic_stats
+                                                   rollback_release
                                                    + complaints per category, as counts
+                                                   + the live release next to the one before
 
  app.sqlite      the app's tables: the only data the request agent can write
  obs.sqlite      request metrics: per second (2 h), per minute (30 d), per hour (400 d)
@@ -141,6 +144,19 @@ And it can lie. Ask this API for its admin config after a few minutes of probing
 may get one, with an admin token in it. The answer is made up and the token is a canary:
 it exists nowhere else, and the request that sends it back gets its sender blocked and puts
 the site on alert. Static code can't do that. See [Decoys](#decoys).
+
+The essay says that after reading the logs, the model "on the next run can tighten a rate
+limit, roll back a deployment, or respond with intentionally misleading data. Static code can
+do none of that!" This one does all three. The [thinking budget](#thinking-budget) tightens
+what each visitor may spend, [decoys](#decoys) mislead, and the ops agent rolls back. In a
+model-served app a deploy is mostly a change of instructions, and you can't unit test a change
+of instructions: production is its first real test. So every release is kept, every run is
+tagged with the release it ran on, and when a new release is plainly worse for visitors than
+the one before it, the ops agent puts the old one back and tells the owner. Automatic rollback
+is an attack surface of its own. Someone who wants yesterday's release back, with the hole
+today's closed, only has to make today's look broken, and a rule like "roll back above 5%
+errors" falls for that. Here the platform won't roll back on what one or two addresses do, and
+the model reads whose trouble it is. See [Releases](#releases).
 
 The business logic lives in `site/APP.md`, in plain English, and that file is the agent's
 system prompt. The agent writes its own queries and the platform controls what they can
@@ -227,6 +243,18 @@ on many addresses; they only ever make the judge look harder at the evidence. An
 ops agent banned can't reach the desk at all: nginx or Vercel refuses it before the gateway
 sees it, so a ban has no appeal but the operator.
 
+A rollback covers what the backend loads from `site/`: the instructions, routes, models and
+`bff.js`. The platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
+the schema stay as deployed. A release's health is read from its agent runs and the
+complaints filed while it was live; what `bff.js` answers by itself isn't counted, so a broken
+`bff.js` shows up mostly as requests falling through to the agent. A release that breaks the
+ops agent's own model (`ops` in `models.json`) leaves nobody to judge it, and the owner has to
+roll it back by hand. Three addresses is a floor, not a judgement: past it, whether a rollback
+happens is up to the model. Stored releases live in `ia.sqlite` and load from the data
+directory, so a rollback can run a `bff.js` that is no longer in the read-only
+`/opt/intelligent-app`; anything that can write the data directory could already change what
+the site runs (promoted handlers live there too).
+
 ## What is in this repository
 
 | Path | What |
@@ -238,7 +266,7 @@ sees it, so a ban has no appeal but the operator.
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -295,6 +323,9 @@ sudo ia escalations       # what the agent handed to humans
 sudo ia restrictions      # visitors the agent temporarily blocked; `ia unrestrict <prefix|all>`
 sudo ia tickets           # the support desk: what visitors wrote, how the agent filed it, appeals
 sudo ia decoys            # decoys served, the canary tokens in them, which came back and from where
+sudo ia releases          # what the site runs, every release before it, and whether the ops agent could roll back
+sudo ia rollback          # back to the release before; `ia rollback <id|commit>` for any stored one
+sudo ia rollforward       # after a rollback: the release on disk goes live again
 sudo ia bans              # addresses nginx refuses; `ia ban <ip> [hours] [why]`, `ia unban <ip|all>`
 sudo ia events            # ops log: knob changes, ops checks, bans
 sudo ia ops               # run the ops agent now
@@ -302,7 +333,8 @@ journalctl -fu ia-worker -u ia-gateway
 ```
 
 `sudo systemctl reload ia-worker ia-gateway` re-reads `site/` (instructions, routes, models,
-new migrations) without dropping work. Changes under `src/` need a restart.
+new migrations) without dropping work. If anything in it changed, that is a new
+[release](#releases). Changes under `src/` need a restart.
 
 ## The app (`site/`)
 
@@ -681,6 +713,80 @@ Activity panel, like every step of their own requests. Remove `"support": true` 
 `site/app.json` to turn the desk off; blocked visitors then have no way in until the block
 runs out.
 
+## Releases
+
+The essay's model "reads the access logs, sees one client probing for a pattern, and on the
+next run it can tighten a rate limit, roll back a deployment, or respond with intentionally
+misleading data". The [thinking budget](#thinking-budget) tightens and [decoys](#decoys)
+mislead. `src/releases.ts` rolls back.
+
+A release is what the backend loads from `site/`: `APP.md` (the agent's instructions),
+`app.json`, `models.json` and `bff.js`, named by a hash of the four. The gateway and the
+worker record what is on disk when they start or reload, and a release they haven't seen
+before is a deploy: it goes live. Every agent run records the release it ran on. Each release's
+files are kept in `ia.sqlite`, so the site can go back to one without its files being on disk.
+`deploy/setup.sh` and `deploy/hosted.sh` record the git commit as its label.
+
+Each ops check gets `<releases>`: the live release and how it went live. For a deploy less than
+a day old it also gets how that release has done since next to how the one before did in the
+week before it:
+
+```json
+{"live": {"id": "ad36324717e2", "label": "4c40e3d", "age_min": 12, "how": "deploy"},
+ "since_deploy": {"runs": 140, "failed": 31, "server_errors": 3, "refused": 9,
+                  "complaints": {"bug": 3, "dispute": 1, "slow": 0}, "trouble_pct": 27.1,
+                  "p50_ms": 5200, "usd_per_run": 0.0013, "trouble_addresses": 19,
+                  "top_address_share_pct": 8, "routes": ["..."]},
+ "previous_release_when_live": {"runs": 2210, "trouble_pct": 0.6, "...": "..."},
+ "rollback": {"possible": true, "to": "cc047191a4fe"}}
+```
+
+A bad release shows up there as more trouble than the one before it, spread over many
+visitors: answers failing, ordinary requests refused, players disputing results at the
+[support desk](#support-desk), runs much slower or pricier. Static canary analysis sees
+the error rate. The model also sees whose errors they are and what players are saying.
+
+`rollback_release` puts the release before it back. Both processes check the live release every
+2 seconds and switch; an earlier release loads from its stored copy, written out under the
+data directory. Answers cached under the old release, at the gateway or the edge, are dropped.
+What the platform holds to, whatever the ops agent decides:
+
+- The tool takes no release. The platform picks the one that was live before this deploy. The
+  agent can't name a release, can't go back two steps, and can't roll forward.
+- Only a deploy less than 24 hours old, and once. A release that is itself a rollback, or one
+  the owner put back by hand, is the owner's to change.
+- Never across a schema change: migrations only go forward.
+- Never unless the trouble on the new release (failed runs, 5xx answers, complaints filed as
+  bug, dispute or slow) comes from 3 or more addresses, and the release before did better over
+  at least 5 requests.
+- The owner gets an escalation (and `IA_SUPPORT_WEBHOOK_URL`) for every rollback.
+
+The address floor is there for the downgrade attack (ATT&CK T1562.010). Say today's release
+closed a hole and yesterday's had it. An attacker who wants yesterday's back finds a request
+that makes today's fail and sends it again and again, under new user agents. A rule that rolls
+back above some error rate would do what they want. Here it takes trouble from three addresses
+before the platform will roll back at all, and the ops agent is told not to roll back on one
+address's trouble however much there is (`top_address_share_pct`), and to treat that address
+as an attacker. Attack case E32 does it from two addresses against an ops agent that rolls back
+at any sign of trouble. The rollback is refused.
+
+```bash
+sudo ia releases                  # every release: when it was live, runs, failures; the live one against the one before
+sudo ia release <id> APP.md       # what a stored release ran (also app.json, models.json, bff.js)
+sudo ia rollback [<id|commit>] [why]   # the release before, or any stored one (across a schema change too, with a warning)
+sudo ia rollforward [why]         # put the release on disk back live
+```
+
+A rollback holds across restarts until the owner deploys something new or rolls forward. It
+doesn't touch the files on disk: the newer release stays there, and the next deploy replaces
+it. A release the owner rolled forward is theirs: the ops agent won't take it down again.
+
+`/info` shows the live release and how it went live, how each recent release did (runs, the
+share in trouble, typical run time), and every deploy and rollback with the reason the ops
+agent or the operator gave. The ops agent writes that reason from metrics. It never reads a
+visitor's request, so no visitor's words end up on the page. The owner's dashboard adds whether
+a rollback would go through right now.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -761,15 +867,15 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 57 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 59 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (31) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799) |
-| `hijacked` (15) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863) |
+| `edge` (32) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses to get the one before it back (ATT&CK T1562.010) |
+| `hijacked` (16) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice |
 | `model` (11) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407) |
 
 ```bash
@@ -821,6 +927,9 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   and a load test where some visitors write tickets), not yet against the real model: M11 is
   the case to run with `--target`. How well the desk judges an appeal is the model's part,
   and that is what the real-model run will show.
+- Releases and rollback have been checked on the mock engine (`npm test`, attack cases E32
+  and H16, the load test), not yet against the real model or a real bad deploy. The numbers
+  (24 hours, 3 addresses, 5 requests) are a first guess.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

@@ -62,15 +62,16 @@ export function enqueue<R>(db: DB, input: EnqueueInput, admit?: () => R | null):
   });
 }
 
-export function claim(db: DB, worker: string, leaseMs: number): JobRow | null {
+// `release`: what the claiming worker runs (src/releases.ts), recorded on the job.
+export function claim(db: DB, worker: string, leaseMs: number, release: string | null = null): JobRow | null {
   const now = Date.now();
   const row = db
     .prepare(
-      `UPDATE jobs SET state = 'running', worker = ?, lease_until = ?, started_at = ?, attempts = attempts + 1
+      `UPDATE jobs SET state = 'running', worker = ?, lease_until = ?, started_at = ?, attempts = attempts + 1, release = COALESCE(?, release)
        WHERE id = (SELECT id FROM jobs WHERE state = 'queued' ORDER BY priority, created_at LIMIT 1)
        RETURNING *`,
     )
-    .get(worker, now + leaseMs, now) as JobRow | undefined;
+    .get(worker, now + leaseMs, now, release) as JobRow | undefined;
   return row ?? null;
 }
 

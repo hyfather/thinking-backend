@@ -52,3 +52,7 @@ site/public/**/*.gz
 
 # Python bytecode (deploy/modal/app.py)
 __pycache__/
+
+# The commit a deploy came from (deploy/setup.sh, deploy/hosted.sh; src/releases.ts)
+/REVISION
+site/REVISION

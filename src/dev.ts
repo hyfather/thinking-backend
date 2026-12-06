@@ -16,6 +16,10 @@ const gw = createGateway({ db, store, cfg: config, serveStatic: true });
 gw.server.listen(config.port, config.host, () =>
   log.info("dev.ready", { url: `http://${config.host}:${config.port}/`, engine: config.engine }),
 );
+// Re-read site/ as a deploy would (a new release, when anything in it changed: src/releases.ts).
+process.on("SIGHUP", () => {
+  void Promise.all([gw.reload(), worker.reload()]).catch((e) => log.error("reload.failed", { error: (e as Error).message }));
+});
 process.on("SIGINT", async () => {
   await gw.close();
   await worker.stop(5_000);

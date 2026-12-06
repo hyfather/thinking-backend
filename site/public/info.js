@@ -7,7 +7,8 @@
 // /_ia/info/alert (the alert level: where it is, why, what each level runs) and
 // /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back) and
 // /_ia/info/budget (what the site spends on models, against what its owner allows) and
-// /_ia/info/support (the support desk's tickets by category, and appeals: counts only).
+// /_ia/info/support (the support desk's tickets by category, and appeals: counts only) and
+// /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -74,7 +75,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { budget: null, decoys: null, support: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { budget: null, decoys: null, support: null, releases: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -254,6 +255,85 @@
     }
     const L = d.limits;
     $("support-note").textContent = `Anyone may write ${L.tickets_per_hour} times an hour; a blocked visitor reaches the desk and nothing else, ${L.appeals_per_hour} times an hour. The agent can lift a block it judges a mistake, once a day per visitor, and never one for using a secret that wasn't theirs: that is proof, not a judgement. Reports about a player count once per address for ${L.report_window_d} days, and are only ever weighed against how that player actually plays. ${L.abusive_flag} tickets filed as abuse in an hour flag their sender like any other visitor whose traffic looks wrong.`;
+  }
+
+  // ---------------------------------------------------------------- releases
+  // What the site runs (src/releases.ts): the live release and how it got there, how each recent
+  // release did, and every deploy and rollback with the reason the ops agent or the owner gave.
+  // A release by the start of its id, like a commit; the commit it came from, when known, second.
+  const short = (id) => (id ?? "").slice(0, 7);
+  const HOW = { deploy: "deployed", rollback: "rolled back", rollforward: "rolled forward" };
+  function renderReleases() {
+    const d = state.releases;
+    if (!d) return;
+    $("releases").hidden = !d.live;
+    if (!d.live) return;
+    const lv = d.live;
+    $("releases-sub").textContent = "what the site runs, and the way back";
+    const stats = $("release-stats");
+    stats.textContent = "";
+    const how = lv.how === "deploy" ? `deployed ${ago(lv.since)}` : `${HOW[lv.how]} by ${lv.by} ${ago(lv.since)}`;
+    const live = stat("Live release", short(lv.id), lv.label ? `from ${lv.label}, ${how}` : how);
+    live.querySelector("dd").title = `release ${lv.id}`;
+    live.querySelector("dd").classList.add("mono");
+    stats.append(
+      live,
+      stat("Deploys", compact(d.deploys_7d), "the last 7 days"),
+      stat("Rollbacks", compact(d.rollbacks_7d), d.rollbacks_7d ? "the last 7 days" : "none in 7 days"),
+    );
+
+    const t = $("release-table");
+    t.textContent = "";
+    const head = el("tr");
+    for (const [h, c] of [["Release", ""], ["Live", ""], ["Runs", "num"], ["Trouble", "num"], ["Typical run", "num"]]) head.append(el("th", c || null, h));
+    const thead = el("thead");
+    thead.append(head);
+    const body = el("tbody");
+    for (const r of d.releases) {
+      const tr = el("tr", r.live ? "is-live" : null);
+      const name = el("td");
+      const n = el("span", "mono", short(r.id));
+      n.title = `release ${r.id}`;
+      name.append(n);
+      if (r.live) name.append(el("span", "live-tag", "live"));
+      if (r.label) name.append(el("span", "from", r.label));
+      const last = r.stretches[r.stretches.length - 1];
+      const when = el("td", "when-cell", last ? (last.until ? `${hhmm(last.from)}–${hhmm(last.until)}` : `since ${hhmm(last.from)}`) : "");
+      if (last) when.title = `${new Date(last.from).toLocaleString()} – ${last.until ? new Date(last.until).toLocaleString() : "now"} (${HOW[last.how]} by ${last.by})`;
+      const trouble = r.runs || r.complaints ? `${r.trouble_pct}%` : "–";
+      const tt = el("td", "num" + (r.trouble_pct >= 20 ? " bad" : ""), trouble);
+      tt.title = `${r.failed} failed or 5xx, ${r.complaints} complaints`;
+      tr.append(name, when, el("td", "num", compact(r.runs)), tt, el("td", "num", secs(r.p50_ms)));
+      body.append(tr);
+    }
+    t.append(thead, body);
+
+    const log = $("release-log");
+    log.textContent = "";
+    if (!d.changes.length) log.append(el("li", "empty-note", "Nothing deployed yet."));
+    for (const c of d.changes) {
+      const li = el("li", c.how === "rollback" ? "t-crit" : c.how === "rollforward" ? "t-warn" : "t-good");
+      const text = el("span");
+      const code = (id) => {
+        const k = el("code", null, short(id));
+        k.title = `release ${id}`;
+        return k;
+      };
+      if (c.how === "deploy") text.append("Deployed ", code(c.release), c.prev ? ", replacing " : ".", ...(c.prev ? [code(c.prev), "."] : []));
+      else {
+        const who = c.by.charAt(0).toUpperCase() + c.by.slice(1);
+        const after = c.prev_live_min == null ? "" : c.prev_live_min < 1 ? " under a minute after it went live" : c.prev_live_min < 120 ? ` ${c.prev_live_min} min after it went live` : ` ${Math.round(c.prev_live_min / 60)} h after it went live`;
+        text.append(`${who} ${HOW[c.how]} from `, code(c.prev ?? ""), `${after}, to `, code(c.release), ".");
+        if (c.reason) text.append(el("q", "why", c.reason));
+      }
+      li.append(el("span", "dot"), el("span", "when", ago(c.at)), text);
+      li.title = new Date(c.at).toLocaleString();
+      log.append(li);
+    }
+    const R = d.rules;
+    let note = `The ops agent can roll back a release in its first ${R.window_h} hours, once, and only to the one before it: when the trouble (failed runs, 5xx answers, and complaints to the support desk of bugs, disputed answers or slowness) comes from ${R.min_addresses} or more addresses, and the release before did better over at least ${R.min_baseline_runs} requests. Never across a change to the database schema, which only goes forward. The owner hears about every rollback, and only the owner puts the newer release back.`;
+    if (d.check) note += ` Right now: ${d.check.possible ? `a rollback to ${short(d.check.to)} would go through.` : `no rollback (${d.check.why_not}).`}`;
+    $("release-note").textContent = note;
   }
 
   // ---------------------------------------------------------------- the thinking budget
@@ -1030,6 +1110,12 @@
       renderDecoys();
     } catch {}
   }
+  async function loadReleases() {
+    try {
+      state.releases = await getJSON("/_ia/info/releases");
+      renderReleases();
+    } catch {}
+  }
   async function loadSupport() {
     try {
       state.support = await getJSON("/_ia/info/support");
@@ -1075,7 +1161,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1092,12 +1178,13 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget(), loadSupport()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget(), loadSupport(), loadReleases()));
 
   loadAlert();
   loadBudget();
   loadDecoys();
   loadSupport();
+  loadReleases();
   loadOverview();
   loadFeed();
   setRange(state.range);

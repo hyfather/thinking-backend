@@ -212,7 +212,8 @@ export interface LevelBlock {
   ops_every_s?: number;
 }
 
-export function loadApp(siteDir = config.siteDir): { app: AppConfig; instructions: string } {
+// `modelsFile`: a stored release (src/releases.ts) carries its own models.json.
+export function loadApp(siteDir = config.siteDir, modelsFile?: string): { app: AppConfig; instructions: string } {
   const file = path.join(siteDir, "app.json");
   let app: AppConfig;
   try {
@@ -222,7 +223,7 @@ export function loadApp(siteDir = config.siteDir): { app: AppConfig; instruction
   }
   // site/models.json fills in / overrides the model settings before validation,
   // so app.json may leave them out entirely.
-  const modelsFile = env.IA_MODELS_FILE || path.join(siteDir, "models.json");
+  modelsFile ??= env.IA_MODELS_FILE || path.join(siteDir, "models.json");
   if (app && typeof app === "object" && Array.isArray(app.routes) && existsSync(modelsFile)) {
     const mp = applyModels(app, modelsFile);
     if (mp.length) throw new Error(`${modelsFile} is invalid:\n  - ${mp.join("\n  - ")}`);
