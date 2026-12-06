@@ -22,7 +22,11 @@ import {
   recordSpend,
 } from "../src/budget.ts";
 import { type AppConfig, type BudgetConfig, config, loadApp, parseBudget } from "../src/config.ts";
-import { type DB, knobDefaults, openDb } from "../src/db.ts";
+import { type DB, heartbeat, knobDefaults, openDb } from "../src/db.ts";
+import { MockEngine } from "../src/engine/mock.ts";
+import { AppStore } from "../src/store.ts";
+import { Worker } from "../src/worker.ts";
+import { DatabaseSync } from "node:sqlite";
 import { enqueue } from "../src/queue.ts";
 import { calmAssessment, forRequest } from "../src/threat.ts";
 import { runTool, toolsFor } from "../src/tools.ts";
@@ -41,8 +45,11 @@ const appWith = (budget: BudgetConfig | null) => ({ name: "t", routes: [], egres
 const charge = (db: DB, o: { usd: number; client?: string; addr?: string; at?: number; kind?: "http" | "ops"; flagged?: boolean; level?: string; estimated?: boolean }) =>
   recordSpend(db, { job_id: "j", kind: o.kind ?? "http", client: o.client ?? "c1", addr: o.addr ?? "a1", flagged: !!o.flagged, level: o.level ?? "calm", model: "m", usd: o.usd, estimated: !!o.estimated, at: o.at });
 const monitor = (db: DB, b: BudgetConfig | null, pct = 100, escalations: string[] = []) => new BudgetMonitor(db, () => appWith(b), () => pct, { escalate: (s) => escalations.push(s) });
-const admit = (m: BudgetMonitor, o: Partial<{ client: string; addr: string; flagged: boolean; level: string; inflightSite: number; now: number }> = {}) =>
-  m.admit({ client: "c1", addr: "a1", flagged: false, level: "calm", inflightSite: 0, ...o });
+const admit = (m: BudgetMonitor, o: Partial<{ client: string; addr: string; flagged: boolean; level: string; now: number }> = {}) =>
+  m.admit({ client: "c1", addr: "a1", flagged: false, level: "calm", ...o });
+// A request run waiting in the queue, as the gateway would have queued it.
+const inFlight = (db: DB, o: { client?: string; addr?: string; level?: string } = {}) =>
+  enqueue(db, { kind: "http", priority: 5, client: o.client ?? "someone", route: "x", request: {}, addr: o.addr ?? "somewhere", level: o.level ?? "calm" });
 
 describe("models.json budget", () => {
   it("reads every cap, null for none, and a default tight_pct", () => {
@@ -241,14 +248,43 @@ describe("admission", () => {
     charge(db, { usd: 0.1, at: now - 5 * 60_000 });
     m.refresh(now);
     // the average run costs 0.3: 0.6 spent + this run fits; with one more in flight it doesn't
-    assert.equal(admit(m, { now, inflightSite: 0 }).ok, true);
-    const v = admit(m, { now, inflightSite: 1, client: "fresh", addr: "fresh" });
+    assert.equal(admit(m, { now }).ok, true);
+    inFlight(db);
+    const v = admit(m, { now, client: "fresh", addr: "fresh" });
     assert.equal(v.ok, false);
     if (v.ok) return;
     assert.deepEqual([v.scope, v.status, v.window], ["site", 503, "hour"]);
     // back once the 30-minute-old 0.5 leaves the hour (counted by the minute: up to one later)
     assert.ok(v.retry_after_s >= 29 * 60 && v.retry_after_s <= 31 * 60 + 1, String(v.retry_after_s));
     assert.match(v.message, /this hour's thinking budget/);
+  });
+});
+
+describe("pricing what is in flight", () => {
+  it("each queued run at its own level's price, so an attack's runs aren't counted at calm prices", () => {
+    const db = freshDb();
+    for (let i = 0; i < 20; i++) charge(db, { usd: 0.001, client: `c${i}`, addr: `a${i}` });
+    for (let i = 0; i < 3; i++) charge(db, { usd: 0.03, client: `x${i}`, addr: `x${i}`, level: "attack" });
+    const m = monitor(db, caps({ usd_per_hour: 1 }));
+    m.refresh();
+    assert.equal(m.current.estimate.any, 0.001, "the median across levels is a calm run");
+    assert.equal(m.priceAt("attack"), 0.03);
+    // 0.069 spent; 30 attack runs in flight are 0.90 more: the next one doesn't fit, a calm one neither
+    for (let i = 0; i < 30; i++) inFlight(db, { level: "attack" });
+    const v = admit(m, { client: "fresh", addr: "fresh" });
+    assert.equal(v.ok, false);
+    assert.equal(!v.ok && v.scope, "site");
+    assert.equal(m.refresh().state, "out", "the published state agrees with admission");
+  });
+
+  it("a raised level with no bills yet is priced no lower than the ops agent's checks", () => {
+    const db = freshDb();
+    charge(db, { usd: 0.001 });
+    charge(db, { usd: 0.012, kind: "ops", client: "ops", addr: "" });
+    const m = monitor(db, caps({}));
+    m.refresh();
+    assert.deepEqual([m.priceAt("calm"), m.priceAt("elevated"), m.priceAt("attack")], [0.001, 0.012, 0.012]);
+    assert.deepEqual(m.current.estimate_n, { calm: 1, elevated: 0, attack: 0 });
   });
 });
 
@@ -273,6 +309,32 @@ describe("states", () => {
     assert.deepEqual(events.map((e) => JSON.parse(e.data).to), ["tight", "out"]);
     assert.equal(told.length, 1);
     assert.match(told[0], /paused until/);
+  });
+
+  it("once out, stays out until 5% of the cap frees up, and tells the owner once an hour at most", () => {
+    const db = freshDb();
+    const told: string[] = [];
+    const m = monitor(db, caps({ usd_per_hour: 1, tight_pct: 50 }), 100, told);
+    const now = Date.now();
+    const MIN = 60_000;
+    charge(db, { usd: 0.03, at: now - 59 * MIN }); // leaves the hour first
+    charge(db, { usd: 0.03, at: now - 50 * MIN }); // then this one
+    for (let i = 0; i < 93; i++) charge(db, { usd: 0.01, at: now - 1000 });
+    assert.equal(m.refresh(now).state, "out"); // 0.99 spent: a 0.01 run doesn't fit under 1
+    assert.equal(told.length, 1);
+    // 0.96 spent: a run fits under the cap, so one is let through, but the site stays out
+    const t1 = now + 3 * MIN;
+    assert.equal(m.refresh(t1).state, "out");
+    assert.equal(admit(m, { now: t1, client: "fresh", addr: "fresh" }).ok, true);
+    // 0.93 spent: 5% of the cap is free again
+    const t2 = now + 12 * MIN;
+    assert.equal(m.refresh(t2).state, "tight");
+    // and back to the cap: out again, without a second ticket within the hour
+    for (let i = 0; i < 6; i++) charge(db, { usd: 0.01, at: t2 - 500 });
+    assert.equal(m.refresh(t2).state, "out");
+    assert.equal(told.length, 1);
+    const events = (db.prepare("SELECT data FROM events WHERE kind = 'budget.state' ORDER BY id").all() as { data: string }[]).map((e) => JSON.parse(e.data).to);
+    assert.deepEqual(events, ["out", "tight", "out"]);
   });
 
   it("publishes for the worker, the CLI and a restart, and keeps the state across one", () => {
@@ -326,6 +388,56 @@ describe("alert levels while the budget is tight", () => {
     assert.equal(forRequest(site("elevated"), access([]), { focus: false }).level, "elevated");
     assert.equal(forRequest(site("calm"), access([]), { focus: true }).context.budget_focus, undefined);
     assert.equal(forRequest(site("attack", "operator"), access([]), { focus: true }).level, "attack");
+  });
+
+  it("a level the ops agent raised on purpose still reaches everyone: it saw what the flags miss", () => {
+    const r = forRequest(site("attack", "ops"), access([]), { focus: true });
+    assert.equal(r.level, "attack");
+    assert.equal(r.context.budget_focus, undefined);
+  });
+});
+
+describe("queueing", () => {
+  it("asks admission inside the transaction, only for a job that would be added", () => {
+    const db = freshDb();
+    let asked = 0;
+    const no = () => (asked++, "no" as const);
+    const first = enqueue(db, { kind: "http", priority: 5, client: "c", route: "x", request: {}, coalesceKey: "k", idemKey: "i" }, () => null);
+    assert.ok("id" in first && !first.reused);
+    // joining the identical read in flight, or retrying the same write, is never refused
+    const join = enqueue(db, { kind: "http", priority: 5, client: "c", route: "x", request: {}, coalesceKey: "k" }, no);
+    const retry = enqueue(db, { kind: "http", priority: 5, client: "c", route: "x", request: {}, idemKey: "i" }, no);
+    assert.ok("id" in join && join.reused && "id" in retry && retry.reused);
+    assert.equal(asked, 0);
+    // new work is asked about, and a refusal adds nothing
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n;
+    const fresh = enqueue(db, { kind: "http", priority: 5, client: "c", route: "x", request: {}, coalesceKey: "other", idemKey: "new" }, no);
+    assert.deepEqual(fresh, { refused: "no" });
+    assert.equal(asked, 1);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n, before);
+  });
+});
+
+describe("the ops agent while the budget is out", () => {
+  const supported = typeof (DatabaseSync.prototype as unknown as { setAuthorizer?: unknown }).setAuthorizer === "function";
+  it("keeps the calm cadence: a level going up doesn't call it straight away", { skip: !supported && "needs Node 24 (SQLite authorizer)" }, async () => {
+    const d = mkdtempSync(path.join(tmpdir(), "budget-ops-"));
+    dirs.push(d);
+    const db = openDb(d);
+    const store = await AppStore.open(d, config.siteDir, db);
+    const w = new Worker(db, store, { ...config, dataDir: d, opsIntervalS: 300 }, new MockEngine());
+    const raised = { ...calmAssessment(), level: "attack" as const, source: "signals" as const };
+    heartbeat(db, "alert", raised);
+    const opsJobs = () => (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'ops'").get() as { n: number }).n;
+    const now = Date.now();
+    // out of budget: the rise waits for the calm cadence
+    heartbeat(db, "budget", { at: now, enabled: true, state: "out", since: now, caps: null, pct: 100, day: { spent: 0, start: 0, resets_at: 0 }, hour: { spent: 0 }, out_until: now + HOUR_MS, out_scope: "hour", estimate: { calm: 0, elevated: 0, attack: 0, any: 0 }, estimate_n: { calm: 0, elevated: 0, attack: 0 } });
+    assert.equal(w.opsTick(now + 1000), false);
+    assert.equal(w.opsTick(now + 120_000), false, "attack's 60-second cadence doesn't apply");
+    assert.equal(w.opsTick(now + 301_000), true, "the calm one does");
+    assert.equal(opsJobs(), 1);
+    store.close();
+    db.close();
   });
 });
 

@@ -51,8 +51,8 @@
   // get 429 for a while; past a site cap everyone's do (503) until the hour or the day (UTC)
   // frees up. Answers that need no model carry on. A visitor whose own traffic looks wrong
   // (the same flags that put them an alert level up) gets the smaller flagged allowance, on
-  // a pricier model: far fewer requests. From tight_pct of a site cap on, a raised alert
-  // level only reaches those visitors; everyone else is answered by the calm model.
+  // a pricier model: far fewer requests. From tight_pct of a site cap on, a level the
+  // signals raised only reaches those visitors; everyone else is answered by the calm model.
   // On the shipped models a quiz answer costs about $0.001 when calm and a few cents under
   // attack; an ops check about $0.01. Any cap can be null (no cap); leave the whole section
   // out to record and show spend without capping it. Check with: sudo ia budget

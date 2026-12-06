@@ -325,12 +325,14 @@ export interface AlertContext {
 // An operator's hold is the level for everyone, as is: `ia alert calm` during a load test
 // means no escalation at all.
 //
-// `focus`: the thinking budget is running low (src/budget.ts). A raised level then reaches
-// only the visitors whose own traffic earned it, and everyone else is answered on the calm
-// model, so an attacker who raises the level can't spend the rest of the budget on everyone.
+// `focus`: the thinking budget is running low (src/budget.ts). A level the signals raised
+// then reaches only the visitors whose own traffic earned it, and everyone else is answered
+// on the calm model, so an attacker who raises the level (a dozen wrong passwords will do)
+// can't spend the rest of the budget on everyone. A level the ops agent or the operator
+// raised on purpose (an attack the per-visitor flags miss) still reaches everyone.
 export function forRequest(site: Assessment, access: AccessContext | null | undefined, opts: { focus?: boolean } = {}): { level: Level; context: AlertContext } {
   const visitor = visitorFlags(access);
-  const focused = !!opts.focus && !visitor.length && site.source !== "operator" && site.level !== "calm";
+  const focused = !!opts.focus && !visitor.length && site.source === "signals" && site.level !== "calm";
   const level = focused ? "calm" : visitor.length && site.source !== "operator" ? oneAbove(site.level) : site.level;
   const siteWhy = site.source === "signals" ? site.auto.why.map(reasonText) : [site.source === "operator" ? "set by the operator" : "raised by the ops agent"];
   return { level, context: { site: site.level, this_request: level, site_why: site.level === "calm" ? [] : siteWhy, visitor, ...(focused ? { budget_focus: true } : {}) } };

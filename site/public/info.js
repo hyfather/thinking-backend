@@ -262,7 +262,7 @@
 
     const l = b.last_24h;
     const all = l.requests + l.flagged + l.ops;
-    const share = (v) => (all > 0 ? pct(v / all) + " of the day" : "");
+    const share = (v) => (all > 0 ? pct(v / all) + " of the last 24 h" : "");
     const r = b.refused_24h;
     const stats = $("budget-stats");
     stats.textContent = "";

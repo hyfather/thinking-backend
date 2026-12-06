@@ -20,22 +20,11 @@ export interface EnqueueInput {
   addr?: string; // the address it came from, as the thinking budget counts it (src/budget.ts addrKey)
 }
 
-// The job a request would join instead of adding one: the same idempotent write retried,
-// or an identical read already in flight. Same lookups as enqueue(), outside its transaction:
-// the gateway asks first, because joining is free and adding a job is not.
-export function findReusable(db: DB, coalesceKey: string | null, idemKey: string | null): string | null {
-  if (idemKey) {
-    const hit = db.prepare("SELECT id FROM jobs WHERE idem_key = ? AND created_at > ? LIMIT 1").get(idemKey, Date.now() - 24 * 3600_000) as { id: string } | undefined;
-    if (hit) return hit.id;
-  }
-  if (coalesceKey) {
-    const hit = db.prepare("SELECT id FROM jobs WHERE coalesce_key = ? AND state IN ('queued','running') LIMIT 1").get(coalesceKey) as { id: string } | undefined;
-    if (hit) return hit.id;
-  }
-  return null;
-}
-
-export function enqueue(db: DB, input: EnqueueInput): { id: string; reused: boolean } {
+// Joins the identical job already in flight (or the original of a retried idempotent write)
+// when there is one. Otherwise `admit`, when given, decides whether a new job may be added:
+// it runs inside the transaction, so nothing it counted (the queue, a visitor's jobs in
+// flight) can change before the insert. Its refusal comes back instead of a job.
+export function enqueue<R>(db: DB, input: EnqueueInput, admit?: () => R | null): { id: string; reused: boolean } | { refused: R } {
   return tx(db, () => {
     if (input.idemKey) {
       const hit = db
@@ -49,6 +38,8 @@ export function enqueue(db: DB, input: EnqueueInput): { id: string; reused: bool
         .get(input.coalesceKey) as { id: string } | undefined;
       if (hit) return { id: hit.id, reused: true };
     }
+    const no = admit?.() ?? null;
+    if (no !== null) return { refused: no };
     const id = newId();
     db.prepare(
       `INSERT INTO jobs (id, kind, state, priority, client, route, coalesce_key, idem_key, request, created_at, sealed, level, addr)

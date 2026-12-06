@@ -198,24 +198,34 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     assert.ok(Math.abs(rows[0].usd - COST) < 1e-9, String(rows[0].usd));
   });
 
-  it("while the budget is tight, a raised alert level reaches only the visitors who earned it", async () => {
-    // Half the hour's budget gone (tight_pct 50), and the site on alert.
+  it("while the budget is tight, a level the signals raised reaches only the visitors who earned it", async () => {
+    // Half the hour's budget gone (tight_pct 50)...
     recordSpend(db, { job_id: "synthetic", kind: "http", client: "synthetic", addr: "synthetic", flagged: false, level: "calm", model: "mock", usd: 0.45, estimated: false });
     assert.equal(refresh().state, "tight");
-    writeHold(db, "floor", { level: "elevated", until: Date.now() + 60_000, by: "ops:test", reason: "test" });
-    gw.alerts.assess();
+    // ...and ten wrong passwords from one address put the site on alert.
+    const guesser = visitor("203.0.113.80", "python-requests/2.31.0");
+    for (let i = 0; i < 10; i++) assert.equal((await send("POST", "/api/login", guesser, { body: { username: "alice_b", password: `guess-${i}-wrong` } })).status, 401);
+    const a = gw.alerts.assess();
+    assert.deepEqual([a.level, a.source], ["elevated", "signals"]);
     const frank = visitor("198.51.100.50");
     const fr = await register(frank, "frank_b");
     assert.equal(fr.status, 201, JSON.stringify(fr.json));
     const fj = db.prepare("SELECT level, json_extract(request, '$.access.alert') AS a FROM jobs WHERE json_extract(request, '$.body') LIKE '%frank_b%'").get() as { level: string; a: string };
     assert.equal(fj.level, "calm");
     assert.deepEqual([JSON.parse(fj.a).site, JSON.parse(fj.a).budget_focus], ["elevated", true]);
-    // flagged by five wrong passwords (answered by site/bff.js: no model, nothing spent)
+    // flagged by five wrong passwords of its own (answered by site/bff.js: no model, nothing spent)
     const gus = visitor("203.0.113.60", "python-requests/2.31.0");
     for (let i = 0; i < 5; i++) await send("POST", "/api/login", gus, { body: { username: "frank_b", password: `guess-${i}-wrong` } });
     assert.equal((await register(gus, "gus_b")).status, 201);
     const gj = db.prepare("SELECT level FROM jobs WHERE json_extract(request, '$.body') LIKE '%gus_b%'").get() as { level: string };
     assert.equal(gj.level, "attack");
+    // A level the ops agent raised on purpose (it saw what the per-visitor flags miss) reaches everyone.
+    writeHold(db, "floor", { level: "attack", until: Date.now() + 60_000, by: "ops:test", reason: "test" });
+    assert.equal(gw.alerts.assess().source, "ops");
+    const ida = visitor("198.51.100.55");
+    assert.equal((await register(ida, "ida_b")).status, 201);
+    const ij = db.prepare("SELECT level FROM jobs WHERE json_extract(request, '$.body') LIKE '%ida_b%'").get() as { level: string };
+    assert.equal(ij.level, "attack");
     writeHold(db, "floor", null);
     gw.alerts.assess();
   });

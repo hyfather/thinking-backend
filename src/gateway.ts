@@ -17,7 +17,7 @@ import { effectiveModels } from "./config.ts";
 import { HandlerTable } from "./handlers.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
-import { depth, enqueue, errorResponse, findReusable, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
+import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { AppStore } from "./store.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
@@ -59,6 +59,9 @@ const DASH_FILES: Record<string, string> = { "/_ia/dash": "index.html", "/_ia/da
 const ASSET_FILES: Record<string, string> = { "/_ia/assets/charts.js": "charts.js", "/_ia/assets/charts.css": "charts.css" };
 const MAX_PUBLIC_STREAMS = 300;
 const DASH_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+// Why a request that would add a job was turned away (checked as the job would be queued).
+type Refused = { why: "queue" } | { why: "visitor" } | { why: "budget"; v: Extract<Verdict, { ok: false }> };
 
 export interface GatewayDeps {
   db: DB;
@@ -115,6 +118,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   const budget = new BudgetMonitor(db, () => app, () => knobsNow().visitor_budget_pct, {
     escalate: (subject, body) =>
       void fileEscalation(db, cfg, app.name, { severity: "high", subject, body }).catch((e) => log.warn("budget.escalate_failed", { error: (e as Error).message })),
+    level: () => alerts.current.level,
   });
   const budgetTick = () => {
     try {
@@ -1262,17 +1266,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const access = obs.access.context(db, client, null);
     const alert = forRequest(alerts.current, access, { focus: budget.tight });
     const addr = addrKey(cfg.clientSalt, realIp(req));
-    // Backpressure and the thinking budget apply to work that would add a job. Joining an
-    // identical read already in flight, or retrying a write with the same Idempotency-Key,
-    // is free; a new key or a new path is new work, whatever headers it carries.
-    if (!findReusable(db, coalesceKey, idemKey)) {
-      const d = depth(db);
-      if (d.queued >= cfg.maxQueue) return reject(503, "We're very busy. Please try again shortly.", "5");
-      if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return reject(429, "Too many requests in progress. Wait for one to finish.", "2");
-      const v = budget.admit({ client, addr, flagged: alert.context.visitor.length > 0, level: alert.level, inflightSite: d.queued + d.running });
-      if (!v.ok) return refuseBudget(v);
-    }
-    const { id, reused } = enqueue(db, {
+    // Backpressure and the thinking budget apply to work that would add a job, checked in the
+    // transaction that adds it. Joining an identical read already in flight, or retrying a
+    // write with the same Idempotency-Key, is free; a new key or a new path is new work,
+    // whatever headers it carries.
+    const queued = enqueue(db, {
       kind: "http",
       priority: route?.priority ?? 5,
       client,
@@ -1283,7 +1281,18 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       sealed,
       level: alert.level,
       addr,
+    }, (): Refused | null => {
+      if (depth(db).queued >= cfg.maxQueue) return { why: "queue" };
+      if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return { why: "visitor" };
+      const v = budget.admit({ client, addr, flagged: alert.context.visitor.length > 0, level: alert.level });
+      return v.ok ? null : { why: "budget", v };
     });
+    if ("refused" in queued) {
+      const no = queued.refused;
+      if (no.why === "budget") return refuseBudget(no.v);
+      return no.why === "queue" ? reject(503, "We're very busy. Please try again shortly.", "5") : reject(429, "Too many requests in progress. Wait for one to finish.", "2");
+    }
+    const { id, reused } = queued;
     // A retried write (same idempotency key) is the same action, not a new one.
     if (!(session && reused && db.prepare("SELECT 1 FROM activity WHERE session = ? AND job_id = ?").get(session, id))) {
       record(req, session, nreq, reused ? "coalesced" : "agent", { jobId: id });

@@ -562,9 +562,10 @@ numbers are on `/info`.
 - A new user agent is a new visitor but not a new address, so rotating it buys at most the
   address's allowance (attack case E30: 13 user agents from one address got $3.00 of model
   time, then 429s).
-- Past `tight_pct` of a site cap, a raised alert level reaches only the visitors who earned
-  it; everyone else is answered by the calm model. Otherwise anyone could raise the level
-  with a dozen wrong passwords and spend the rest of the day on everyone's requests.
+- Past `tight_pct` of a site cap, a level the signals raised reaches only the visitors who
+  earned it; everyone else is answered by the calm model. Otherwise anyone could raise the
+  level with a dozen wrong passwords and spend the rest of the day on everyone's requests.
+  A level the ops agent or the operator raised on purpose still reaches everyone.
 - When a site cap is reached the owner gets an escalation (and the `IA_SUPPORT_WEBHOOK_URL`
   webhook), and the ops agent keeps watch at the calm cadence until the money frees up.
 - The ops agent is told the budget and how the spend is spread (never who), and can shrink

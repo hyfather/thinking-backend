@@ -198,8 +198,8 @@ export class Worker {
     // keeps watch at the calm cadence instead of spending faster on a raised level.
     const broke = readBudget(this.db)?.state === "out";
     const everyS = opsEvery(broke ? "calm" : a.level, this.cfg.opsIntervalS, this.app.levels);
-    const rose = rank(a.level) > rank(this.ops.lastLevel);
-    if (!opsDue({ now, lastAt: this.ops.lastAt, everyS, level: a.level, lastLevel: this.ops.lastLevel, source: a.source })) return false;
+    const rose = !broke && rank(a.level) > rank(this.ops.lastLevel);
+    if (!opsDue({ now, lastAt: this.ops.lastAt, everyS, level: broke ? "calm" : a.level, lastLevel: broke ? "calm" : this.ops.lastLevel, source: a.source })) return false;
     if (!this.scheduleOps(a.level, rose && a.source !== "ops" ? "level_rose" : "schedule")) return false;
     this.ops = { lastAt: now, lastLevel: a.level };
     return true;

@@ -31,8 +31,8 @@ import { log } from "./log.ts";
 // The worker writes every attempt's bill to the spend ledger: retries, runs that lost a
 // write conflict, decoys, the ops agent. A run cut off without a bill (timed out, crashed
 // mid-way) is charged the recent average for its model and marked as estimated. Admission
-// also counts the visitor's runs still in flight at the recent average, so a burst of
-// parallel requests can't overshoot an allowance by more than that guess is off.
+// also counts the runs still in flight, each at the typical price of its alert level, so a
+// burst of parallel requests can't overshoot a cap by more than that guess is off.
 //
 // The ops agent sees the budget and can tighten every visitor's allowance with the
 // visitor_budget_pct knob (5..100% of what models.json says), never loosen it past 100.
@@ -198,12 +198,20 @@ export class BudgetMonitor {
   private estimates = { calm: DEFAULT_ESTIMATE_USD, elevated: DEFAULT_ESTIMATE_USD, attack: DEFAULT_ESTIMATE_USD, any: DEFAULT_ESTIMATE_USD };
   private estimateN = { calm: 0, elevated: 0, attack: 0 };
   private escalate: (subject: string, body: string) => void;
+  private siteLevel: () => string;
+  private toldAt = 0; // when the owner was last told the budget ran out
 
-  constructor(db: DB, app: () => AppConfig, pct: () => number, opts: { now?: number; escalate?: (subject: string, body: string) => void } = {}) {
+  constructor(
+    db: DB,
+    app: () => AppConfig,
+    pct: () => number,
+    opts: { now?: number; escalate?: (subject: string, body: string) => void; level?: () => string } = {},
+  ) {
     this.db = db;
     this.app = app;
     this.pct = pct;
     this.escalate = opts.escalate ?? (() => {});
+    this.siteLevel = opts.level ?? (() => "calm");
     const t = opts.now ?? Date.now();
     // A restart keeps the state it was in (and doesn't announce it again).
     const prev = readBudget(db);
@@ -261,7 +269,11 @@ export class BudgetMonitor {
       const any = median(rows.map((r) => r.usd)) ?? DEFAULT_ESTIMATE_USD;
       const of = (l: string) => rows.filter((r) => r.level === l).map((r) => r.usd);
       const calm = median(of("calm")), elevated = median(of("elevated")), attack = median(of("attack"));
-      this.estimates = { calm: calm ?? any, elevated: elevated ?? calm ?? any, attack: attack ?? elevated ?? calm ?? any, any };
+      // A raised level with no bills of its own yet runs a bigger model than calm does: price it
+      // no lower than the ops agent's checks (the biggest model on the shipped settings).
+      const ops = median((this.db.prepare("SELECT usd FROM spend WHERE kind = 'ops' AND estimated = 0 ORDER BY id DESC LIMIT 50").all() as { usd: number }[]).map((r) => r.usd));
+      const raised = Math.max(any, ops ?? 0);
+      this.estimates = { calm: calm ?? any, elevated: elevated ?? Math.max(calm ?? 0, raised), attack: attack ?? Math.max(elevated ?? 0, raised), any };
       this.estimateN = { calm: of("calm").length, elevated: of("elevated").length, attack: of("attack").length };
     } catch (e) {
       log.warn("budget.load_failed", { error: (e as Error).message });
@@ -270,14 +282,18 @@ export class BudgetMonitor {
     const start = dayStart(now);
     const day = this.spentSince(start);
     const hour = this.spentSince(now - HOUR_MS);
-    const need = this.estimates.any;
     let state: BudgetState = "ok";
     let outUntil: number | null = null;
     let outScope: "day" | "hour" | null = null;
     if (b) {
-      if (b.usd_per_day !== null && day + need > b.usd_per_day) [state, outUntil, outScope] = ["out", start + DAY_MS, "day"];
-      if (b.usd_per_hour !== null && hour + need > b.usd_per_hour) {
-        const t = freesAt(this.hourRows(now), hour, need, b.usd_per_hour, HOUR_MS, now);
+      // Out when the next run at the site's level wouldn't fit beside what is in flight: the
+      // same test admit() makes. Once out, it takes 5% of a cap freeing up to be back, so a
+      // site at its cap, letting a run through as each minute ages out, doesn't flap.
+      const need = this.siteNeed(this.siteLevel());
+      const room = this.last.state === "out" ? 0.95 : 1;
+      if (b.usd_per_day !== null && day + need > b.usd_per_day * room) [state, outUntil, outScope] = ["out", start + DAY_MS, "day"];
+      if (b.usd_per_hour !== null && hour + need > b.usd_per_hour * room) {
+        const t = freesAt(this.hourRows(now), hour, need, b.usd_per_hour * room, HOUR_MS, now);
         if (state !== "out" || t > outUntil!) [state, outUntil, outScope] = ["out", t, "hour"];
       }
       const share = b.tight_pct / 100;
@@ -305,7 +321,13 @@ export class BudgetMonitor {
         const data = { from: prev.state, to: state, day: round(day), hour: round(hour), usd_per_day: b?.usd_per_day ?? null, usd_per_hour: b?.usd_per_hour ?? null, ...(outScope ? { window: outScope } : {}) };
         event(this.db, worse ? "warn" : "info", "budget.state", data);
         log[worse ? "warn" : "info"]("budget.state", data);
-        if (state === "out") {
+        // Once an hour at most: a site held at its cap can go out, back and out again. The
+        // ticket table covers a restart in between.
+        const told =
+          state === "out" &&
+          (now - this.toldAt < HOUR_MS || !!this.db.prepare("SELECT 1 FROM escalations WHERE subject LIKE 'Thinking budget spent%' AND at > ?").get(now - HOUR_MS));
+        if (state === "out" && !told) {
+          this.toldAt = now;
           this.escalate(
             `Thinking budget spent: new agent runs paused until ${new Date(outUntil!).toISOString()}`,
             `The site has spent $${round(day)} today (cap ${b?.usd_per_day ?? "none"}) and $${round(hour)} in the last hour (cap ${b?.usd_per_hour ?? "none"}). Requests that need the model get 503 until then; cached answers and site/bff.js carry on. To allow more, raise "budget" in site/models.json and reload (sudo systemctl reload ia-gateway ia-worker).`,
@@ -319,8 +341,21 @@ export class BudgetMonitor {
     return this.last;
   }
 
-  // May this visitor start a new agent run? `inflightSite` is every job queued or running.
-  admit(o: { client: string; addr: string; flagged: boolean; level: string; inflightSite: number; now?: number }): Verdict {
+  // The typical price of one request run at an alert level.
+  priceAt(level: string | null): number {
+    return this.estimates[level as "calm" | "elevated" | "attack"] ?? this.estimates.any;
+  }
+
+  // What the site would have committed with one more run at `level`: every request run queued
+  // or running, each at its own level's price, plus that one.
+  private siteNeed(level: string): number {
+    const rows = this.db.prepare("SELECT level, COUNT(*) AS n FROM jobs WHERE kind = 'http' AND state IN ('queued', 'running') GROUP BY level").all() as { level: string | null; n: number }[];
+    return rows.reduce((a, r) => a + r.n * this.priceAt(r.level), 0) + this.priceAt(level);
+  }
+
+  // May this visitor start a new agent run at `level`? The gateway asks inside the transaction
+  // that would queue it, so what is in flight can't change underneath.
+  admit(o: { client: string; addr: string; flagged: boolean; level: string; now?: number }): Verdict {
     const b = this.app().budget;
     if (!b) return OK;
     const now = o.now ?? Date.now();
@@ -330,9 +365,9 @@ export class BudgetMonitor {
     } catch (e) {
       log.warn("budget.load_failed", { error: (e as Error).message });
     }
-    const est = this.estimates[o.level as "calm" | "elevated" | "attack"] ?? this.estimates.any;
+    const est = this.priceAt(o.level);
     // the site: what is already spent, plus every run in flight, plus this one
-    const siteNeed = (o.inflightSite + 1) * this.estimates.any;
+    const siteNeed = this.siteNeed(o.level);
     const start = dayStart(now);
     const day = this.spentSince(start);
     if (b.usd_per_day !== null && day + siteNeed > b.usd_per_day) return refusal("site", "day", (start + DAY_MS - now) / 1000, b.usd_per_day);
