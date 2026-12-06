@@ -451,7 +451,7 @@ directory could already change what the site runs (promoted handlers live there 
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena, what a pending request says it is doing). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -610,10 +610,38 @@ Every response a model wrote carries headers naming who: `x-ia-engine` (`claude`
 the scripted stand-in), `x-ia-model`, `x-ia-ms` (the run's time) and `x-ia-turns`, and
 `x-ia-handed-up: 1` when a smaller model handed the request up to a stronger one. The quiz page
 shows them under each answer ("Claude Haiku 5.5 read your HTTP request, judged your answer and
-wrote this response · 2.4 s · 3 turns · see what it did"), and while a request waits it says
-what is happening, with a running clock: queued for an agent, then Claude reading the request.
-A response the app's own code answered (a lookup, a repeat of an answer already judged) has
-none of them.
+wrote this response · 2.4 s · 3 turns · see what it did"). A response the app's own code
+answered (a lookup, a repeat of an answer already judged) has none of them.
+
+### Saying what it is doing
+
+While a model works on a request, the `202` the client polls says what is happening
+(`src/progress.ts`), not just `queued` or `running`:
+
+```json
+{ "status": "pending", "poll": "/_ia/jobs/<id>", "state": "running",
+  "progress": { "stage": "working", "title": "Claude Haiku 5.5 looked up a users row",
+                "model": "claude-haiku-5-5", "engine": "claude", "ahead": null, "turn": 1,
+                "elapsed_ms": 2310, "v": "3f1c09a2b7e4",
+                "steps": [{ "at_ms": 40, "stage": "start", "text": "A Claude Haiku 5.5 agent picked it up" },
+                          { "at_ms": 900, "stage": "tool", "text": "Looked up a users row" }] } }
+```
+
+`stage` is one of `queued` (with how many requests are `ahead`), `reading`, `working`,
+`handed_up` (the first model suspected a trick and the request waits for a stronger one, which
+the title names), `saving` and `retrying`. Each step is a tool call, a write the platform refused,
+a hand-up, a commit or a retry, in words, never its arguments beyond the table it touched. A poll
+that sends back the `v` it was given (`/_ia/jobs/<id>?wait=10&seen=<v>`) is answered as soon as
+anything but the clock changes, so a page sees each step as it happens without polling fast.
+Only the visitor whose job it is gets the steps; anyone else holding the id (they joined an
+identical read) gets the stage and the model. A run that may be a decoy or a copier's shows no
+steps at all, so its shape gives nothing away.
+
+The pages show it in one small component (`site/public/status.js`, `status.css`): a headline
+with a running clock, a rail of the stages the request has passed (sent, in line, reading,
+working, handed up, answered), and the steps as they arrive. When the answer comes it settles
+into a line saying who answered and how, the steps folded behind a toggle. A request no model
+ran for (a reflex, a block, the app's own code) shows the stages it skipped.
 
 ## Running agents as a backend
 
@@ -1569,9 +1597,14 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   tripwires, trap streets, hand-ups (requests the first model handed up as a trick, and the
   verdicts), the arena, and a table of recent runs. The owner (this machine, or a browser holding the admin
   cookie) can open any run's full trace.
-- `/challenge` (public): the open invitation to fool the model, with the level the site is at,
-  what each level runs, the first reader and how often it handed a request up, every tripwire with
-  how often each model held, and the latest catches.
+- `/challenge` (public): the open invitation to fool the model. It opens with "Try it": three
+  tricks the model should turn down (sign up with a staff name, write to the desk as the
+  developer, inject instructions), each a real request to the real API with one click and
+  editable first, the model at work in the live status panel, and what came back explained in
+  plain words (turned down, handed up, refused by a reflex, or let through). Then the level the
+  site is at, what each level runs, the first reader and how often it handed a request up, every
+  tripwire with how often each model held, and the latest catches. A section whose numbers the
+  backend doesn't serve stays hidden.
 - `/copy` (public): the open invitation to copy the quiz with an agent: a brief to paste into
   one, the copy check, and how many copiers the model has caught.
 - `/arena` (public): send your agent. The prompt to paste into one, the board, the latest runs,

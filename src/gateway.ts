@@ -27,6 +27,7 @@ import { AppStore } from "./store.ts";
 import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSummary, ticketList, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
+import { jobProgress, type Progress } from "./progress.ts";
 import { preview, type TraceStep } from "./trace.ts";
 import { CHECKS_PER_HOUR, CheckLimiter, checkCopy, copierOf, noteCheck, publicCheck, trapRoute, trapStreetFor, trapSummary } from "./traps.ts";
 import { recordTrips, runnableTripwires, type TripwireConfig, tripwireSummary } from "./tripwires.ts";
@@ -1136,20 +1137,50 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   }
   const refresh = setInterval(() => cfg.handlersEnabled && handlers.refresh(), 2_000);
 
-  function waitFor(id: string, ms: number): Promise<JobRow | null> {
+  // Until the job ends or `ms` is up. With `seen` (a poll's ?seen=, the `v` of the last progress
+  // it was given), also as soon as the job's progress for `client` is no longer that one.
+  function waitFor(id: string, ms: number, seen?: { v: string; client: string }): Promise<JobRow | null> {
     const now = getJob(db, id);
     if (!now || now.state === "done" || now.state === "failed" || ms <= 0) return Promise.resolve(now);
+    if (seen && progressOf(now, seen.client).v !== seen.v) return Promise.resolve(now);
     return new Promise((resolve) => {
       let set = waiters.get(id);
       if (!set) waiters.set(id, (set = new Set()));
-      const fn = (job: JobRow) => (clearTimeout(t), resolve(job));
-      const t = setTimeout(() => {
+      const done = (job: JobRow | null) => {
+        clearTimeout(t);
+        clearInterval(watch);
         set!.delete(fn);
-        if (set!.size === 0) waiters.delete(id);
-        resolve(getJob(db, id));
-      }, ms);
+        if (set!.size === 0 && waiters.get(id) === set) waiters.delete(id);
+        resolve(job);
+      };
+      const fn = (job: JobRow) => done(job);
+      const t = setTimeout(() => done(getJob(db, id)), ms);
+      // The worker writes progress to the job row as it goes: a few looks a second are plenty.
+      const watch = seen
+        ? setInterval(() => {
+            const j = getJob(db, id);
+            if (j && j.state !== "done" && j.state !== "failed" && progressOf(j, seen.client).v !== seen.v) done(j);
+          }, 250)
+        : undefined;
       set.add(fn);
     });
+  }
+
+  // What a pending job is doing, for whoever polls it (src/progress.ts). Its steps only for the
+  // visitor whose job it is, and none of a run that may be a decoy or a copier's.
+  function progressOf(job: JobRow, client: string): Progress {
+    let trace: TraceStep[] = [];
+    try {
+      trace = job.trace ? JSON.parse(job.trace) : [];
+    } catch {
+      /* none */
+    }
+    const hideSteps = client !== job.client || trapRun(trace) || trace.some((s) => s.kind === "decoy");
+    let ahead: number | null = null;
+    if (job.state === "queued") {
+      ahead = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE state = 'queued' AND (priority < ? OR (priority = ? AND created_at < ?))").get(job.priority, job.priority, job.created_at) as { n: number }).n;
+    }
+    return jobProgress(job, { app, trace: ownerView(trace, false), hideSteps, ahead, engine: cfg.engine });
   }
 
   // ---- activity log ----
@@ -1362,7 +1393,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       {
         status: 202,
         content_type: "application/json",
-        body: JSON.stringify({ status: "pending", job_id: job.id, state: job.state, poll }),
+        body: JSON.stringify({ status: "pending", job_id: job.id, state: job.state, poll, progress: progressOf(job, client) }),
         cache: "none",
       },
       head,
@@ -1486,7 +1517,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const jm = JOB_PATH.exec(url.pathname);
     if (jm) {
       const wait = Math.min(30, Math.max(0, Number(url.searchParams.get("wait") ?? 25))) * 1000;
-      return await sendJob(res, await waitFor(jm[1], wait), head, "agent", clientId(req));
+      const seen = url.searchParams.get("seen");
+      const who = clientId(req);
+      return await sendJob(res, await waitFor(jm[1], wait, seen && /^[a-f0-9]{1,64}$/.test(seen) ? { v: seen, client: who } : undefined), head, "agent", who);
     }
     if (url.pathname.startsWith("/_ia/")) return send(res, errorResponse(404, "Not found"), head);
     if (serveStatic && !url.pathname.startsWith("/api/") && (method === "GET" || head)) {

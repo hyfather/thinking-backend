@@ -1,0 +1,85 @@
+/* The live status of one request to the model-served backend (site/public/status.js). Works on
+   the quiz's paper (app.css/quiz.css: --fg, --muted, --line) and on /info's (info.css:
+   --text-primary, --text-secondary, --border). */
+.rs {
+  --rs-fg: var(--fg, var(--text-primary, #141414));
+  --rs-muted: var(--muted, var(--text-secondary, #6d6a63));
+  --rs-line: var(--line, var(--border, #d9d4c9));
+  --rs-live: var(--accent, #2447f9);
+  --rs-ok: var(--ok, var(--good, #1f7a4a));
+  --rs-no: var(--bad, var(--critical, #b3261e));
+  --rs-warn: var(--warn, var(--warning, #9a6200));
+  --rs-up: #b06a00;
+  --rs-mono: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  --rs-c: var(--rs-live);
+  margin-top: 12px;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--rs-line);
+  border-left: 3px solid var(--rs-c);
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--rs-fg);
+  background: color-mix(in srgb, var(--rs-c) 4%, transparent);
+  transition: border-color .3s ease, background-color .3s ease;
+}
+.rs:not(.rs-live):not(.rs-settled) { display: none; }
+.rs.rs-up { --rs-c: var(--rs-up); }
+.rs.rs-settled.rs-ok { --rs-c: var(--rs-ok); }
+.rs.rs-settled.rs-no { --rs-c: var(--rs-no); }
+.rs.rs-settled.rs-warn { --rs-c: var(--rs-warn); }
+@media (prefers-color-scheme: dark) { .rs { --rs-up: #e3a64b; } }
+
+.rs-head { display: flex; align-items: baseline; gap: 9px; }
+.rs-dot { position: relative; top: -1px; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--rs-c); }
+.rs.rs-live .rs-dot { animation: rs-pulse 1.2s ease-in-out infinite; }
+.rs.rs-live .rs-dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid var(--rs-c); animation: rs-ring 1.2s ease-out infinite; }
+.rs-title { flex: 1; min-width: 0; font-weight: 600; line-height: 1.35; }
+.rs-title::first-letter { text-transform: uppercase; }
+.rs-clock { flex: none; font: 12px var(--rs-mono); color: var(--rs-muted); font-variant-numeric: tabular-nums; }
+
+/* the rail: one stop per stage, filled as the request passes it; a line runs from each stop to
+   the next, and the last stop (answered) ends it */
+.rs-rail { display: flex; list-style: none; margin: 10px 0 2px; padding: 0; }
+.rs-stop { flex: 1 1 0; min-width: 0; position: relative; padding-top: 12px; }
+.rs-stop:last-child { flex: 0 0 auto; }
+.rs-stop:not(:last-child)::before { content: ""; position: absolute; top: 3px; left: 8px; right: 0; height: 2px; background: var(--rs-line); }
+.rs-stop.rs-past::before { background: var(--rs-c); }
+.rs-stop.rs-now:not(:last-child)::before { background: linear-gradient(90deg, var(--rs-c) 40%, var(--rs-line) 40%); }
+.rs-tick { position: absolute; top: 0; left: 0; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--rs-line); background: var(--rs-line); box-sizing: border-box; transition: background-color .3s ease, border-color .3s ease; }
+.rs-stop.rs-past .rs-tick { background: var(--rs-c); border-color: var(--rs-c); }
+.rs-stop.rs-now .rs-tick { background: transparent; border-color: var(--rs-c); }
+.rs.rs-settled .rs-stop.rs-now .rs-tick { background: var(--rs-c); }
+.rs-stop.rs-upstop.rs-past .rs-tick, .rs-stop.rs-upstop.rs-now .rs-tick { border-color: var(--rs-up); }
+.rs-stop.rs-upstop.rs-past .rs-tick { background: var(--rs-up); }
+.rs-stop.rs-skip .rs-tick { background: transparent; border-style: dotted; }
+.rs-stop.rs-skip:not(:last-child)::before { background: none; border-top: 2px dotted var(--rs-line); height: 0; }
+.rs-stop.rs-skip .rs-label { text-decoration: line-through; opacity: .6; }
+.rs-label { display: block; padding-right: 6px; font: 10.5px var(--rs-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--rs-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-stop.rs-now .rs-label { color: var(--rs-fg); }
+.rs-stop.rs-upstop .rs-label { color: var(--rs-up); }
+
+/* the steps, newest last; while live only the latest few, settled behind a toggle */
+.rs-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
+.rs-step { display: grid; grid-template-columns: 5.2ch minmax(0, 1fr); gap: 10px; font-size: 13px; color: var(--rs-muted); animation: rs-in .35s ease both; }
+.rs-step:last-child { color: var(--rs-fg); }
+.rs.rs-live .rs-step:nth-last-child(n + 6) { display: none; }
+.rs.rs-settled:not(.rs-open) .rs-steps { display: none; }
+.rs-at { font: 11.5px/19px var(--rs-mono); text-align: right; font-variant-numeric: tabular-nums; }
+.rs-refused .rs-text, .rs-error .rs-text, .rs-caught .rs-text { color: var(--rs-no); }
+.rs-handed_up .rs-text { color: var(--rs-up); font-weight: 600; }
+.rs-answer .rs-text { color: var(--rs-fg); }
+
+.rs-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 6px; }
+.rs-foot:empty { display: none; }
+.rs-meta { font: 11.5px var(--rs-mono); color: var(--rs-muted); }
+.rs-link { background: none; border: 0; padding: 0; font-size: 12.5px; color: var(--rs-c); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+@keyframes rs-pulse { 50% { opacity: .4; } }
+@keyframes rs-ring { from { transform: scale(.6); opacity: .8; } to { transform: scale(1.6); opacity: 0; } }
+@keyframes rs-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .rs.rs-live .rs-dot, .rs.rs-live .rs-dot::after, .rs-step { animation: none; }
+}
+@media (max-width: 480px) {
+  .rs-label { font-size: 9.5px; letter-spacing: .02em; }
+}

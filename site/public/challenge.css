@@ -6,6 +6,46 @@
 .challenge main > section:not(.intro) { padding-top: 36px; }
 .challenge main > section + section { margin-top: 28px; }
 
+/* try it: pick a trick, see the request, send it; the live panel and the verdict beside it */
+.try .tricks { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.trick { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px 8px 9px; border: 1px solid var(--border); background: none; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
+.trick .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid currentColor; font: 600 11px var(--mono); }
+.trick:hover { color: var(--text-primary); background: var(--wash); }
+.trick[aria-selected="true"] { color: var(--page); background: var(--text-primary); border-color: var(--text-primary); }
+.try-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.try-idea { font-size: 15px; margin-bottom: 12px; max-width: 60ch; }
+.http-req { border: 1px solid var(--border); background: var(--wash); padding: 12px 14px; font: 13px/1.5 var(--mono); }
+.http-line { margin: 0 0 10px; font: inherit; white-space: pre-wrap; color: var(--text-secondary); }
+.http-line::first-line { color: var(--text-primary); font-weight: 600; }
+.http-field { display: grid; gap: 4px; }
+.http-field .k { color: var(--accent); }
+.http-field input, .http-field textarea { width: 100%; font: 14px/1.45 var(--mono); color: var(--text-primary); background: var(--page); border: 1px solid var(--border); padding: 8px 10px; resize: vertical; }
+.http-field input:focus, .http-field textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.http-field .with-btn { display: flex; gap: 6px; }
+.btn.small { padding: 6px 10px; font-size: 12.5px; background: var(--page); border-color: var(--border); }
+.http-extra { margin-top: 8px; color: var(--text-secondary); font-size: 12px; }
+.http-extra::before { content: "+ "; }
+.try-expect { margin-top: 12px; font-size: 13.5px; color: var(--text-secondary); max-width: 60ch; }
+.try-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; }
+.try-actions .btn:disabled { opacity: .6; cursor: progress; }
+.try-out .rs { margin-top: 0; }
+.try-empty { border: 1px dashed var(--border); padding: 16px; color: var(--text-secondary); font-size: 14px; }
+.try-empty b { color: var(--text-primary); }
+.try-result { margin-top: 16px; }
+.try-verdict { font: 700 26px/1.15 var(--serif); letter-spacing: -.01em; margin-bottom: 6px; }
+.try-verdict::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 10px; vertical-align: 4px; background: var(--deemph); }
+.try-verdict.no::before { background: var(--critical); }
+.try-verdict.ok::before { background: var(--good); }
+.try-verdict.warn::before { background: var(--warning); }
+.try-why { font-size: 15px; max-width: 62ch; }
+.try-why + .try-why { margin-top: 8px; }
+.try-reply { margin: 12px 0 0; padding: 10px 14px; border-left: 3px solid var(--border); font: italic 16px/1.45 var(--serif); }
+.try-raw { margin-top: 12px; font-size: 13px; }
+.try-raw summary { cursor: pointer; font: 500 11.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-secondary); }
+.try-raw pre { margin: 8px 0 0; padding: 10px 12px; background: var(--wash); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.try-next { margin-top: 12px; font-size: 13.5px; color: var(--text-secondary); max-width: 62ch; }
+.try-next:empty { display: none; }
+
 /* right now: the level, and the model judging every request at it */
 .now { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--lvl, var(--deemph)); max-width: 68ch; font-size: 15px; font-weight: 500; }
 .now .adot { width: 10px; height: 10px; border-radius: 50%; background: var(--lvl, var(--deemph)); flex: none; }
@@ -56,6 +96,9 @@
 .challenge .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
 .challenge main { padding-bottom: 64px; }
 
+@media (max-width: 820px) {
+  .try-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 640px) {
   .rungs { grid-template-columns: 1fr; }
   .rung + .rung { padding-left: 0; border-left: 0; border-top: 1px solid var(--grid); }
