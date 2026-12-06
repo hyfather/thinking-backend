@@ -24,7 +24,10 @@ from pathlib import Path
 
 import modal
 
-REPO = Path(__file__).resolve().parents[2]
+# Modal imports this file again inside the container, as /root/app.py, where there is
+# no repository above it. The paths below are only read on the machine that deploys.
+_HERE = Path(__file__).resolve()
+REPO = _HERE.parents[2] if len(_HERE.parents) > 2 else _HERE.parent
 PORT = 8080
 SNAPSHOTS = "/snapshots"
 
