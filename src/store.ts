@@ -417,11 +417,11 @@ export class Txn {
       if (!t.pkType.includes("TEXT")) throw new StoreError(`${t.name}.${t.pk} is required (only TEXT keys are generated)`);
       id = `${new Date().toISOString()}_${randomBytes(4).toString("hex")}`; // time-sortable
     }
-    if (this.grant) this.allow(this.grant.insert(t, id, row));
     const full = { ...row, [t.pk]: id };
     const k = rk(t.name, id);
     const exists = this.overlay.has(k) ? this.overlay.get(k) !== null : this.store.getRow(t.name, id) !== null;
     if (exists) throw new StoreError(`${t.name} already has a row with ${t.pk} = ${String(id)}`);
+    if (this.grant) this.allow(this.grant.insert(t, id, row));
     this.touch([t.name]);
     if (!this.reads.has(k) && !this.overlay.has(k)) this.reads.set(k, { table: t.name, id, json: null }); // must still be absent at commit
     this.intents.push({ op: "insert", table: t.name, id, row: full });
@@ -436,6 +436,12 @@ export class Txn {
     const t = this.store.table(table);
     this.checkColumns(t, patch);
     if (t.pk in patch && String(patch[t.pk]) !== String(id)) throw new StoreError(`can't change the primary key (${t.pk})`);
+    // A hidden column reads as null to the agent, so a null written back to one is that read
+    // echoed (a whole row sent back with one field changed), not a change: it is left as it is.
+    if (!this.trusted && this.store.hidden.size) {
+      const kept = Object.entries(patch).filter(([c, v]) => !(v === null && this.store.hidden.has(`${t.name}.${c}`.toLowerCase())));
+      if (kept.length !== Object.keys(patch).length) patch = Object.fromEntries(kept);
+    }
     const raw = this.getRaw(t.name, id); // records the read: a concurrent change makes this run repeat
     if (!raw) throw new StoreError(`${t.name} has no row with ${t.pk} = ${String(id)}`);
     if (this.grant) this.allow(this.grant.update(t, raw, patch));
@@ -466,10 +472,11 @@ export class Txn {
     if (!Number.isFinite(by)) throw new StoreError("by must be a number");
     const k = rk(t.name, id);
     if (this.grant) {
-      // The row as it stands, without recording a read (increments commute); whose it is is
-      // checked again at commit.
-      const cur = this.overlay.has(k) ? (this.overlay.get(k) ?? null) : this.store.getRow(t.name, id);
-      this.allow(this.grant.increment(t, id, column, by, cur));
+      // The row as this run sees it, without recording a read (increments commute), and whether
+      // it is stored yet: whose it is, and that it is still there, are checked again at commit.
+      const stored = this.store.getRow(t.name, id);
+      const cur = this.overlay.has(k) ? (this.overlay.get(k) ?? null) : stored;
+      this.allow(this.grant.increment(t, id, column, by, cur, stored !== null));
     }
     this.touch([t.name]);
     this.intents.push({ op: "increment", table: t.name, id, column, by });
@@ -507,12 +514,13 @@ export class Txn {
           return `${r.table}/${String(r.id)}`;
         }
       }
-      // Rows this run counted in on a table its grant limits to the player's own rows: still
-      // theirs, or still absent where the run may create one. Otherwise run it again on fresh data.
-      for (const o of this.grant?.owned ?? []) {
+      // Rows this run counted in under a grant: still there if they were (an increment on a row
+      // deleted since would create it), and still the player's on a table with an owner.
+      // Otherwise run it again on fresh data, where the grant decides afresh.
+      for (const o of this.grant?.counted ?? []) {
         const t = this.store.table(o.table);
-        const now = db.prepare(`SELECT "${o.owner}" AS o FROM "${t.name}" WHERE "${t.pk}" = ?`).get(toSql(o.id) as never) as { o: unknown } | undefined;
-        if (now ? now.o === null || String(now.o) !== this.grant!.userId : !o.create) {
+        const now = db.prepare(`SELECT "${o.owner ?? t.pk}" AS o FROM "${t.name}" WHERE "${t.pk}" = ?`).get(toSql(o.id) as never) as { o: unknown } | undefined;
+        if (now ? o.owner !== null && (now.o === null || String(now.o) !== this.grant!.userId) : o.stored) {
           db.exec("ROLLBACK");
           return `${o.table}/${String(o.id)}`;
         }

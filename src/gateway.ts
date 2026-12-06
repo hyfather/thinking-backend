@@ -14,7 +14,7 @@ import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
 import { effectiveModels } from "./config.ts";
-import { grantsSummary, guardFor } from "./grants.ts";
+import { grantsSummary, guardFor, recordRefusals } from "./grants.ts";
 import { HandlerTable } from "./handlers.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
@@ -1374,9 +1374,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (hm.active) {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          // A promoted handler writes what the route's agent could (src/grants.ts), no more.
+          // A promoted handler writes what the route's agent could (src/grants.ts), no more. What
+          // it was refused is kept for the owner, not held against the visitor: it is code.
           const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id));
-          const out = handlers.run(hm.active, nreq, tx);
+          let out: HttpResponse;
+          try {
+            out = handlers.run(hm.active, nreq, tx);
+          } finally {
+            if (tx.refusals.length) recordRefusals(db, { id: null, route: route?.match ?? `${method} ${url.pathname}` }, tx.refusals, { flag: false, by: "handler", handler: hm.active.id });
+          }
           if (out.status < 500 && tx.commit()) continue; // write conflict: run again on fresh state
           if (ck && out.cache === "public") {
             cachePut(db, ck, out, out.cache_ttl_s ?? 0, route?.stale_ok ? {} : tx.deps);
@@ -1483,11 +1489,14 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
 
     if (hm.shadow && !reused) {
+      // In shadow under the same grant: a write it would be refused shows up before anyone promotes it.
+      const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id));
       try {
-        shadows.set(id, { handlerId: hm.shadow.id, out: handlers.run(hm.shadow, nreq, store.txn(false, false, guardFor(app, route, nreq.user?.id))), at: Date.now() });
+        shadows.set(id, { handlerId: hm.shadow.id, out: handlers.run(hm.shadow, nreq, tx), at: Date.now() });
       } catch (e) {
         shadows.set(id, { handlerId: hm.shadow.id, out: { error: (e as Error).message }, at: Date.now() });
       }
+      if (tx.refusals.length) recordRefusals(db, { id: null, route: route?.match ?? `${method} ${url.pathname}` }, tx.refusals, { flag: false, by: "handler", handler: hm.shadow.id, shadow: true });
     }
 
     const pref = preferWait(req);

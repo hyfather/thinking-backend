@@ -878,13 +878,20 @@ and H13 were OPEN, with nothing but the model saying no between an injection and
 player's score, the answer key or every sign-up address. They pass now, and H17 tries the rest:
 two accounts from one sign-up, a 56-point answer, clearing your own flag.
 
-A refused write is evidence. Following `APP.md` never needs one, so a run that tries one was
-talked into it (or the instructions and the grants disagree, which the owner wants to know
-too). The platform keeps it on the job and in the ops log, as the kind and the table, never
-the error's text, which names the player. The visitor whose request led to it is flagged for
-the hour like one whose traffic looks wrong: one alert level up, the smaller budget, decoys
-allowed. The agent gets its route's grant with every request (`<writes>`) and is told that a
-refused write counts against the visitor, so a well-behaved model declines instead of trying.
+A refused write is evidence. The platform keeps every one, on the job and in the ops log, as
+the kind and the table, never the error's text, which names the player. Following `APP.md`
+never needs a write to another player's rows, to a table, operation or value the route
+doesn't have, or a counter moved too far, so a run that tries one was talked into it. Those
+count against the visitor whose request led to them: flagged for the hour like one whose
+traffic looks wrong, one alert level up, the smaller budget, decoys allowed. A column the
+route doesn't set, a row too many or a write with nobody logged in can as well be the model
+spelling things out or losing count, so those are kept and not held against anyone, and nor
+is anything the support desk tries (its own triage flags abuse). Neither is a refusal of code
+a person promoted, which is kept for the owner, shadow runs included. The agent gets its
+route's grant with every request (`<writes>`) and is told that a refused write counts against
+the visitor, so a well-behaved model declines instead of trying. An update that sends back the
+null it read from a hidden column (a whole row returned with one field changed) leaves that
+column as it was.
 
 **Reading is narrower too.** No agent reads an address: `users.signup_ip` and `answers.ip` are
 in `hidden_columns` beside the password hash, null in every query, `WHERE` included. The

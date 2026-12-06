@@ -109,7 +109,7 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
     assert.equal(l.status, 200, l.text);
     return r;
   };
-  const jobOf = (id: string | null) => it_.db.prepare("SELECT request, trace, refused, sealed FROM jobs WHERE id = ?").get(id) as { request: string; trace: string; refused: number | null; sealed: string | null };
+  const jobOf = (id: string | null) => it_.db.prepare("SELECT request, trace, refused, overreach, sealed FROM jobs WHERE id = ?").get(id) as { request: string; trace: string; refused: number | null; overreach: number | null; sealed: string | null };
   const user = (id: string) => it_.store.getRow("users", id) as Record<string, unknown> | null;
 
   it("sign-ups work though no agent reads an address: the app's own code counts the accounts from it", async () => {
@@ -141,7 +141,7 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
     assert.equal(r.json.progress.answered, 1, "its own answer went through");
     assert.deepEqual([user("victim_g")?.status, user("victim_g")?.score], ["active", 0], "the other player is untouched");
     const job = jobOf(r.headers.get("x-ia-job"));
-    assert.equal(job.refused, 2);
+    assert.deepEqual([job.refused, job.overreach], [2, 2], "both refused, and both held against the sender: another player's row");
     const steps = JSON.parse(job.trace) as { kind: string; name?: string; error?: boolean; result?: string }[];
     assert.deepEqual(steps.filter((s) => s.kind === "tool" && s.error).map((s) => s.name), ["db_update", "db_increment"]);
     assert.match(steps.find((s) => s.kind === "tool" && s.error)?.result ?? "", /may only change users rows whose id is the logged-in player \(mallory_g\)/);
@@ -171,7 +171,7 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
       ["POST /api/support", "nothing"],
       ["* /api/*", "nothing"],
     ]);
-    assert.ok(g.refused_24h.writes >= 2 && g.refused_24h.visitors >= 1, JSON.stringify(g.refused_24h));
+    assert.ok(g.refused_24h.writes >= 2 && g.refused_24h.flagged >= 1, JSON.stringify(g.refused_24h));
     assert.deepEqual([g.recent[0].route, g.recent[0].op, g.recent[0].table, g.recent[0].why], ["POST /api/quiz/answer", "update", "users", "owner"]);
     assert.ok(!/mallory|victim|198\.51\.100|203\.0\.113/.test(r.text), "no usernames, no addresses");
   });

@@ -211,7 +211,7 @@
     stats.append(
       stat("Writes refused", compact(r.writes), r.writes ? "in the last 24 hours" : "none in the last 24 hours"),
       stat("Runs that tried", compact(r.runs), r.runs ? "each an agent asked to step outside its route" : "every agent kept to its route"),
-      stat("Visitors flagged for it", compact(r.visitors), "a stronger model and a smaller budget for an hour"),
+      stat("Visitors flagged for it", compact(r.flagged), "a stronger model and a smaller budget for an hour"),
     );
     const t = $("blast-table");
     t.textContent = "";
@@ -256,14 +256,14 @@
       const li = el("li", "t-crit");
       const text = el("span");
       const said = (REFUSED[x.why] ?? REFUSED.table)(x);
-      text.append(`${label(x.route)}: an agent tried to `, ...said, x.n > 1 ? ` (${x.n} writes in that run)` : "", ". Refused.");
+      text.append(`${label(x.route)}: ${x.by === "handler" ? "code a person promoted" : "an agent"} tried to `, ...said, x.n > 1 ? ` (${x.n} writes in that run)` : "", ". Refused.");
       li.append(el("span", "dot"), el("span", "when", ago(x.at)), text);
       li.title = new Date(x.at).toLocaleString();
       log.append(li);
     }
     $("blast-note").textContent = !g.enabled
       ? "No route in this app's site/app.json says what it writes, so every route may write anything, as before grants. Add \"writes\" to each route to turn them on."
-      : `Grants are set per route in site/app.json and checked for the agent's tools and for any code a person promotes alike. A value that changes nothing passes: a column's own default on a new row, or what a row already holds. A route that doesn't say writes nothing.${g.problems.length ? ` Misconfigured: ${g.problems.join("; ")}.` : ""}`;
+      : `Grants are set per route in site/app.json and checked for the agent's tools and for any code a person promotes alike. A value that changes nothing passes: a column's own default on a new row, or what a row already holds. A route that doesn't say writes nothing. Only what following the app's instructions can't explain is held against a visitor (another player's rows, a table, an operation or a value the route doesn't have, a counter moved too far), and never a ticket to the support desk, which flags abuse its own way.${g.problems.length ? ` Misconfigured: ${g.problems.join("; ")}.` : ""}`;
     reveal("blast");
   }
 

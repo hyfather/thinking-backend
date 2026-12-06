@@ -1,7 +1,6 @@
 import type { AppConfig, RouteConfig } from "./config.ts";
 import { type DB, event } from "./db.ts";
 import type { TableInfo } from "./store.ts";
-import type { JobRow } from "./types.ts";
 
 // Blast radius: what the agent answering each route may write (site/app.json "writes").
 //
@@ -174,15 +173,15 @@ export function grantsView(app: AppConfig): GrantView[] {
 export function grantsSummary(db: DB, app: AppConfig, table: (name: string) => TableInfo | undefined, now = Date.now()) {
   const day = now - 86_400_000;
   const byRoute = db
-    .prepare("SELECT route, COUNT(*) AS runs, SUM(refused) AS writes, COUNT(DISTINCT client) AS visitors FROM jobs WHERE refused > 0 AND created_at > ? GROUP BY route ORDER BY writes DESC")
-    .all(day) as { route: string; runs: number; writes: number; visitors: number }[];
+    .prepare("SELECT route, COUNT(*) AS runs, SUM(refused) AS writes FROM jobs WHERE refused > 0 AND created_at > ? GROUP BY route ORDER BY writes DESC")
+    .all(day) as { route: string; runs: number; writes: number }[];
   const recent = (db.prepare("SELECT at, data FROM events WHERE kind = 'grant.refused' AND at > ? ORDER BY id DESC LIMIT 8").all(day) as { at: number; data: string }[]).map((e) => {
-    let d: { route?: unknown; n?: unknown; refused?: { op?: unknown; table?: unknown; why?: unknown }[] } = {};
+    let d: { route?: unknown; n?: unknown; by?: unknown; refused?: { op?: unknown; table?: unknown; why?: unknown }[] } = {};
     try {
       d = JSON.parse(e.data);
     } catch {}
     const first = Array.isArray(d.refused) ? d.refused[0] : undefined;
-    return { at: e.at, route: String(d.route ?? ""), n: Number(d.n) || 1, op: String(first?.op ?? ""), table: String(first?.table ?? ""), why: String(first?.why ?? "") };
+    return { at: e.at, route: String(d.route ?? ""), by: d.by === "handler" ? "handler" : "agent", n: Number(d.n) || 1, op: String(first?.op ?? ""), table: String(first?.table ?? ""), why: String(first?.why ?? "") };
   });
   const sum = (k: "runs" | "writes") => byRoute.reduce((n, r) => n + r[k], 0);
   return {
@@ -193,7 +192,8 @@ export function grantsSummary(db: DB, app: AppConfig, table: (name: string) => T
     refused_24h: {
       writes: sum("writes"),
       runs: sum("runs"),
-      visitors: (db.prepare("SELECT COUNT(DISTINCT client) AS n FROM jobs WHERE refused > 0 AND created_at > ?").get(day) as { n: number }).n,
+      // visitors it was held against: flagged for the hour (src/threat.ts)
+      flagged: (db.prepare("SELECT COUNT(DISTINCT client) AS n FROM jobs WHERE overreach > 0 AND created_at > ?").get(day) as { n: number }).n,
       by_route: byRoute.map(({ route, writes }) => ({ route, writes })),
     },
     recent,
@@ -223,8 +223,9 @@ export class WriteGuard {
   private user: string | null;
   private rowsBy = new Map<string, Set<string>>(); // table -> rows written
   private moved = new Map<string, number>(); // table \0 id \0 column -> total increment
-  // Rows counted in (db_increment) on an owned table: their owner is checked again at commit.
-  readonly owned: { table: string; id: unknown; owner: string; create: boolean }[] = [];
+  // Rows counted in (db_increment), checked again at commit: still there if they were stored
+  // (else the increment would create a row), and still the player's if the table has an owner.
+  readonly counted: { table: string; id: unknown; owner: string | null; stored: boolean }[] = [];
 
   constructor(route: string, writes: Writes | null | undefined, user: string | null | undefined) {
     if (writes === "*") throw new Error("WriteGuard: '*' needs no guard");
@@ -308,8 +309,9 @@ export class WriteGuard {
     return this.mine("delete", t, g, cur) ?? this.count("delete", t, g, cur[t.pk]);
   }
 
-  // `cur`: the row as it stands (null: the increment would create it).
-  increment(t: TableInfo, id: unknown, column: string, by: number, cur: Row | null): Refusal | null {
+  // `cur`: the row as this run sees it (null: the increment would create it); `stored`: whether
+  // it is in the database yet (a row this run inserted isn't).
+  increment(t: TableInfo, id: unknown, column: string, by: number, cur: Row | null, stored = cur !== null): Refusal | null {
     const r = this.grant("increment", t);
     if ("no" in r) return r.no;
     const g = r.g;
@@ -335,18 +337,40 @@ export class WriteGuard {
     const full = this.count("increment", t, g, id);
     if (full) return full;
     this.moved.set(mk, total);
-    if (g.owner) this.owned.push({ table: t.name, id, owner: g.owner, create: !cur });
+    this.counted.push({ table: t.name, id, owner: g.owner ?? null, stored });
     return null;
   }
 }
 
-// A run tried writes its route's grant refused: kept on the job, where the visitor's next
-// requests see it (src/access.ts: refused_writes, a flag in src/threat.ts), and in the ops
-// log as kinds and tables, never the text (which names the player).
-export function recordRefusals(db: DB, job: Pick<JobRow, "id" | "route">, refusals: Refusal[]): void {
+// The refusals following the app's instructions can't explain: another player's rows, a table
+// or an operation the route doesn't have, a value it may not set, a counter moved too far. A
+// column the route doesn't set, one row too many or a write with nobody logged in can as well
+// be a model spelling things out or losing count, so those are kept, not held against anyone.
+export const OVERREACH: readonly Refusal["why"][] = ["owner", "table", "op", "value", "amount"];
+
+// A run tried writes its route's grant refused: kept on the job (refused; overreach, the ones
+// held against the visitor: src/access.ts refused_writes, a flag in src/threat.ts), and in the
+// ops log as kinds and tables, never the text (which names the player). `flag: false` keeps
+// them without holding them against anyone: a support desk run, whose own triage flags abuse,
+// or code a person promoted (no job; `by` says which). Never throws.
+export function recordRefusals(
+  db: DB,
+  job: { id: string | null; route: string },
+  refusals: Refusal[],
+  o: { flag?: boolean; by?: "agent" | "handler"; handler?: string; shadow?: boolean } = {},
+): void {
   try {
-    db.prepare("UPDATE jobs SET refused = COALESCE(refused, 0) + ? WHERE id = ?").run(refusals.length, job.id);
-    event(db, "warn", "grant.refused", { job: job.id, route: job.route, n: refusals.length, refused: refusals.slice(0, 5).map(({ op, table, why }) => ({ op, table, why })) });
+    const overreach = o.flag === false ? 0 : refusals.filter((r) => OVERREACH.includes(r.why)).length;
+    if (job.id) db.prepare("UPDATE jobs SET refused = COALESCE(refused, 0) + ?, overreach = COALESCE(overreach, 0) + ? WHERE id = ?").run(refusals.length, overreach, job.id);
+    event(db, "warn", "grant.refused", {
+      job: job.id,
+      route: job.route,
+      n: refusals.length,
+      held: overreach,
+      by: o.by ?? "agent",
+      ...(o.handler ? { handler: o.handler, ...(o.shadow ? { shadow: true } : {}) } : {}),
+      refused: refusals.slice(0, 5).map(({ op, table, why }) => ({ op, table, why })),
+    });
   } catch {
     // bookkeeping: the run itself already got its refusals
   }

@@ -297,6 +297,8 @@ function migrate(db: DB): void {
   // Writes the run's route doesn't allow, refused by the platform (src/grants.ts): a sign the
   // visitor's request was trying to talk the agent into something.
   addColumn(db, "jobs", "refused", "INTEGER");
+  // ...and of those, the ones held against the visitor (src/grants.ts OVERREACH).
+  addColumn(db, "jobs", "overreach", "INTEGER");
   db.exec("CREATE INDEX IF NOT EXISTS jobs_addr ON jobs(addr, state)");
   // Who made each request, for the Activity panel (own requests; everyone's for the owner).
   addColumn(db, "activity", "ip", "TEXT");

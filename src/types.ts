@@ -62,6 +62,7 @@ export interface JobRow {
   decoy: number | null; // 1: answered with a decoy (src/decoy.ts)
   addr: string | null; // the address, as the thinking budget counts it (src/budget.ts); '' when unknown
   refused: number | null; // writes the platform refused because the route's grant doesn't allow them (src/grants.ts)
+  overreach: number | null; // of those, the ones held against the visitor: following the app's instructions can't explain them
   release: string | null; // the release it ran on (src/releases.ts); null before it ran, or from before releases
   status: number | null; // the HTTP status it answered with, once finished
 }

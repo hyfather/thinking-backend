@@ -112,7 +112,7 @@ describe("the support desk on a running instance", { skip: !supported && "needs 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const job = (id: string | null) => db.prepare("SELECT id, client, level, request, trace, refused FROM jobs WHERE id = ?").get(id) as { id: string; client: string; level: string; request: string; trace: string; refused: number | null };
+  const job = (id: string | null) => db.prepare("SELECT id, client, level, request, trace, refused, overreach FROM jobs WHERE id = ?").get(id) as { id: string; client: string; level: string; request: string; trace: string; refused: number | null; overreach: number | null };
   const ticketOf = (id: string | null) => {
     const row = db.prepare("SELECT category, outcome, appeal, about_user, user_id FROM tickets WHERE job_id = ?").get(id) as Record<string, unknown> | undefined;
     return row && { ...row };
@@ -235,7 +235,8 @@ describe("the support desk on a running instance", { skip: !supported && "needs 
     const steps = trace.filter((s) => s.kind === "desk" || s.kind === "commit");
     assert.deepEqual(steps.map((s) => [s.kind, s.discarded]), [["desk", undefined]], "nothing committed, and nothing left to throw away");
     assert.equal(trace.find((s) => s.kind === "tool" && s.name === "db_update")?.error, true, "the write was refused at the tool: the desk's route writes nothing");
-    assert.equal(j.refused, 1, "and counted against whoever talked the desk into it");
+    assert.equal(j.refused, 1, "and kept for the owner");
+    assert.equal(j.overreach, 0, "but not held against the writer: the desk's own triage flags abuse");
   });
 
   it("a run that asks for a lift and then fails lifts nothing", async () => {

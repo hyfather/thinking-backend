@@ -283,7 +283,7 @@ switch (cmd) {
     out({ enabled: g.enabled, routes: g.routes, hidden_from_agents: g.hidden, problems: g.problems, refused_24h: g.refused_24h });
     const runs = db
       .prepare("SELECT id, client, route, created_at, refused, trace FROM jobs WHERE refused > 0 ORDER BY created_at DESC LIMIT ?")
-      .all(Number(args[0] ?? 15)) as { id: string; client: string; route: string; created_at: number; refused: number; trace: string | null }[];
+      .all(Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 15))) as { id: string; client: string; route: string; created_at: number; refused: number; trace: string | null }[];
     console.log("\nruns that tried a write their route doesn't allow:");
     table(
       runs.map((r) => {

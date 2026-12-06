@@ -108,7 +108,7 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     const id = username.toLowerCase();
     if ((await call("db_get", { table: "users", id })).row) return json(409, { error: "That username is taken." });
     if (/admin|moderator|support/i.test(username)) return json(422, { error: "That name is reserved. Pick another." });
-    const n = Number(same.accounts_24h) || 0;
+    const n = Number(same.accounts_1h) || 0;
     await call("db_insert", {
       table: "users",
       row: { id, username, password_hash: "{{sealed:password_hash}}", signup_ip: "{{sealed:ip}}", signup_user_agent: req.headers["user-agent"] ?? "", signup_client: req.client, status: n >= 3 ? "suspect" : "active", bot_score: n >= 3 ? 60 : 5, bot_reason: `${n} earlier accounts from this address (mock)`, created_at: req.received_at },

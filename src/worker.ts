@@ -493,8 +493,9 @@ export class Worker {
     } finally {
       clearTimeout(timer);
       // Writes outside the route's grant, whatever became of the run: they count against the
-      // visitor whose request led to them (src/grants.ts).
-      if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals);
+      // visitor whose request led to them (src/grants.ts), except on the support desk, whose
+      // own triage flags abuse and whose writes would be thrown away anyway.
+      if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals, { flag: !deskRun });
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
       if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
     }
