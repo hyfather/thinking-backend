@@ -6,9 +6,9 @@ import type { AccessContext } from "./access.ts";
 import { readSession, redactBody } from "./auth.ts";
 import { Bff, type Forward } from "./bff.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
-import { cacheGet, cacheKey, cachePut } from "./cache.ts";
+import { cacheGet, cacheInvalidateAll, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
-import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
+import { type DB, event, getKnobs, heartbeat, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
 import { browserCrossSite, CanaryIndex, type CanaryHit, decoyAllowed, decoySummary, findCanary, requestParts, robotsTraps, tripCanary } from "./decoy.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
@@ -18,6 +18,7 @@ import { HandlerTable } from "./handlers.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
+import { liveRelease, loadRelease, noteDisk, readRelease, releasesSummary, rollbackCheck, servingNow, who } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSummary, ticketList, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
@@ -89,8 +90,87 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   const sessionSecret = cfg.sessionSecret || createHash("sha256").update(`session|${cfg.clientSalt}`).digest("hex");
   const handlers = new HandlerTable(db, cfg.handlerTimeoutMs);
   const bff = new Bff(store, cfg.siteDir);
-  let bffReady = bff.load();
+  let bffReady: Promise<void> = Promise.resolve();
   if (cfg.handlersEnabled) handlers.refresh();
+
+  // Releases (src/releases.ts): what is on disk is recorded (a deploy, when it is new; it loaded
+  // above, so a deploy that doesn't load is never recorded), and this process runs whatever
+  // release is live, checked every 2 s: after a rollback, a stored copy of an earlier one.
+  let diskRelease = "";
+  let serving = "";
+  // A release that wouldn't load: tried again a minute later, or when the live one changes.
+  let unloadable: { id: string; at: number } | null = null;
+  const noteDiskRelease = () => {
+    const r = readRelease(cfg.siteDir);
+    diskRelease = r.id;
+    noteDisk(db, r);
+  };
+  // Answers cached here and at the edge belong to the release that gave them. Which one that was
+  // is kept in the database, so a gateway that starts after the live release changed (a restart,
+  // a redeploy) drops them too. Retried every tick until it works.
+  let cachesFor: string | null = null;
+  const ensureCachesFor = () => {
+    if (!serving || cachesFor === serving) return;
+    try {
+      const row = db.prepare("SELECT value FROM meta WHERE name = 'cache_release'").get() as { value: string } | undefined;
+      if (row && row.value !== serving) {
+        cacheInvalidateAll(db);
+        store.bumpAll();
+      }
+      if (row?.value !== serving) db.prepare("INSERT INTO meta (name, value) VALUES ('cache_release', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(serving);
+      cachesFor = serving;
+    } catch (e) {
+      log.warn("release.cache_invalidate_failed", { error: (e as Error).message });
+    }
+  };
+  // Switch to the live release when it changed (`force`: load it again anyway, a reload).
+  // Everything that can fail happens before anything is switched.
+  const follow = (force = false) => {
+    let want = diskRelease;
+    let loaded: { dir: string; app: AppConfig };
+    try {
+      want = liveRelease(db)?.release ?? diskRelease;
+      const retry = !unloadable || unloadable.id !== want || Date.now() - unloadable.at > 60_000;
+      if ((want === serving && !force) || !retry) return ensureCachesFor();
+      const r = loadRelease(db, cfg, want);
+      loaded = { dir: r.dir, app: r.dir === cfg.siteDir && !serving && initialApp ? initialApp : r.app };
+    } catch (e) {
+      unloadable = { id: want, at: Date.now() };
+      log.error("release.load_failed", { release: want, error: (e as Error).message });
+      try {
+        event(db, "error", "release.load_failed", { release: want, by: "gateway", error: (e as Error).message.slice(0, 300) });
+      } catch {}
+      if (!serving) {
+        // At start, with nothing loaded yet: the release on disk, which loaded above.
+        bff.use(cfg.siteDir);
+        bffReady = bff.load();
+        serving = diskRelease;
+        noteServing();
+      }
+      return ensureCachesFor();
+    }
+    store.setHidden(loaded.app.hidden_columns);
+    app = loaded.app;
+    bff.use(loaded.dir);
+    bffReady = bff.load();
+    if (serving && serving !== want) log.warn("release.serving", { release: want, was: serving, by: "gateway" });
+    serving = want;
+    unloadable = null;
+    noteServing();
+    ensureCachesFor();
+  };
+  // Which release this gateway runs, for `ia releases` and the dashboard (the worker's is in its heartbeat).
+  function noteServing() {
+    try {
+      heartbeat(db, "gateway_release", { release: serving, pid: process.pid });
+    } catch {}
+  }
+  noteDiskRelease();
+  follow();
+  const releaseTimer = setInterval(() => {
+    follow();
+    noteServing();
+  }, 2_000);
   const defaults = knobDefaults(cfg);
   const edge: Edge =
     cfg.edgeProvider === "vercel"
@@ -245,6 +325,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       edge_routes: edgeRoutes,
       restrictions,
       tickets: ticketList(db, 15), // the support desk, in full: the owner's view (src/support.ts)
+      // what the site runs and every change of it, with whether the ops agent could roll back now (src/releases.ts)
+      releases: releaseInfo(true),
       alert: { ...alerts.current, why_text: publicWhy(alerts.current) },
       budget: budget.current,
       database: store.stats(),
@@ -514,7 +596,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const hb = db.prepare("SELECT at, data FROM heartbeats WHERE name = 'worker'").get() as { at: number; data: string } | undefined;
     const w = hb ? (JSON.parse(hb.data) as { started?: number; engine?: string; knobs?: { concurrency?: number }; completed?: number; failed?: number }) : null;
     const events = (db
-      .prepare("SELECT at, level, kind, data FROM events WHERE kind IN ('ops.check','knob.changed','handler.proposed','handler.shadow','handler.active','edge.unsynced','alert.level') ORDER BY id DESC LIMIT 15")
+      .prepare("SELECT at, level, kind, data FROM events WHERE kind IN ('ops.check','knob.changed','handler.proposed','handler.shadow','handler.active','edge.unsynced','alert.level','release.deploy','release.rollback','release.rollforward') ORDER BY id DESC LIMIT 15")
       .all() as { at: number; level: string; kind: string; data: string }[]).map((e) => {
       const d = JSON.parse(e.data);
       // ops summaries are about metrics, written by the ops agent; knob changes are numbers;
@@ -523,6 +605,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         e.kind === "ops.check" ? { healthy: d.healthy, summary: String(d.summary ?? "").slice(0, 300), actions: (d.actions ?? []).slice(0, 5) }
         : e.kind === "knob.changed" ? { name: d.name, from: d.from, to: d.to, reason: String(d.reason ?? "").slice(0, 200) }
         : e.kind === "alert.level" ? alertChange(d)
+        // release changes: ids and the reason the ops agent or the operator gave (src/releases.ts)
+        : e.kind.startsWith("release.") ? { release: d.to ?? d.release ?? null, prev: d.from ?? d.prev ?? null, by: d.by ? who(String(d.by)) : "a deploy", reason: d.reason ? String(d.reason).slice(0, 300) : null }
         : {};
       return { at: e.at, level: e.level, kind: e.kind, data: pub };
     });
@@ -624,6 +708,24 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return supportMemo.v;
   }
 
+  // ---- /_ia/info/releases: what the site runs, every change of it and why. Counts, never who. ----
+  // Built at most every 15 s (and again when the live release changes): it counts over the job
+  // records, and every open /info page asks for it.
+  let releaseMemo: { at: number; live: string; v: ReturnType<typeof releasesSummary> } | null = null;
+  let checkMemo: { at: number; v: object } | null = null;
+  function releaseInfo(admin: boolean) {
+    if (!releaseMemo || Date.now() - releaseMemo.at > 15_000 || releaseMemo.live !== serving) releaseMemo = { at: Date.now(), live: serving, v: releasesSummary(db) };
+    if (!admin) return releaseMemo.v;
+    // The owner also sees whether the ops agent could roll back right now and why not, and which
+    // release each process actually runs.
+    if (!checkMemo || Date.now() - checkMemo.at > 5_000) {
+      const c = rollbackCheck(db);
+      checkMemo = { at: Date.now(), v: c.ok ? { possible: true, to: c.to } : { possible: false, why_not: c.why } };
+    }
+    const sv = servingNow(db);
+    return { ...releaseMemo.v, check: checkMemo.v, serving: { gateway: serving, worker: sv.worker?.release ?? null } };
+  }
+
   async function serveInfo(req: http.IncomingMessage, res: http.ServerResponse, url: URL, head: boolean): Promise<boolean> {
     const p = url.pathname;
     if (p in ASSET_FILES) {
@@ -657,6 +759,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
     else if (p === "/_ia/info/budget") json(budgetInfo(), 3);
     else if (p === "/_ia/info/support") json(supportInfo(), 3);
+    else if (p === "/_ia/info/releases") json(releaseInfo(admin), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -984,6 +1087,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
       const route = req ? matchRoute(app, req.method, req.path) : null;
       const staleOk = req ? route?.stale_ok : true;
+      // An answer from a release that is no longer the one this gateway runs (it was still running
+      // when the site rolled back) goes to whoever asked, and no further.
+      if (job.release && serving && job.release !== serving && r.cache === "public") r = { ...r, cache: "none" };
       r = forEdge(route, r);
       return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }
@@ -1400,14 +1506,17 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       canaries.reload(db);
     },
     async reload() {
-      const next = loadApp(cfg.siteDir).app; // validate first
-      store.setHidden(next.hidden_columns);
+      loadApp(cfg.siteDir); // validate first: a site that doesn't load is never recorded as a release
       obs.access.setTraps(robotsTraps(cfg.siteDir));
       await store.migrate(db);
-      app = next;
-      bffReady = bff.load();
+      noteDiskRelease();
+      unloadable = null;
+      follow(true); // a reload reads the live release again, changed or not
     },
     ready: () => bffReady,
+    // The release this gateway runs (src/releases.ts), and a check for a new live one now (tests).
+    serving: () => serving,
+    follow,
     edge,
     obs,
     alerts,
@@ -1421,6 +1530,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       clearInterval(sweepTimer);
       clearInterval(poll);
       clearInterval(refresh);
+      clearInterval(releaseTimer);
       return new Promise<void>((r) => server.close(() => r()));
     },
   };

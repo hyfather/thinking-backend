@@ -86,6 +86,11 @@ export class Bff {
     return this.routes.length;
   }
 
+  // Load bff.js from another directory from now on: a stored release (src/releases.ts).
+  use(dir: string): void {
+    this.file = path.join(dir, "bff.js");
+  }
+
   // (Re)load site/bff.js. A broken file leaves the previous routes in place.
   async load(): Promise<void> {
     if (!existsSync(this.file)) {

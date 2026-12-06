@@ -29,7 +29,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), and contextualizes usage analytics, server logs and complaints before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -104,6 +104,21 @@ deploy/hosted.sh</code></pre>
       <ol class="cats" id="support-cats"></ol>
     </figure>
     <p class="note" id="support-note"></p>
+  </section>
+
+  <section class="releases" id="releases" aria-labelledby="releases-h" hidden>
+    <div class="sec-h"><h2 class="label" id="releases-h">Releases</h2><span class="sub" id="releases-sub"></span></div>
+    <p class="releases-lede">This app is mostly instructions: <code>site/APP.md</code> is the agent's prompt, next to its routes, its models and a little code. A change of instructions can't be unit tested the way code can, so production is its first real test. Every release is kept, every run is tagged with the release it ran on, and when a new release is plainly worse for visitors than the one before it, the ops agent puts the old one back. One visitor can't make it do that: an attacker who wants yesterday's release back can make today's look broken, so the trouble has to come from several addresses.</p>
+    <dl class="stats" id="release-stats"></dl>
+    <figure>
+      <figcaption><span class="cap">How each release did</span><span class="sub">newest first</span></figcaption>
+      <div class="table-wrap"><table class="routes rels" id="release-table" aria-label="Releases and how each did"></table></div>
+    </figure>
+    <figure>
+      <figcaption><span class="cap">Changes</span><span class="sub">deploys and rollbacks, with the reason given</span></figcaption>
+      <ol class="ops" id="release-log"></ol>
+    </figure>
+    <p class="note" id="release-note"></p>
   </section>
 
   <nav class="ranges" aria-label="Time range">

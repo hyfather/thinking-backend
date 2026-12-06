@@ -219,6 +219,26 @@ CREATE TABLE IF NOT EXISTS tickets (
 CREATE INDEX IF NOT EXISTS tickets_at ON tickets(at);
 CREATE INDEX IF NOT EXISTS tickets_client ON tickets(client, at);
 CREATE INDEX IF NOT EXISTS tickets_about ON tickets(about_user, at);
+
+-- Releases (src/releases.ts): every version of what the backend loads from site/ (APP.md,
+-- app.json, models.json, bff.js), kept so the site can go back to one.
+CREATE TABLE IF NOT EXISTS releases (
+  id         TEXT PRIMARY KEY,           -- 12 hex digits of a SHA-256 over the four files
+  files      TEXT NOT NULL,              -- JSON {"APP.md": text | null, ...}
+  migrations TEXT NOT NULL,              -- JSON [migration id]: the schema it expects
+  label      TEXT NOT NULL DEFAULT '',   -- the git commit it was deployed from, when known
+  first_seen INTEGER NOT NULL
+);
+-- Which release is live, and every change of it: the newest row is live.
+CREATE TABLE IF NOT EXISTS release_log (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  at      INTEGER NOT NULL,
+  release TEXT NOT NULL,
+  prev    TEXT,                          -- the release it replaced
+  how     TEXT NOT NULL,                 -- deploy | rollback | rollforward
+  by      TEXT NOT NULL,                 -- disk (a deploy) | ops:<job id> | operator
+  reason  TEXT NOT NULL DEFAULT ''
+);
 `;
 
 export type DB = DatabaseSync;
@@ -287,6 +307,11 @@ function migrate(db: DB): void {
   // What turned a visitor away: agent (restrict_client) or canary (a canary token sent back,
   // src/decoy.ts). The support desk may lift the first kind on appeal, never the second.
   addColumn(db, "restrictions", "by", "TEXT NOT NULL DEFAULT ''");
+  // The release the job ran on (src/releases.ts): how a release is doing is read from these.
+  addColumn(db, "jobs", "release", "TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS jobs_release ON jobs(release, finished_at)");
+  // The HTTP status it answered with, so counting a release's 5xx needn't parse every response.
+  addColumn(db, "jobs", "status", "INTEGER");
   db.exec("UPDATE restrictions SET by = 'canary' WHERE by = '' AND reason LIKE 'sent back the canary%'");
 }
 

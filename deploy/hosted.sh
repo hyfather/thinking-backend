@@ -128,6 +128,9 @@ deploy_modal() {
   "${MODAL[@]}" secret create "$SECRET_NAME" --from-json "$json" --force > /dev/null || { rm -f "$json"; die "could not write the Modal Secret"; }
   rm -f "$json"
 
+  # The commit being deployed: each release carries it on /info (src/releases.ts). Goes up with site/.
+  git -C "$REPO" describe --always --dirty=+ > "$REPO/site/REVISION" 2>/dev/null || rm -f "$REPO/site/REVISION"
+
   say "Deploying the backend to Modal (the first time builds the image: a few minutes)"
   out="$(mktemp)"
   # recreate: the queue and the data are files in one container, so the old one

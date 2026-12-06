@@ -83,6 +83,9 @@ say "Deploying code to $APP_DIR"
 rsync -a --delete \
   --exclude node_modules --exclude .data --exclude .git \
   "$SRC_DIR/" "$APP_DIR/"
+# The commit being deployed: each release carries it on /info and in `ia releases` (src/releases.ts).
+# rev-parse only reads refs: as root it runs none of the checkout's hooks or fsmonitor.
+git -c safe.directory="$SRC_DIR" -C "$SRC_DIR" rev-parse --short HEAD > "$APP_DIR/REVISION" 2>/dev/null || rm -f "$APP_DIR/REVISION"
 (cd "$APP_DIR" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
 # Precompressed copies of the static frontend: nginx serves them with gzip_static, no CPU per request.
 find "$APP_DIR/site/public" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \) -size +512c \

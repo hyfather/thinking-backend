@@ -6,6 +6,7 @@ import type { AppConfig, Config } from "./config.ts";
 import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { newId } from "./queue.ts";
+import { MIN_FAILING, rollBack, scrub, SET_ASIDE, storedRelease } from "./releases.ts";
 import { StoreError, type Txn } from "./store.ts";
 import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
 import type { Trace } from "./trace.ts";
@@ -406,6 +407,33 @@ const raiseAlert: ToolDef = {
   },
 };
 
+// The essay's "roll back a deployment" (src/releases.ts). Ops only: it reads aggregates, never a
+// visitor's request. It takes no release: the platform picks the one before, and refuses a
+// rollback the evidence doesn't reach, so the worst a wrong call can do is put the site back on
+// the release that served before this one, which the owner then hears about.
+const rollbackRelease: ToolDef = {
+  name: "rollback_release",
+  description: `Put the site back on the release that served before the current one: its instructions (APP.md), routes, models and app code, never the database schema. For a release deployed in the last 24 hours that <releases> shows is plainly worse for visitors than the one before it. Both processes switch within about 2 seconds, the owner is told, and only the owner can put the newer release back. The platform picks the release and refuses when, with the ${SET_ASIDE} addresses that had the most trouble set aside, fewer than ${MIN_FAILING} others had failed runs or 5xx answers, or the others aren't clearly worse off than on the release before; also when the release before ran on another schema, is newer than this one, or no longer loads, and when this release is more than a day old or isn't a fresh deploy. The error says which.`,
+  shape: { reason: z.string().min(20).max(400).describe("What you saw, with numbers, without addresses: it is shown on the public status page") },
+  run: async (a, c) => {
+    if (c.job.kind !== "ops") return { error: "only the ops agent can roll back a release" };
+    const reason = scrub(a.reason);
+    const r = rollBack(c.db, { by: `ops:${c.job.id}`, reason, dirs: c.cfg });
+    if (!r.ok) return { error: `can't roll back: ${r.why}` };
+    const label = (id: string) => {
+      const l = storedRelease(c.db, id)?.label;
+      return l ? `${id} (${l})` : id;
+    };
+    void fileEscalation(c.db, c.cfg, c.app.name, {
+      severity: "high",
+      subject: `Rolled back: release ${r.from} -> ${r.to}`,
+      body: `The ops agent put the site back on release ${label(r.to)}, the one before ${label(r.from)}.\n\nIts reason: ${reason}\n\nThe newer release stays on disk; it goes live again when you deploy something new, or now with: sudo ia rollforward. Both, with their numbers: sudo ia releases.`,
+      job_id: c.job.id,
+    }).catch(() => {});
+    return { ok: true, from: r.from, to: r.to, note: "the gateway and the worker switch within about 2 seconds; the owner has been told" };
+  },
+};
+
 const unbanIpTool: ToolDef = {
   name: "unban_ip",
   description: "Lift the ban on one IP address.",
@@ -422,7 +450,7 @@ const ipBansTool: ToolDef = {
 
 export function toolsFor(kind: "http" | "ops", cfg: Config, app: AppConfig): ToolDef[] {
   if (kind === "ops") {
-    return [metricsTool, recentErrors, setKnobTool, raiseAlert, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
+    return [metricsTool, recentErrors, setKnobTool, raiseAlert, rollbackRelease, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
   }
   const t = [dbQuery, dbGet, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
   if (deskOn(app)) t.push(triageTicket, liftRestriction); // one process per profile: every route has them, the desk's runs can use them

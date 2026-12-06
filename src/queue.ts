@@ -62,25 +62,27 @@ export function enqueue<R>(db: DB, input: EnqueueInput, admit?: () => R | null):
   });
 }
 
-export function claim(db: DB, worker: string, leaseMs: number): JobRow | null {
+// `release`: what the claiming worker runs (src/releases.ts), recorded on the job.
+export function claim(db: DB, worker: string, leaseMs: number, release: string | null = null): JobRow | null {
   const now = Date.now();
   const row = db
     .prepare(
-      `UPDATE jobs SET state = 'running', worker = ?, lease_until = ?, started_at = ?, attempts = attempts + 1
+      `UPDATE jobs SET state = 'running', worker = ?, lease_until = ?, started_at = ?, attempts = attempts + 1, release = COALESCE(?, release)
        WHERE id = (SELECT id FROM jobs WHERE state = 'queued' ORDER BY priority, created_at LIMIT 1)
        RETURNING *`,
     )
-    .get(worker, now + leaseMs, now) as JobRow | undefined;
+    .get(worker, now + leaseMs, now, release) as JobRow | undefined;
   return row ?? null;
 }
 
 export function complete(db: DB, id: string, response: HttpResponse, stats: RunStats | null): void {
   db.prepare(
-    `UPDATE jobs SET state = 'done', response = ?, finished_at = ?, lease_until = NULL,
+    `UPDATE jobs SET state = 'done', response = ?, status = ?, finished_at = ?, lease_until = NULL,
        model = ?, warm = ?, turns = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, model_usage = ?, decoy = ?
      WHERE id = ?`,
   ).run(
     JSON.stringify(response),
+    response.status,
     Date.now(),
     stats?.model ?? null,
     stats ? (stats.warm ? 1 : 0) : null,
@@ -97,11 +99,12 @@ export function complete(db: DB, id: string, response: HttpResponse, stats: RunS
 
 export function fail(db: DB, id: string, error: string, response: HttpResponse, stats: RunStats | null = null): void {
   db.prepare(
-    `UPDATE jobs SET state = 'failed', error = ?, response = ?, finished_at = ?, lease_until = NULL,
+    `UPDATE jobs SET state = 'failed', error = ?, response = ?, status = ?, finished_at = ?, lease_until = NULL,
        model = ?, turns = ?, cost_usd = ?, model_usage = ? WHERE id = ?`,
   ).run(
     error,
     JSON.stringify(response),
+    response.status,
     Date.now(),
     stats?.model ?? null,
     stats?.turns ?? null,

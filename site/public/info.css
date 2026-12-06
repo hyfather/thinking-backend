@@ -298,6 +298,22 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .cats .n { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12.5px; }
 @media (max-width: 560px) { .cats li { grid-template-columns: minmax(0, 1fr) 30% 4ch; } }
 
+/* releases: what the site runs, how each release did, and the rollbacks with their reasons */
+.releases { padding: 36px 0 8px; border-top: 1px solid var(--border); }
+.releases-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
+.releases-lede code, #release-log code { font: 12.5px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+.releases .mono { font-family: var(--mono); }
+.releases .stats dd.mono .d { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.table-wrap { overflow-x: auto; }
+.rels { margin-top: 6px; }
+.rels tr.is-live td { background: var(--wash); }
+.rels td.bad { color: var(--critical); font-weight: 600; }
+.rels .when-cell { white-space: nowrap; color: var(--text-secondary); font: 12.5px var(--mono); }
+.rels .from { margin-left: 8px; color: var(--text-secondary); font: 12px var(--mono); }
+.live-tag { margin-left: 8px; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--good); }
+#release-log q.why { display: block; margin-top: 4px; color: var(--text-secondary); font-style: italic; quotes: "\201C" "\201D"; }
+@media (max-width: 560px) { .rels th, .rels td { padding-right: 10px; } }
+
 /* a link to /info#budget or #alert lands below the sticky bar, not under it */
 main section[id] { scroll-margin-top: 64px; }
 
