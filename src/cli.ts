@@ -5,6 +5,7 @@ import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
 import { AppStore } from "./store.ts";
+import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
 
 // Operator CLI: `npm run ia -- <command>` (on EC2: `sudo ia <command>`).
 
@@ -14,9 +15,49 @@ const out = (v: unknown) => console.log(typeof v === "string" ? v : JSON.stringi
 const table = (rows: Record<string, unknown>[]) => (rows.length ? console.table(rows) : console.log("(none)"));
 
 switch (cmd) {
-  case "status":
-    out({ knobs: getKnobs(db, knobDefaults(config)), ...metrics(db, Number(args[0] ?? 300)) });
+  case "status": {
+    const a = readAssessment(db);
+    out({ alert: { level: a.level, since: new Date(a.since).toISOString(), source: a.source, why: publicWhy(a) }, knobs: getKnobs(db, knobDefaults(config)), ...metrics(db, Number(args[0] ?? 300)) });
     break;
+  }
+
+  case "alert": {
+    // ia alert                       where the level is and why
+    // ia alert <level> [minutes]     hold it there (up or down), default 30 minutes
+    // ia alert auto                  let the signals decide again (ends holds)
+    const [what, mins] = args;
+    if (what === "auto") {
+      writeHold(db, "pin", null);
+      writeHold(db, "floor", null);
+      event(db, "warn", "alert.hold", { level: null, by: "operator" });
+      out("holds cleared: the level follows the signals again (the gateway picks this up within 2 s)");
+    } else if (what !== undefined) {
+      const minutes = Number(mins ?? 30);
+      if (!isLevel(what) || !(minutes > 0 && minutes <= 24 * 60)) {
+        out("usage: alert [calm|elevated|attack [minutes, default 30, max 1440]] | alert auto");
+        process.exit(1);
+      }
+      writeHold(db, "pin", { level: what, until: Date.now() + minutes * 60_000, by: "operator", reason: args.slice(2).join(" ") || "held by the operator" });
+      event(db, "warn", "alert.hold", { level: what, minutes, by: "operator" });
+      out(`holding the alert level at ${what} for ${minutes} min (the gateway picks this up within 2 s; \`ia alert auto\` ends it)`);
+    } else {
+      const a = readAssessment(db);
+      const iso = (t: number | null | undefined) => (t ? new Date(t).toISOString() : null);
+      out({
+        level: a.level,
+        since: iso(a.since),
+        source: a.source,
+        why: publicWhy(a),
+        signals_now: a.now,
+        signals_last_5_min: a.signals,
+        steps_down_at: iso(a.steps_down_at),
+        operator_hold: readHold(db, "pin"),
+        ops_agent_floor: readHold(db, "floor"),
+        published: iso(a.at),
+      });
+    }
+    break;
+  }
 
   case "jobs":
     table(
@@ -192,7 +233,10 @@ switch (cmd) {
 
   default:
     out(`commands:
-  status [window_s]        metrics, knobs, worker heartbeat
+  status [window_s]        metrics, knobs, worker heartbeat, alert level
+  alert                    the alert level, why, and what the signals say now
+  alert <level> [min]      hold it at calm, elevated or attack (default 30 min)
+  alert auto               end the holds: the signals decide again
   jobs [n]                 recent jobs
   job <id>                 one job with request and response
   models                   effective models per job kind (site/app.json + site/models.json)

@@ -5,7 +5,7 @@ import path from "node:path";
 import { readSession, redactBody } from "./auth.ts";
 import { Bff, type Forward } from "./bff.ts";
 import { cacheGet, cacheKey, cachePut } from "./cache.ts";
-import { type AppConfig, type Config, config, loadApp, matchRoute } from "./config.ts";
+import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute } from "./config.ts";
 import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
@@ -16,6 +16,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { AppStore } from "./store.ts";
+import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, WINDOW_MS } from "./threat.ts";
 import { preview, type TraceStep } from "./trace.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
@@ -92,6 +93,18 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   obs.routeLabel = (m, p) => matchRoute(app, m === "HEAD" ? "GET" : m, p)?.match ?? "(no route)";
   obs.start();
 
+  // The alert level (src/threat.ts): scored here, where every request is seen, every 2 s.
+  const alerts = new AlertMonitor(db, (now) => obs.access.siteSignals(WINDOW_MS, now));
+  const assess = () => {
+    try {
+      alerts.assess();
+    } catch (e) {
+      log.warn("alert.assess_failed", { error: (e as Error).message });
+    }
+  };
+  assess();
+  const alertTimer = setInterval(assess, ASSESS_MS);
+
   // Visitors the agent restricted (restrict_client), refreshed every second.
   let restricted = new Map<string, number>();
   const loadRestrictions = () => {
@@ -152,6 +165,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       handlers: handlerRows,
       edge_routes: edgeRoutes,
       restrictions,
+      alert: { ...alerts.current, why_text: publicWhy(alerts.current) },
       database: store.stats(),
       analytics: obs.storageStats(),
     };
@@ -274,6 +288,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         warm: j.warm === null ? null : !!j.warm,
         attempts: j.attempts,
         status: (j.status ?? null) as number | null,
+        level: j.level ?? "calm",
       } as Record<string, unknown>,
     };
   }
@@ -283,7 +298,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const total = (db.prepare(`SELECT COUNT(*) AS n FROM jobs ${where}`).get(...args) as { n: number }).n;
     const rows = db
       .prepare(
-        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace,
+        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace, level,
                 json_extract(response, '$.status') AS status
          FROM jobs ${where} ORDER BY created_at DESC LIMIT ?`,
       )
@@ -416,11 +431,16 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const hb = db.prepare("SELECT at, data FROM heartbeats WHERE name = 'worker'").get() as { at: number; data: string } | undefined;
     const w = hb ? (JSON.parse(hb.data) as { started?: number; engine?: string; knobs?: { concurrency?: number }; completed?: number; failed?: number }) : null;
     const events = (db
-      .prepare("SELECT at, level, kind, data FROM events WHERE kind IN ('ops.check','knob.changed','handler.proposed','handler.shadow','handler.active','edge.unsynced') ORDER BY id DESC LIMIT 15")
+      .prepare("SELECT at, level, kind, data FROM events WHERE kind IN ('ops.check','knob.changed','handler.proposed','handler.shadow','handler.active','edge.unsynced','alert.level') ORDER BY id DESC LIMIT 15")
       .all() as { at: number; level: string; kind: string; data: string }[]).map((e) => {
       const d = JSON.parse(e.data);
-      // ops summaries are about metrics, written by the ops agent; knob changes are numbers
-      const pub = e.kind === "ops.check" ? { healthy: d.healthy, summary: String(d.summary ?? "").slice(0, 300), actions: (d.actions ?? []).slice(0, 5) } : e.kind === "knob.changed" ? { name: d.name, from: d.from, to: d.to, reason: String(d.reason ?? "").slice(0, 200) } : {};
+      // ops summaries are about metrics, written by the ops agent; knob changes are numbers;
+      // alert level changes carry counts only (a hold's free-text reason stays private)
+      const pub =
+        e.kind === "ops.check" ? { healthy: d.healthy, summary: String(d.summary ?? "").slice(0, 300), actions: (d.actions ?? []).slice(0, 5) }
+        : e.kind === "knob.changed" ? { name: d.name, from: d.from, to: d.to, reason: String(d.reason ?? "").slice(0, 200) }
+        : e.kind === "alert.level" ? alertChange(d)
+        : {};
       return { at: e.at, level: e.level, kind: e.kind, data: pub };
     });
     const count = (sql: string, ...a: (string | number)[]) => (db.prepare(sql).get(...a) as { n: number }).n;
@@ -437,6 +457,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       restricted_now: count("SELECT COUNT(*) AS n FROM restrictions WHERE until > ?", Date.now()),
       escalations_24h: count("SELECT COUNT(*) AS n FROM escalations WHERE at > ?", Date.now() - 86_400_000),
       handlers_active: count("SELECT COUNT(*) AS n FROM handlers WHERE state = 'active'"),
+      alert: { level: alerts.current.level, since: alerts.current.since, source: alerts.current.source },
       jobs_24h: count("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'http' AND created_at > ?", Date.now() - 86_400_000),
       database: (() => {
         const st = store.stats();
@@ -449,6 +470,53 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         return t ? { at: t.at, ...JSON.parse(t.data) } : null;
       })(),
       events,
+    };
+  }
+
+  // ---- /_ia/info/alert: the alert level, public. Counts and settings only, never who. ----
+  const alertChange = (d: Record<string, unknown>) => ({
+    from: d.from,
+    to: d.to,
+    source: d.source,
+    why: Array.isArray(d.why) ? d.why.slice(0, 4).map((w) => String(w).slice(0, 160)) : [],
+  });
+  // Every open quiz page asks for this: built once per assessment (and at most once a
+  // second), whatever the CDN in front does.
+  let alertMemo: { at: number; of: object; v: ReturnType<typeof buildAlertInfo> } | null = null;
+  function alertInfo() {
+    if (!alertMemo || alertMemo.of !== alerts.current || Date.now() - alertMemo.at > 1000) alertMemo = { at: Date.now(), of: alerts.current, v: buildAlertInfo() };
+    return alertMemo.v;
+  }
+  function buildAlertInfo() {
+    const a = alerts.current;
+    const now = Date.now();
+    const changes = (db.prepare("SELECT at, data FROM events WHERE kind = 'alert.level' ORDER BY id DESC LIMIT 12").all() as { at: number; data: string }[]).map((e) => ({
+      at: e.at,
+      ...alertChange(JSON.parse(e.data)),
+    }));
+    const runs = Object.fromEntries(
+      (db.prepare("SELECT COALESCE(level, 'calm') AS level, COUNT(*) AS n FROM jobs WHERE finished_at > ? AND kind = 'http' GROUP BY 1").all(now - 3600_000) as { level: string; n: number }[]).map((r) => [r.level, r.n]),
+    );
+    const hold = a.source === "operator" ? a.pin : a.source === "ops" ? a.floor : null;
+    return {
+      now,
+      enabled: !!app.levels && Object.keys(app.levels).length > 0,
+      level: a.level,
+      since: a.since,
+      source: a.source,
+      signals_now: a.now,
+      why: publicWhy(a),
+      signals: a.signals,
+      window_s: a.window_s,
+      thresholds: RULES.map((r) => ({ key: r.key, elevated: r.elevated, attack: r.attack })),
+      steps_down_at: a.source === "signals" ? a.steps_down_at : null,
+      held_until: hold?.until ?? null,
+      ladder: LEVELS.map((l) => {
+        const m = levelSettings(app, null, l);
+        return { level: l, model: m.model, effort: m.effort, advisor_model: m.advisor_model, ops_every_s: opsEvery(l, cfg.opsIntervalS, app.levels) };
+      }),
+      runs_1h: runs,
+      changes,
     };
   }
 
@@ -481,6 +549,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else send(res, errorResponse(404, "No such run"), head);
     }
     else if (p === "/_ia/info/overview") json(infoOverview(), 5);
+    else if (p === "/_ia/info/alert") json(alertInfo(), 2);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -1062,17 +1131,21 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       if (depth(db).queued >= cfg.maxQueue) return reject(503, "We're very busy. Please try again shortly.", "5");
       if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return reject(429, "Too many requests in progress. Wait for one to finish.", "2");
     }
+    // Recent access patterns from nginx + the agent's own record for this visitor: trusted
+    // context for spotting abuse (src/access.ts), kept apart from the request. The alert
+    // level it runs at is the site's, one higher if this visitor's own traffic looks wrong.
+    const access = obs.access.context(db, client, null);
+    const alert = forRequest(alerts.current, access);
     const { id, reused } = enqueue(db, {
       kind: "http",
       priority: route?.priority ?? 5,
       client,
       route: route?.match ?? `${method} ${url.pathname}`,
-      // Recent access patterns from nginx + the agent's own record for this visitor:
-      // trusted context for spotting abuse (src/access.ts). Kept apart from the request.
-      request: { ...nreq, access: obs.access.context(db, client, null) },
+      request: { ...nreq, access: { ...access, alert: alert.context } },
       coalesceKey,
       idemKey,
       sealed,
+      level: alert.level,
     });
     // A retried write (same idempotency key) is the same action, not a new one.
     if (!(session && reused && db.prepare("SELECT 1 FROM activity WHERE session = ? AND job_id = ?").get(session, id))) {
@@ -1120,9 +1193,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     ready: () => bffReady,
     edge,
     obs,
+    alerts,
     close() {
       edge.stop();
       obs.stop();
+      clearInterval(alertTimer);
       clearInterval(restrictTimer);
       clearInterval(poll);
       clearInterval(refresh);

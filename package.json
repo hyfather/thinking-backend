@@ -14,6 +14,7 @@
     "serve": "node --disable-warning=ExperimentalWarning src/serve.ts",
     "ia": "node --disable-warning=ExperimentalWarning src/cli.ts",
     "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "loadtest": "node --disable-warning=ExperimentalWarning scripts/loadtest.ts",
     "attacktest": "node --disable-warning=ExperimentalWarning scripts/attacktest.ts"
   },

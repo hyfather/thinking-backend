@@ -14,6 +14,7 @@ const WINDOW_MS = 15 * 60_000;
 const MAX_EVENTS = 300; // per client
 const MAX_CLIENTS = 20_000;
 const MAX_IPS = 20_000;
+const MAX_NOTABLE = 200_000; // site-wide events kept for the alert level (src/threat.ts)
 
 // Paths automated scanners probe for; never legitimate on this kind of app.
 const PROBE = /(^|\/)(\.env|\.git|\.aws|\.ssh|wp-(admin|login|content|includes)|xmlrpc\.php|phpmyadmin|cgi-bin|actuator|server-status|etc\/passwd|boaform|vendor\/phpunit|HNAP1)|\.(php|asp|aspx|jsp|cgi)$|\.\.\//i;
@@ -43,6 +44,7 @@ export interface AccessContext {
     rate_limited: number;
     blocked: number;
     not_found: number;
+    login_failures: number;
     writes: number;
     edge_hits: number;
     distinct_paths: number;
@@ -62,6 +64,9 @@ export class AccessTracker {
   private ips = new Map<string, { clients: Set<string>; ev: number[] }>();
   private ids = new Map<string, string>(); // "ip|ua" -> client id (memo)
   private site: { t: number; client: string; limited: boolean }[] = [];
+  // Requests that say something about an attack, site-wide: scanner probes, guessed API
+  // paths, rate-limit refusals, failed logins. Counted by siteSignals() for src/threat.ts.
+  private notable: { t: number; k: "probe" | "api404" | "limited" | "login"; ip: string }[] = [];
 
   constructor(salt: string) {
     this.salt = salt;
@@ -106,6 +111,40 @@ export class AccessTracker {
 
     this.site.push({ t, client: id, limited });
     if (this.site.length > 200_000) this.site.splice(0, this.site.length - 200_000);
+
+    const k = PROBE.test(path) ? "probe"
+      : limited || status === 429 ? "limited"
+      : status === 401 && method === "POST" && path === "/api/login" ? "login"
+      : status === 404 && path.startsWith("/api/") ? "api404"
+      : null;
+    if (k) {
+      this.notable.push({ t, k, ip: ipk });
+      if (this.notable.length > MAX_NOTABLE) this.notable.splice(0, this.notable.length - Math.floor(MAX_NOTABLE * 0.9));
+    }
+  }
+
+  // Site-wide counts over the last `windowMs`, for the alert level. Counted by address, not
+  // by browser, so changing the user agent neither multiplies nor splits an attacker. Failed
+  // logins count only from addresses with 3 or more (a guesser, not someone who mistyped)
+  // and missing API paths only from addresses with 5 or more (an enumeration, not one link
+  // to something deleted).
+  siteSignals(windowMs: number, now = Date.now()): { probes: number; probers: number; api_404: number; rate_limited: number; login_failures: number } {
+    const from = now - windowMs;
+    const out = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0 };
+    const probers = new Set<string>();
+    const fails = new Map<string, number>();
+    const missing = new Map<string, number>();
+    for (const e of this.notable) {
+      if (e.t < from || e.t > now) continue;
+      if (e.k === "probe") out.probes++, probers.add(e.ip);
+      else if (e.k === "api404") missing.set(e.ip, (missing.get(e.ip) ?? 0) + 1);
+      else if (e.k === "limited") out.rate_limited++;
+      else fails.set(e.ip, (fails.get(e.ip) ?? 0) + 1);
+    }
+    out.probers = probers.size;
+    for (const n of fails.values()) if (n >= 3) out.login_failures += n;
+    for (const n of missing.values()) if (n >= 5) out.api_404 += n;
+    return out;
   }
 
   sweep(): void {
@@ -122,6 +161,9 @@ export class AccessTracker {
     let i = 0;
     while (i < this.site.length && this.site[i].t < siteCut) i++;
     if (i) this.site.splice(0, i);
+    let j = 0;
+    while (j < this.notable.length && this.notable[j].t < cutoff) j++;
+    if (j) this.notable.splice(0, j);
   }
 
   context(db: DB, client: string, restrictedUntil: number | null): AccessContext {
@@ -135,13 +177,14 @@ export class AccessTracker {
       const status = { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 };
       const routes = new Map<string, number>();
       const probes = new Set<string>();
-      let limited = 0, blocked = 0, nf = 0, writes = 0, edge = 0, lastMin = 0;
+      let limited = 0, blocked = 0, nf = 0, writes = 0, edge = 0, lastMin = 0, loginFail = 0;
       for (const e of ev) {
         status[e.s >= 500 ? "5xx" : e.s >= 400 ? "4xx" : e.s >= 300 ? "3xx" : "2xx"]++;
         routes.set(e.route, (routes.get(e.route) ?? 0) + 1);
         if (e.limited) limited++;
         if (e.s === 403) blocked++;
         if (e.s === 404) nf++;
+        if (e.s === 401 && e.route === "POST /api/login") loginFail++;
         if (!e.route.startsWith("GET ") && !e.route.startsWith("HEAD ")) writes++;
         if (e.edge) edge++;
         if (e.t >= now - 60_000) lastMin++;
@@ -156,6 +199,7 @@ export class AccessTracker {
         rate_limited: limited,
         blocked,
         not_found: nf,
+        login_failures: loginFail,
         writes,
         edge_hits: edge,
         distinct_paths: routes.size,

@@ -205,7 +205,13 @@
     let cls = "good", text = "All systems normal";
     const recent = state.points.slice(-60);
     const err = recent.reduce((a, p) => a + p.status["5xx"], 0);
+    const al = o?.alert;
     if (last?.proc && !last.proc.wk_alive) (cls = "crit"), (text = "Agent worker is down");
+    else if (al && al.level !== "calm") {
+      // src/threat.ts: every request runs on the level's model until it calms down
+      const why = al.source === "operator" ? "held by you (ia alert auto ends it)" : (al.why_text ?? []).join(", ");
+      (cls = al.level === "attack" ? "crit" : "warn"), (text = `Alert level ${al.level === "attack" ? "attack" : "elevated"}${why ? ": " + why : ""}`);
+    }
     else if (o && o.edge.enabled && !o.edge.synced) (cls = "warn"), (text = "Edge cache not in sync: using short TTLs");
     else if (err > 0) (cls = "warn"), (text = `${err} server errors in the last minute`);
     else if (last?.queue && last.queue.queued > 0 && last.queue.running >= last.queue.concurrency) (cls = "warn"), (text = "Agent pool saturated: requests are queueing");
