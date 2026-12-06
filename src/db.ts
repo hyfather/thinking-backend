@@ -82,6 +82,25 @@ CREATE TABLE IF NOT EXISTS knobs (
   updated_by TEXT NOT NULL
 );
 
+-- The models the owner picked on /admin (src/admin.ts): one row, over site/models.json.
+CREATE TABLE IF NOT EXISTS model_config (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  picks      TEXT NOT NULL,                -- {"default": "openai/gpt-5", ...}; a slot left out runs the file's model
+  version    INTEGER NOT NULL,             -- goes up with every change: both processes follow it
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_changes (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  at      INTEGER NOT NULL,
+  by      TEXT NOT NULL,                   -- admin:<job> | operator
+  job_id  TEXT,
+  before  TEXT NOT NULL,                   -- picks before
+  after   TEXT NOT NULL,                   -- picks after
+  note    TEXT NOT NULL DEFAULT '',        -- the agent's one line about why
+  probes  TEXT NOT NULL DEFAULT '[]'       -- each new model's trial run before it went live
+);
+
 CREATE TABLE IF NOT EXISTS handlers (
   id              TEXT PRIMARY KEY,
   route           TEXT NOT NULL,           -- "GET /api/entries"

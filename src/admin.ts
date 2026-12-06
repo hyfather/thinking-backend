@@ -1,0 +1,359 @@
+import { z } from "zod";
+import { type Catalog, type CatalogModel, type GatewayConfig, routeModel } from "./aigateway.ts";
+import type { AppConfig } from "./config.ts";
+import { type DB, event, tx } from "./db.ts";
+import type { Profile } from "./engine/types.ts";
+import type { ToolDef } from "./tools.ts";
+
+// The owner's hand on which model runs the loop.
+//
+// site/models.json says which model answers at each alert level, and it ships with a release.
+// This is the same choice made at runtime, from a page (/admin): four slots, each either the
+// file's model or one the owner picked, kept in the platform's database and followed by both
+// processes within two seconds. With a Vercel AI Gateway key (src/aigateway.ts) a pick can be
+// any model in the gateway's catalog, whoever makes it.
+//
+// The change itself is a request like any other: it goes in the queue and a model reads it. The
+// owner can click four ids or write "put calm traffic on the cheapest OpenAI model that can call
+// tools"; either way the model works out what is meant, looks the ids up, and makes the change
+// with a tool. A route in site/app.json with "admin": true is that request's route (the quiz:
+// POST /api/control/models; not under /api/admin, which robots.txt lists as a place to stay out
+// of and decoys hand out fake tokens for: a decoy's "admin token" tried here trips its canary).
+//
+// What the platform guarantees, whatever the model reading the request does:
+//   - only a request carrying the owner's key (IA_ADMIN_TOKEN) is ever queued on an admin route:
+//     the gateway checks it before anything else, and the key never reaches a model
+//   - that run gets two tools, list_models and set_models, and nothing else: no database, no
+//     visitors, no knobs. The request agents that read the internet's traffic never have either
+//   - it runs on the ops model site/models.json names, never on a pick: an owner who picked a
+//     model that can't do the job can still pick another
+//   - a new model is tried before it goes live: one real run through the same engine that must
+//     call a tool and return a structured answer. One that can't is refused
+//   - a pick the process can't reach (a gateway model with no gateway key), one the catalog
+//     doesn't have, or one that can't call tools is refused
+//   - nothing changes unless the run answers below 400; every change is kept, with who and why
+//   - `ia models reset` puts everything back on the file's models, with no model involved
+
+export const SLOTS = ["default", "elevated", "attack", "ops"] as const;
+export type Slot = (typeof SLOTS)[number];
+export type Picks = Partial<Record<Slot, string>>;
+export const SLOT_HELP: Record<Slot, string> = {
+  default: "every request while the site is calm",
+  elevated: "every request while the alert level is elevated",
+  attack: "every request while the site is under attack, and requests a smaller model handed up",
+  ops: "the operations agent that watches the metrics",
+};
+
+const MODEL_ID = /^[\w.:@/\[\]-]{3,200}$/;
+
+export const adminOn = (app: AppConfig): boolean => app.routes.some((r) => r.admin === true);
+export const isAdminRoute = (app: AppConfig, match: string | null | undefined): boolean => !!match && app.routes.some((r) => r.match === match && r.admin === true);
+
+// ---------- what is stored ----------
+
+export interface Stored {
+  version: number;
+  picks: Picks;
+  updated_at: number | null;
+  updated_by: string | null;
+}
+
+function cleanPicks(v: unknown): Picks {
+  const out: Picks = {};
+  if (!v || typeof v !== "object") return out;
+  for (const s of SLOTS) {
+    const m = (v as Record<string, unknown>)[s];
+    if (typeof m === "string" && MODEL_ID.test(m)) out[s] = m;
+  }
+  return out;
+}
+
+export function readPicks(db: DB): Stored {
+  const r = db.prepare("SELECT picks, version, updated_at, updated_by FROM model_config WHERE id = 1").get() as { picks: string; version: number; updated_at: number; updated_by: string } | undefined;
+  if (!r) return { version: 0, picks: {}, updated_at: null, updated_by: null };
+  let picks: Picks = {};
+  try {
+    picks = cleanPicks(JSON.parse(r.picks));
+  } catch {
+    /* unreadable: the file's models */
+  }
+  return { version: r.version, picks, updated_at: r.updated_at, updated_by: r.updated_by };
+}
+
+export const picksVersion = (db: DB): number => (db.prepare("SELECT version FROM model_config WHERE id = 1").get() as { version: number } | undefined)?.version ?? 0;
+
+export interface ProbeResult {
+  model: string;
+  ok: boolean;
+  ms: number;
+  usd: number;
+  error?: string;
+}
+
+export function writePicks(db: DB, picks: Picks, o: { by: string; job_id?: string | null; note?: string; probes?: ProbeResult[] }): Stored {
+  const next = cleanPicks(picks);
+  return tx(db, () => {
+    const before = readPicks(db);
+    const now = Date.now();
+    db.prepare(
+      "INSERT INTO model_config (id, picks, version, updated_at, updated_by) VALUES (1, ?, 1, ?, ?) ON CONFLICT(id) DO UPDATE SET picks = excluded.picks, version = model_config.version + 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+    ).run(JSON.stringify(next), now, o.by);
+    db.prepare("INSERT INTO model_changes (at, by, job_id, before, after, note, probes) VALUES (?, ?, ?, ?, ?, ?, ?)").run(now, o.by, o.job_id ?? null, JSON.stringify(before.picks), JSON.stringify(next), (o.note ?? "").slice(0, 300), JSON.stringify(o.probes ?? []));
+    event(db, "warn", "models.changed", { by: o.by, from: before.picks, to: next, ...(o.note ? { note: o.note.slice(0, 300) } : {}) });
+    return readPicks(db);
+  });
+}
+
+export function changes(db: DB, limit = 10) {
+  const rows = db.prepare("SELECT at, by, job_id, before, after, note, probes FROM model_changes ORDER BY id DESC LIMIT ?").all(limit) as { at: number; by: string; job_id: string | null; before: string; after: string; note: string; probes: string }[];
+  const j = (s: string, d: unknown) => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return d;
+    }
+  };
+  return rows.map((r) => ({ at: new Date(r.at).toISOString(), by: r.by.startsWith("admin:") ? "admin" : r.by, job: r.job_id, before: j(r.before, {}) as Picks, after: j(r.after, {}) as Picks, note: r.note, probes: j(r.probes, []) as ProbeResult[] }));
+}
+
+// ---------- the picks over a release's settings ----------
+
+// The app as it runs: the release's settings (site/models.json) with the owner's picks on top.
+// A fallback that would equal the model it stands behind is dropped (Claude Code refuses that).
+export function applyPicks(base: AppConfig, picks: Picks): AppConfig {
+  if (!SLOTS.some((s) => picks[s])) return base;
+  const app = structuredClone(base);
+  if (picks.default) {
+    app.model = picks.default;
+    if (app.fallback_model === app.model) app.fallback_model = null;
+  }
+  if (picks.ops) {
+    app.ops_model = picks.ops;
+    if (app.ops_fallback_model === app.ops_model) app.ops_fallback_model = null;
+  }
+  for (const l of ["elevated", "attack"] as const) {
+    const m = picks[l];
+    if (!m) continue;
+    app.levels ??= {};
+    const blk = { ...(app.levels[l] ?? {}), model: m };
+    if (blk.fallback_model === m) blk.fallback_model = null;
+    app.levels[l] = blk;
+  }
+  return app;
+}
+
+// What a slot runs in the file: a level the file doesn't set up runs the calm model.
+export function fileModel(base: AppConfig, slot: Slot): string {
+  if (slot === "ops") return base.ops_model;
+  if (slot === "default") return base.model;
+  return base.levels?.[slot]?.model ?? base.model;
+}
+
+export interface SlotView {
+  slot: Slot;
+  runs: string; // what it is for
+  model: string;
+  set_by: "admin" | "file";
+  file_model: string; // what site/models.json says
+  via: "anthropic" | "vercel-ai-gateway" | "unreachable";
+  sent_as: string; // the id the engine sends
+  problem?: string;
+}
+
+export function slotViews(base: AppConfig, picks: Picks, cfg: GatewayConfig): SlotView[] {
+  return SLOTS.map((slot) => {
+    const model = picks[slot] ?? fileModel(base, slot);
+    const r = routeModel(cfg, model);
+    return {
+      slot,
+      runs: SLOT_HELP[slot],
+      model,
+      set_by: picks[slot] ? "admin" : "file",
+      file_model: fileModel(base, slot),
+      via: r.via === "gateway" ? "vercel-ai-gateway" : r.via === "direct" ? "anthropic" : "unreachable",
+      sent_as: r.model,
+      ...(r.via === "none" ? { problem: r.why } : {}),
+    };
+  });
+}
+
+// ---------- may this model be picked ----------
+
+const near = (list: CatalogModel[], id: string): string[] => {
+  const words = id.toLowerCase().split(/[/.\-_:]+/).filter((w) => w.length > 2);
+  return list
+    .map((m) => ({ id: m.id, n: words.filter((w) => m.id.toLowerCase().includes(w)).length + (m.tools ? 0.5 : 0) }))
+    .filter((x) => x.n >= 1)
+    .sort((a, b) => b.n - a.n || a.id.localeCompare(b.id))
+    .slice(0, 5)
+    .map((x) => x.id);
+};
+
+// Why a model can't be picked, before it is tried; null when nothing rules it out. `list`: the
+// gateway's catalog when this process has it.
+export function pickProblem(cfg: GatewayConfig, list: CatalogModel[] | null, model: string): string | null {
+  if (!MODEL_ID.test(model)) return `"${model.slice(0, 60)}" is not a model id`;
+  const r = routeModel(cfg, model);
+  if (r.via === "none") return r.why;
+  if (r.via !== "gateway" || !list) return null;
+  const m = list.find((x) => x.id === r.model);
+  if (!m) {
+    const like = near(list, r.model);
+    return `the AI Gateway has no model "${r.model}"${like.length ? ` (close: ${like.join(", ")})` : ""}`;
+  }
+  if (!m.tools) return `${m.id} can't call tools, and the loop is its tools`;
+  return null;
+}
+
+// ---------- what the model reading the admin request is shown: <admin_context> ----------
+
+export function adminContext(base: AppConfig, stored: Stored, cfg: GatewayConfig & { engine: string }, catalog: Catalog, list: CatalogModel[] | null) {
+  return {
+    slots: slotViews(base, stored.picks, cfg).map(({ runs, ...s }) => ({ ...s, runs })),
+    last_changed: stored.updated_at ? new Date(stored.updated_at).toISOString() : null,
+    ai_gateway: {
+      key_configured: !!cfg.aiGatewayKey,
+      catalog_models: list ? list.length : null,
+      ...(catalog.error && !list ? { catalog_error: catalog.error } : {}),
+    },
+    anthropic_credentials: cfg.directCredentials,
+    engine: cfg.engine,
+  };
+}
+
+// ---------- the run ----------
+
+export interface AdminRun {
+  // What set_models staged: the whole set of picks after the change. Applied when the run answers
+  // below 400.
+  change?: { picks: Picks; note: string; probes: ProbeResult[] };
+  current: Picks;
+  usd: number; // what the trial runs cost: charged with the run
+  probe: (model: string) => Promise<ProbeResult>;
+  catalog: Catalog;
+  base: AppConfig;
+}
+
+const adminOnly = (c: { admin?: AdminRun }) => (c.admin ? null : { error: "only on the admin route" });
+
+const round = (n: number | null) => (n === null ? null : Math.round(n * 1000) / 1000);
+
+const listModels: ToolDef = {
+  name: "list_models",
+  description:
+    "Search the Vercel AI Gateway's catalog of language models: ids, who makes them, whether they can call tools (the loop needs that), context size, and price in US dollars per million tokens. `query` matches any part of an id or name (\"gpt-5\", \"gemini\", \"claude-haiku\"), `creator` the part before the slash (openai, google, anthropic, xai, zai...). Sorted by id, or cheapest first with sort: \"price\". Use it to find the exact id before set_models; never guess one.",
+  shape: {
+    query: z.string().max(80).optional(),
+    creator: z.string().max(40).optional(),
+    tools_only: z.boolean().optional().describe("Default true: only models that can call tools"),
+    sort: z.enum(["id", "price"]).optional(),
+    limit: z.number().int().min(1).max(100).optional().describe("Default 40"),
+  },
+  run: async (a, c) => {
+    const no = adminOnly(c);
+    if (no) return no;
+    const cat = c.admin!.catalog;
+    if (!cat.on) return { error: "AI_GATEWAY_API_KEY is not set on this backend, so no gateway model can run. Plain Claude ids (claude-haiku-5-5) still can." };
+    const list = await cat.list();
+    if (!list) return { error: `the catalog can't be read right now: ${cat.error ?? "no answer"}` };
+    const q = (a.query ?? "").toLowerCase();
+    const who = (a.creator ?? "").toLowerCase();
+    let found = list.filter((m) => (a.tools_only === false || m.tools) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)) && (!who || m.creator.toLowerCase() === who || m.id.toLowerCase().startsWith(`${who}/`)));
+    if (a.sort === "price") found = [...found].sort((x, y) => (x.usd_in ?? Infinity) + (x.usd_out ?? Infinity) - ((y.usd_in ?? Infinity) + (y.usd_out ?? Infinity)));
+    const limit = a.limit ?? 40;
+    return {
+      matched: found.length,
+      models: found.slice(0, limit).map((m) => ({ id: m.id, name: m.name, tools: m.tools, context: m.context, usd_per_million_in: round(m.usd_in), usd_per_million_out: round(m.usd_out) })),
+      ...(found.length > limit ? { note: `showing ${limit}; narrow the query for the rest` } : {}),
+    };
+  },
+};
+
+const pick = z.union([z.string().min(3).max(200), z.null()]).optional();
+
+const setModels: ToolDef = {
+  name: "set_models",
+  description:
+    "Change which model runs the loop. Each slot takes a model id, or null to go back to what site/models.json says; a slot you leave out stays as it is. Ids: a Vercel AI Gateway id as list_models gives it (openai/gpt-5, anthropic/claude-haiku-5.5), or a plain Claude id (claude-haiku-5-5). Before anything changes the platform tries every model that is new: one real run that has to call a tool and return a structured answer, a few seconds each. If any pick is refused or fails its trial, nothing changes and the error says which and why. The change goes live when you answer with a status below 400, within about two seconds.",
+  shape: {
+    default: pick.describe(SLOT_HELP.default),
+    elevated: pick.describe(SLOT_HELP.elevated),
+    attack: pick.describe(SLOT_HELP.attack),
+    ops: pick.describe(SLOT_HELP.ops),
+    note: z.string().min(3).max(300).describe("One factual line for the change log: what was asked for"),
+  },
+  run: async (a, c) => {
+    const no = adminOnly(c);
+    if (no) return no;
+    const run = c.admin!;
+    const next: Picks = { ...(run.change?.picks ?? run.current) };
+    const asked: Slot[] = [];
+    for (const s of SLOTS) {
+      const v = a[s] as string | null | undefined;
+      if (v === undefined) continue;
+      asked.push(s);
+      if (v === null || v === fileModel(run.base, s)) delete next[s];
+      else next[s] = v.trim();
+    }
+    if (!asked.length) return { error: `name at least one slot: ${SLOTS.join(", ")}` };
+    const list = run.catalog.on ? await run.catalog.list() : null;
+    const problems: string[] = [];
+    for (const s of asked) {
+      const m = next[s];
+      const why = m ? pickProblem(c.cfg, list, m) : null;
+      if (why) problems.push(`${s}: ${why}`);
+    }
+    if (problems.length) return { error: `nothing changed. ${problems.join("; ")}` };
+    // Tried before it goes live: every model that isn't already running a slot.
+    const running = new Set(SLOTS.map((s) => run.current[s] ?? fileModel(run.base, s)));
+    const fresh = [...new Set(asked.map((s) => next[s]).filter((m): m is string => !!m && !running.has(m)))];
+    const done = new Map((run.change?.probes ?? []).filter((p) => p.ok).map((p) => [p.model, p]));
+    const probes = await Promise.all(fresh.map((m) => done.get(m) ?? run.probe(m)));
+    const failed = probes.filter((p) => !p.ok);
+    if (failed.length) return { error: `nothing changed. ${failed.map((p) => `${p.model} failed its trial run: ${p.error ?? "no answer"}`).join("; ")}`, trials: probes };
+    run.change = { picks: next, note: String(a.note).replace(/\s+/g, " ").trim(), probes };
+    return {
+      ok: true,
+      note: "goes live when you answer with a status below 400",
+      will_run: Object.fromEntries(SLOTS.map((s) => [s, next[s] ?? fileModel(run.base, s)])),
+      trials: probes.map((p) => ({ model: p.model, ok: p.ok, ms: p.ms })),
+    };
+  },
+};
+
+export const ADMIN_TOOLS: ToolDef[] = [listModels, setModels];
+
+// ---------- the trial run ----------
+
+export const PROBE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["code"],
+  properties: { code: { type: "string", description: "The code the check tool returned" } },
+} as const;
+
+// A profile for one trial of one model: it must call the tool to learn the code, and give the
+// code back as its structured answer. Both are what every request to the loop needs of a model.
+export function probeProfile(model: string, code: string, seen: { called: boolean }): Profile {
+  const check: ToolDef = {
+    name: "check",
+    description: "Returns the code you must give back.",
+    shape: {},
+    run: async () => {
+      seen.called = true;
+      return { code };
+    },
+  };
+  return {
+    key: `probe:${model}:${code}`,
+    kind: "admin",
+    model,
+    effort: "low",
+    advisorModel: null,
+    fallbackModel: null,
+    maxTurns: 4,
+    systemPrompt: "This is a connection check for a backend service. Call the check tool once. It returns a code. Then finish with your structured output, giving that code exactly as the tool returned it. Do nothing else.",
+    tools: [check],
+    schema: PROBE_SCHEMA as unknown as Record<string, unknown>,
+  };
+}

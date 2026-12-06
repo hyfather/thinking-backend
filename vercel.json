@@ -15,7 +15,7 @@
       ]
     },
     {
-      "src": "/(api/.*|_ia/(?:dash|obs|info|assets|jobs)(?:/.*)?|_ia/activity|_ia/t)",
+      "src": "/(api/.*|_ia/(?:dash|obs|info|assets|jobs|admin)(?:/.*)?|_ia/activity|_ia/t)",
       "dest": "${IA_ORIGIN_URL}/$1",
       "env": ["IA_ORIGIN_URL"],
       "transforms": [
