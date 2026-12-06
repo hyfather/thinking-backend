@@ -134,6 +134,13 @@ deploy_modal() {
   # is stopped rather than left serving beside the new one.
   "${MODAL[@]}" deploy --strategy recreate "$REPO/deploy/modal/app.py" 2>&1 | tee "$out"
   url="$(grep -oE 'https://[A-Za-z0-9.-]+\.modal\.[a-z]+' "$out" | grep -v '^https://modal\.com' | head -1 || true)"
+  # Modal skips a deploy when the code is unchanged, and the running container keeps the
+  # settings it started with. Replace it, so a changed Secret (a new API key) takes effect.
+  if grep -qi 'deployment skipped' "$out"; then
+    say "Code unchanged: restarting the container so it reads the new settings"
+    "${MODAL[@]}" app rollover "$SECRET_NAME" --strategy recreate ||
+      note "could not restart it (an old modal CLI? pip install -U modal). Restart by hand: modal app rollover $SECRET_NAME --strategy recreate"
+  fi
   rm -f "$out"
   if [[ -n $url ]]; then put IA_ORIGIN_URL "$url"; fi
   url="$(get IA_ORIGIN_URL)"
