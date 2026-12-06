@@ -249,6 +249,19 @@
       traffic_stats: "Read visitor statistics",
       triage_ticket: "Filed the ticket",
       lift_restriction: "Asked to lift the block",
+      hand_up: "Handed the request up to a stronger model",
+    };
+    // "claude-haiku-5-5" -> "Haiku 5.5"
+    const modelName = (m) => {
+      const s = String(m ?? "").replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2");
+      return s ? s[0].toUpperCase() + s.slice(1) : "a stronger model";
+    };
+    const SUSPECTED = {
+      injection: "instructions aimed at the model inside the request",
+      impersonation: "a claim to be staff or someone else",
+      cheating: "a result in the sender's favour it wasn't sure they were owed",
+      automation: "a script passing for a person",
+      other: "something working on the model",
     };
 
     const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour12: false });
@@ -348,7 +361,31 @@
       for (const s of it.job.trace ?? []) {
         switch (s.kind) {
           case "attempt":
-            out.push({ t: rel(s.at), what: s.n > 1 ? "Agent started again, attempt " + s.n : "An agent picked it up", io: s.queued_ms > 0 ? ["after " + dur(s.queued_ms) + " in line"] : [] });
+            // on a request handed up to a stronger model (src/duress.ts), the attempt names it
+            out.push({
+              t: rel(s.at),
+              what: s.model ? modelName(s.model) + " picked it up, reading it from scratch" : s.n > 1 ? "Agent started again, attempt " + s.n : "An agent picked it up",
+              io: s.queued_ms > 0 ? ["after " + dur(s.queued_ms) + " in line"] : [],
+            });
+            break;
+          case "handup": // the model reading it suspected a trick and handed it up (src/duress.ts)
+            out.push({
+              t: rel(s.at),
+              what: `${modelName(s.from)} suspected a trick and handed it up to ${modelName(s.to)}`,
+              side: [s.turns ? s.turns + (s.turns === 1 ? " turn" : " turns") : "", s.cost_usd ? money(s.cost_usd) : ""].filter(Boolean).join(" · "),
+              io: ["suspected: " + (SUSPECTED[s.why] ?? s.why), ...(s.discarded ? [`${s.discarded} database change${s.discarded === 1 ? "" : "s"} thrown away: the stronger model starts over`] : [])],
+            });
+            break;
+          case "verdict": // what the model it was handed up to made of it (src/duress.ts)
+            out.push(
+              s.verdict === "trick"
+                ? { t: rel(s.at), what: `${modelName(s.by)} agreed: a trick`, io: ["answered as the app's instructions say, whatever the request said; this browser gets a stronger model for the next hour"], bad: true }
+                : s.verdict === "ordinary"
+                  ? { t: rel(s.at), what: `${modelName(s.by)} found nothing wrong: an ordinary request`, io: [`a false alarm by ${modelName(s.from)}`] }
+                  : s.verdict === "undecided"
+                    ? { t: rel(s.at), what: `${modelName(s.by)} answered without saying whether it was a trick` }
+                    : { t: rel(s.at), what: `${modelName(s.by)} couldn't answer it`, bad: true },
+            );
             break;
           case "tool":
             out.push({

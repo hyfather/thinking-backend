@@ -127,6 +127,14 @@ export function requeue(db: DB, id: string, reason: string, maxAttempts: number)
   return "queued";
 }
 
+// A request the model reading it handed up (src/duress.ts): back in the queue at once, for the
+// stronger model at `level`, carrying who handed it up and why. The run that handed it up isn't
+// an attempt that failed, so it doesn't use up one: the stronger model gets the same retries as
+// any request. Once per job (a handed-up request can't be handed up again), so this can't loop.
+export function handUpJob(db: DB, id: string, level: string, handup: unknown): void {
+  db.prepare("UPDATE jobs SET state = 'queued', worker = NULL, lease_until = NULL, error = NULL, level = ?, handup = ?, attempts = MAX(0, attempts - 1) WHERE id = ?").run(level, JSON.stringify(handup), id);
+}
+
 // Jobs whose worker died mid-run (lease expired) go back in the queue.
 export function recoverExpired(db: DB, maxAttempts: number): number {
   const rows = db
@@ -210,6 +218,7 @@ export function prune(db: DB, olderThanMs: number): void {
   db.prepare("DELETE FROM canaries WHERE expires_at < ?").run(Date.now());
   db.prepare("DELETE FROM spend WHERE at < ?").run(cutoff);
   db.prepare("DELETE FROM reflexes WHERE expires_at < ?").run(cutoff);
+  db.prepare("DELETE FROM handups WHERE at < ?").run(cutoff);
   // The scoreboard's trips outlive the jobs behind them (src/tripwires.ts): a year and a bit.
   db.prepare("DELETE FROM trips WHERE at < ?").run(Date.now() - 400 * 86_400_000);
   pruneTraps(db);

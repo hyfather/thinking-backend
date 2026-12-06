@@ -301,6 +301,37 @@ CREATE INDEX IF NOT EXISTS reflexes_live ON reflexes(release, expires_at);
 CREATE INDEX IF NOT EXISTS reflexes_client ON reflexes(client, created_at);
 CREATE INDEX IF NOT EXISTS reflexes_addr ON reflexes(addr, created_at);
 
+-- Hand-ups (src/duress.ts): a request the model reading it suspected was a trick, handed up to the
+-- strongest model the site runs, and what that one made of it. One row per hand-up.
+CREATE TABLE IF NOT EXISTS handups (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          INTEGER NOT NULL,             -- when the first model called hand_up
+  job_id      TEXT NOT NULL,
+  route       TEXT NOT NULL,
+  client      TEXT NOT NULL,                -- the visitor who sent it
+  addr        TEXT NOT NULL DEFAULT '',     -- their address, as the budget counts it (src/budget.ts addrKey)
+  user_id     TEXT,                         -- the account they were logged in as, if any
+  why         TEXT NOT NULL,                -- what the first model suspected: one of src/duress.ts WHY
+  note        TEXT NOT NULL DEFAULT '',     -- its one line about it, written while reading the request: the owner's eyes only
+  from_model  TEXT NOT NULL,
+  from_effort TEXT NOT NULL,
+  from_level  TEXT NOT NULL,
+  to_model    TEXT NOT NULL,
+  to_effort   TEXT NOT NULL,
+  to_level    TEXT NOT NULL,
+  first_ms    INTEGER,                      -- the first run, from its start until it handed up
+  first_usd   REAL,
+  up_at       INTEGER,                      -- when the request went back in the queue for the stronger model
+  decided_at  INTEGER,                      -- when the stronger model answered
+  status      INTEGER,                      -- what it answered
+  verdict     TEXT,                         -- trick | ordinary | undecided | failed; NULL until then
+  second_usd  REAL
+);
+CREATE INDEX IF NOT EXISTS handups_at ON handups(at);
+CREATE INDEX IF NOT EXISTS handups_client ON handups(client, at);
+CREATE INDEX IF NOT EXISTS handups_addr ON handups(addr, at);
+CREATE INDEX IF NOT EXISTS handups_job ON handups(job_id);
+CREATE INDEX IF NOT EXISTS handups_decided ON handups(decided_at) WHERE verdict = 'trick';
 -- Trap streets (src/traps.ts): accounts and browsers a request agent judged to be copying the
 -- app's content rather than using it. One row per account (u:<user id>) and per browser (c:<client>).
 CREATE TABLE IF NOT EXISTS copiers (
@@ -434,6 +465,9 @@ function migrate(db: DB): void {
   db.exec("UPDATE restrictions SET by = 'canary' WHERE by = '' AND reason LIKE 'sent back the canary%'");
   // Requests a reflex turned away (src/reflex.ts), counted for /info and the ops agent.
   db.exec("CREATE INDEX IF NOT EXISTS activity_reflex ON activity(at) WHERE handled_by = 'reflex'");
+  // A request handed up to a stronger model (src/duress.ts): who handed it up, what they
+  // suspected and which hand-up row it is, JSON. Set when it goes back in the queue for that model.
+  addColumn(db, "jobs", "handup", "TEXT");
 }
 
 function addColumn(db: DB, table: string, column: string, type: string): void {

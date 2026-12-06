@@ -10,6 +10,7 @@ import { cacheGet, cacheInvalidateAll, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
 import { browserCrossSite, CanaryIndex, type CanaryHit, decoyAllowed, decoySummary, findCanary, requestParts, robotsTraps, tripCanary } from "./decoy.ts";
+import { duressSummary } from "./duress.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
@@ -308,12 +309,17 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // what the agent read to write it).
   // A run that taught a reflex (src/reflex.ts) shows that it did, never what the reflex matches or
   // how the backtest went: that would tell whoever sent the request what to change.
-  const hideReflex = (s: TraceStep): TraceStep =>
+  // A run that handed its request up (src/duress.ts) shows that it did and the kind of trick it
+  // suspected, never the first model's note about what gave it away, for the same reason.
+  const hidden = (s: TraceStep) => s.kind === "reflex" || (s.kind === "tool" && (s.name === "learn_reflex" || s.name === "hand_up"));
+  const hideFromVisitor = (s: TraceStep): TraceStep =>
     s.kind === "tool" && s.name === "learn_reflex"
       ? { ...s, args: "", result: s.error ? '{"error":"not learned"}' : '{"ok":true}' }
-      : s.kind === "reflex"
-        ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
-        : s;
+      : s.kind === "tool" && s.name === "hand_up"
+        ? { ...s, args: JSON.stringify({ why: /"why"\s*:\s*"([a-z]{1,20})"/.exec(s.args)?.[1] ?? "" }), result: s.error ? '{"error":"not handed up"}' : '{"ok":true}' }
+        : s.kind === "reflex"
+          ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
+          : s;
   // A run for a visitor judged to be copying, or the one that judged them so (src/traps.ts), shows
   // no more than that either, to anyone but the owner: its tool calls, its size and its cost would
   // tell a copier comparing their runs which answers were made up, or that they were marked.
@@ -323,7 +329,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   const ownerView = (trace: TraceStep[], admin: boolean) => {
     if (admin) return trace;
     if (trace.some((s) => s.kind === "decoy") || trapRun(trace)) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
-    return trace.some((s) => s.kind === "reflex" || (s.kind === "tool" && s.name === "learn_reflex")) ? trace.map(hideReflex) : trace;
+    return trace.some(hidden) ? trace.map(hideFromVisitor) : trace;
   };
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
@@ -407,6 +413,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else if (s.kind === "attempt") out.push({ k: "attempt", n: s.n, at: s.at });
       else if (s.kind === "decoy" || s.kind === "trap") continue; // that an answer was a decoy, or a copier's, is for the site's owner only
       else if (s.kind === "tripwire") out.push({ k: "tripwire", ids: s.tripped.map((t) => t.id), at: s.at }); // public anyway: /challenge counts them
+      else if (s.kind === "handup") out.push({ k: "handup", from: s.from, to: s.to, why: s.why, at: s.at }); // public anyway: /challenge counts them by kind
+      else if (s.kind === "verdict") out.push({ k: "verdict", verdict: s.verdict, at: s.at });
       else out.push({ k: s.kind, at: s.at });
     }
     return out;
@@ -428,8 +436,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   function runSpans(j: { created_at: number; started_at: number | null; finished_at: number | null }, trace: TraceStep[], now: number): Span[] {
     if (!j.started_at) return [{ k: "queue", at: 0, ms: now - j.created_at, open: true }];
     const t0 = j.created_at;
-    const spans: Span[] = [{ k: "queue", at: 0, ms: j.started_at - t0 }];
-    let cursor = j.started_at, responses = 0, burst: Extract<Span, { k: "calls" }> | null = null, turn = -1;
+    // started_at is the latest pick-up: a request handed up (src/duress.ts) or retried was picked up
+    // before that, when its first attempt began.
+    const first = Math.min(j.started_at, trace.find((s) => s.kind === "attempt")?.at ?? j.started_at);
+    const spans: Span[] = [{ k: "queue", at: 0, ms: Math.max(0, first - t0) }];
+    let cursor = first, responses = 0, burst: Extract<Span, { k: "calls" }> | null = null, turn = -1;
     const model = (until: number, open = false) => {
       if (until - cursor > 0 || open) spans.push({ k: "model", at: cursor - t0, ms: Math.max(0, until - cursor), n: ++responses, ...(open ? { open } : {}) });
       cursor = Math.max(cursor, until);
@@ -450,10 +461,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         cursor = Math.max(cursor, s.at);
         return;
       }
-      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk" || s.kind === "reflex" || s.kind === "trap") return; // text the model wrote on the way, or bookkeeping: part of its response
+      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk" || s.kind === "reflex" || s.kind === "trap" || s.kind === "verdict") return; // text the model wrote on the way, or bookkeeping: part of its response
       burst = null;
       if (s.kind === "attempt") {
-        if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
+        // A request handed up (src/duress.ts) waits in line again for the stronger model.
+        if (s.model) {
+          if (s.at - cursor > 0) spans.push({ k: "queue", at: cursor - t0, ms: s.at - cursor });
+          spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `handed up to ${s.model.replace(/^claude-/, "")}` });
+          cursor = s.at;
+        } else if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
         return;
       }
       model(s.at);
@@ -462,6 +478,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else if (s.kind === "retry") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "retried" });
       else if (s.kind === "error") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "failed" });
       else if (s.kind === "tripwire") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "a tripwire caught it" });
+      else if (s.kind === "handup") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "suspected a trick: handed up" });
     });
     if (j.finished_at) model(j.finished_at);
     else model(now, true);
@@ -832,6 +849,24 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return tripMemo.v;
   }
 
+  // ---- /_ia/info/duress: requests the model reading them suspected were a trick and handed up to a
+  // stronger model, and what that one made of them (src/duress.ts). Counts, kinds and models; never
+  // who, never the first model's note. Built at most every 2 s, and again when a hand-up is
+  // decided: whoever just tried a trick sees the count move on /challenge straight away. ----
+  let duressMemo: { at: number; last: string; v: ReturnType<typeof duressSummary> } | null = null;
+  function duressInfo() {
+    const last = (() => {
+      try {
+        const r = db.prepare("SELECT COALESCE(MAX(id), 0) AS id, COALESCE(MAX(decided_at), 0) AS d FROM handups").get() as { id: number; d: number };
+        return `${r.id}:${r.d}`;
+      } catch {
+        return "";
+      }
+    })();
+    if (!duressMemo || Date.now() - duressMemo.at > 2000 || duressMemo.last !== last) duressMemo = { at: Date.now(), last, v: duressSummary(db, app) };
+    return duressMemo.v;
+  }
+
   // ---- /_ia/info/releases: what the site runs, every change of it and why. Counts, never who. ----
   // Built at most every 15 s (and again when the live release changes): it counts over the job
   // records, and every open /info page asks for it.
@@ -890,6 +925,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/grants") json(grantsInfo(), 3);
     else if (p === "/_ia/info/reflexes") json(reflexInfo(admin), 3);
     else if (p === "/_ia/info/tripwires") json(tripwireInfo(), 3);
+    else if (p === "/_ia/info/duress") json(duressInfo(), 3);
     else if (p === "/_ia/info/traps") json(trapInfo(), 3);
     else if (p === "/_ia/info/releases") json(releaseInfo(admin), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
@@ -1225,6 +1261,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       // An answer from a release that is no longer the one this gateway runs (it was still running
       // when the site rolled back) goes to whoever asked, and no further.
       if (job.release && serving && job.release !== serving && r.cache === "public") r = { ...r, cache: "none" };
+      // Nor does an answer to a request a model suspected was a trick and handed up (src/duress.ts):
+      // the worker keeps it out of this gateway's cache, and this keeps it out of the edge's.
+      if (job.handup && r.cache === "public") r = { ...r, cache: "none" };
       r = forEdge(route, r);
       return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }

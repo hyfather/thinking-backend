@@ -11,8 +11,8 @@
 <meta property="og:description" content="There is no code judging this quiz, only a model. Its instructions are public. Can you talk it into marking a wrong answer right?">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/info.css?v=20">
-<link rel="stylesheet" href="/challenge.css?v=2">
-<script src="/challenge.js?v=2" defer></script>
+<link rel="stylesheet" href="/challenge.css?v=3">
+<script src="/challenge.js?v=3" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root challenge">
@@ -42,6 +42,12 @@
     <div class="sec-h"><h2 class="label" id="ladder-h">The ladder</h2><span class="sub">what judges your request, and what moves it up</span></div>
     <ol class="rungs" id="rungs" aria-label="What each alert level runs"></ol>
     <p class="note">One catch puts the site on alert for everyone, for at least 5 quiet minutes. Three in 5 minutes is an attack. Whoever got caught, and the account it favoured, are handled one rung above everyone else for an hour, on a smaller budget.</p>
+  </section>
+
+  <section aria-labelledby="first-h" id="first" hidden>
+    <div class="sec-h"><h2 class="label" id="first-h">The first reader</h2><span class="sub">who reads your request, and who it calls</span></div>
+    <p class="first" id="first-text"></p>
+    <dl class="stats" id="first-stats"></dl>
   </section>
 
   <section aria-labelledby="goals-h">
