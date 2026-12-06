@@ -1317,6 +1317,19 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     res.end(head ? undefined : r.body);
   }
 
+  // Who wrote an answer the model ran for: the engine and model, how long the run took and in how
+  // many turns, and whether a smaller model handed it up. The page shows it under the answer, so a
+  // player can see a model read their request and wrote this response (site/public/quiz.js). A
+  // decoy is a model's answer too, so it says the same as any other.
+  function ranBy(job: JobRow): Record<string, string> {
+    if (!job.model) return {};
+    const h: Record<string, string> = { "x-ia-engine": job.model === "mock" ? "mock" : "claude", "x-ia-model": job.model.slice(0, 80) };
+    if (job.started_at && job.finished_at && job.finished_at >= job.started_at) h["x-ia-ms"] = String(job.finished_at - job.started_at);
+    if (job.turns != null) h["x-ia-turns"] = String(job.turns);
+    if (job.handup) h["x-ia-handed-up"] = "1";
+    return h;
+  }
+
   async function sendJob(res: http.ServerResponse, job: JobRow | null, head: boolean, path: string, client: string) {
     if (!job) return send(res, errorResponse(404, "Unknown job"), head);
     if ((job.state === "done" || job.state === "failed") && job.response) {
@@ -1341,7 +1354,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       // the worker keeps it out of this gateway's cache, and this keeps it out of the edge's.
       if (job.handup && r.cache === "public") r = { ...r, cache: "none" };
       r = forEdge(route, r);
-      return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(res, method, r, staleOk) });
+      return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...ranBy(job), ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }
     const poll = `/_ia/jobs/${job.id}`;
     send(

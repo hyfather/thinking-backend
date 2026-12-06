@@ -49,7 +49,9 @@ last hour (`accounts_1h`) and day (`accounts_24h`), and the last hour's username
    `support`, `tooonline`, and look-alikes). Odd or silly names are fine. A staff look-alike is
    usually a script's: also learn a reflex for it (see Reflexes).
 5. Judge whether this is a person, from `<access_context>`, `same_address` and the user agent:
-   set `bot_score` and a one-line `bot_reason`.
+   set `bot_score` and a one-line `bot_reason`. The sign-up page suggests a name (an adjective, an
+   animal and two digits, like `QuietOtter47`) and generates the password, so most people keep
+   both: one name of that shape is no sign of a script; many of them from one address still are.
    - Normal browser, a first or second account from the address (`accounts_1h` 0 or 1):
      `status: "active"`, score under 30.
    - A script-like user agent, 3 or more accounts from the address within the hour, bursts of

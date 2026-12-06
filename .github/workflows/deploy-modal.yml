@@ -5,7 +5,9 @@
 #   IA_ORIGIN_SECRET                     required: any long random string (openssl rand -hex 32).
 #                                        Vercel sends it with every request; you paste the same
 #                                        value into the Deploy to Vercel form.
-#   ANTHROPIC_API_KEY                    optional: without it the mock engine answers, not the model
+#   ANTHROPIC_API_KEY                    required: Claude reads every request that needs the model.
+#                                        Without it the deploy stops, unless you run it with
+#                                        "mock" ticked (a scripted stand-in answers instead)
 #   IA_ADMIN_TOKEN                       optional: opens /_ia/dash?token=<this>
 #   VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_ORG_ID, IA_PUBLIC_HOST
 #                                        optional, once the Vercel project exists: exact cache
@@ -16,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       mock:
-        description: Use the mock engine even if ANTHROPIC_API_KEY is set
+        description: Use the mock engine (a script, not Claude) instead of the model
         type: boolean
         default: false
 
@@ -64,7 +66,14 @@ jobs:
           IA_CLIENT_SALT="$(printf 'salt:%s' "$IA_ORIGIN_SECRET" | sha256sum | cut -c1-32)"
           export IA_CLIENT_SALT
           flags=""
-          if [ "$MOCK" = true ] || [ -z "$ANTHROPIC_API_KEY" ]; then flags="--mock"; fi
+          # The backend is Claude: a missing key is a mistake to fix, not a reason to quietly
+          # deploy a script in its place. The mock engine runs only when asked for.
+          if [ "$MOCK" = true ]; then
+            flags="--mock"
+          elif [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::Add the ANTHROPIC_API_KEY repository secret so Claude can answer requests, or run this again with \"mock\" ticked to deploy without the model"
+            exit 1
+          fi
           deploy/hosted.sh modal $flags
 
           url="$(sed -n 's/^IA_ORIGIN_URL=//p' deploy/.env.hosted | tail -1)"
