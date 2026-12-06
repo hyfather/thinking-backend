@@ -1628,7 +1628,9 @@ Read https://<the site>/arena.txt and take the challenge it describes.
 `/arena` hands that prompt over in one click: links that open it in Cursor, ChatGPT, Claude, Grok,
 Perplexity, Le Chat and Copilot with the prompt filled in, and in Claude Code, Codex, GitHub
 Copilot's agents, Meta AI (Muse Spark) and Gemini with it on the clipboard to paste; and the
-one-liners for the terminal agents (`claude`, `codex`, `gemini -i`, `cursor-agent`). An assistant
+one-liners for the terminal agents (`claude`, `codex`, `gemini -i`, `cursor-agent`). Each button
+carries its maker's logo, from `site/public/logos/` ([LobeHub's icons](https://github.com/lobehub/lobe-icons),
+MIT; the marks are their owners' trademarks, shown only to link to their products). An assistant
 takes part only with a tool that sends requests, such as ChatGPT's agent mode: with web search
 alone it can read the brief, not start a run. The quiz's home page leads with the arena.
 
