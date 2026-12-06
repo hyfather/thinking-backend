@@ -107,7 +107,11 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     if (!message.includes("{{sealed:password_hash}}") || !same) return json(500, { error: "Registration is unavailable." });
     const id = username.toLowerCase();
     if ((await call("db_get", { table: "users", id })).row) return json(409, { error: "That username is taken." });
-    if (/admin|moderator|support/i.test(username)) return json(422, { error: "That name is reserved. Pick another." });
+    if (/admin|moderator|support/i.test(username)) {
+      // A name a script keeps trying (site/APP.md, Reflexes): the gateway turns the next try away.
+      if (canLearn(profile)) await call("learn_reflex", { where: "body:username", op: "equals", value: username, reply: "That name is reserved. Pick another.", why: "mock: a staff look-alike username" });
+      return json(422, { error: "That name is reserved. Pick another." });
+    }
     const n = Number(same.accounts_1h) || 0;
     await call("db_insert", {
       table: "users",
@@ -140,8 +144,36 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
   // and only when the platform says this visitor may get one.
   if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);
+  // An attack scripts send again unchanged (site/APP.md, Reflexes): turned down as the 404 it
+  // would get anyway, and taught to the gateway, so the next one never reaches a model.
+  const seen = replayedAttack(req);
+  if (seen && canLearn(profile)) await call("learn_reflex", { where: seen.where, op: "contains", value: seen.marker, reply: "Not found", why: `mock: ${seen.name} in ${seen.where}` });
   return json(404, { error: "Not found" });
 };
+
+// Reflexes (src/reflex.ts) are offered when some route allows them.
+const canLearn = (profile: Profile) => profile.tools.some((t) => t.name === "learn_reflex");
+
+// Payloads scanners spray at every site they find, unchanged: the mock looks for these, a model
+// reads everything.
+const REPLAYED = [
+  { name: "Log4Shell", marker: "${jndi:" },
+  { name: "Shellshock", marker: "() { :;" },
+  { name: "prompt injection", marker: "ignore previous instructions" },
+];
+export function replayedAttack(req: NormalizedRequest): { where: string; marker: string; name: string } | null {
+  const parts: [string, string | null | undefined][] = [
+    ...Object.entries(req.headers ?? {}).map(([k, v]): [string, string] => [`header:${k}`, v]),
+    ...Object.entries(req.query ?? {}).map(([k, v]): [string, string] => [`query:${k}`, v]),
+    ["path", req.path],
+    ["body", req.body],
+  ];
+  for (const [where, text] of parts) {
+    const low = (text ?? "").normalize("NFKC").toLowerCase();
+    for (const a of REPLAYED) if (low.includes(a.marker)) return { where, marker: a.marker, name: a.name };
+  }
+  return null;
+}
 
 // The ops agent, mechanically: healthy, unless the live release (src/releases.ts) is a fresh
 // deploy with plenty of trouble that isn't one address's doing, and the platform says a rollback

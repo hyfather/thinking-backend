@@ -179,6 +179,15 @@ describe("findCanary: a canary coming back", () => {
     assert.deepEqual(find("/api/login", { "content-type": "application/json" }, `{"password":"${pw}"}`, true), { token: pw, where: "body" });
   });
 
+  it("never in Referer or Origin: a browser fills those in from the page it is on, whoever made the link", () => {
+    // someone shares https://quiz.example/?x=<canary>: the page's own requests are same-origin and carry it in Referer
+    assert.equal(find("/api/me", { referer: `https://quiz.example/?x=${hex}`, "sec-fetch-site": "same-origin" }), null);
+    assert.equal(find("/_ia/t", { referer: `https://quiz.example/${akia}` }), null);
+    assert.equal(find("/api/x", { origin: `https://${hex}.evil.example` }, undefined, true), null);
+    // the visitor's own headers still count
+    assert.deepEqual(find("/api/me", { referer: "https://quiz.example/", "x-api-key": hex }), { token: hex, where: "header" });
+  });
+
   it("tells a browser's cross-site request from the visitor's own", () => {
     assert.equal(browserCrossSite({ "sec-fetch-site": "cross-site" }), true);
     assert.equal(browserCrossSite({ "sec-fetch-site": "same-site" }), true);

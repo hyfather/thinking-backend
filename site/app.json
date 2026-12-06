@@ -21,6 +21,7 @@
       "match": "POST /api/register",
       "priority": 3,
       "sync_wait_ms": 30000,
+      "reflexes": true,
       "writes": {
         "users": {
           "insert": ["id", "username", "password_hash", "status", "bot_score", "bot_reason", "signup_ip", "signup_user_agent", "signup_client", "created_at"],
@@ -38,7 +39,8 @@
     {
       "match": "* /api/*",
       "priority": 5,
-      "decoys": true
+      "decoys": true,
+      "reflexes": true
     }
   ],
   "hidden_columns": ["users.password_hash", "users.signup_ip", "answers.ip"],

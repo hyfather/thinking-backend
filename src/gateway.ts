@@ -20,6 +20,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesSummary, rollbackCheck, servingNow, who } from "./releases.ts";
+import { forgeable, ReflexIndex, reflexResponse, reflexRoute, reflexSummary, type Timing } from "./reflex.ts";
 import { AppStore } from "./store.ts";
 import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSummary, ticketList, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
@@ -37,6 +38,8 @@ import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
 //      input validation; anything else falls through                ~1 ms
 //   1. response cache  (agent said cache: "public")            ~0.1 ms
 //   2. active compiled handler (agent-written, human-approved)   ~1 ms
+//      a reflex: an attack the agent turned down once, turned
+//      away here the next time (src/reflex.ts)                     ~0.01 ms
 //   3. coalesce onto an identical job already in flight
 //   4. new job in the queue for the agent pool                   seconds
 //
@@ -238,9 +241,28 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
   };
   const isCanary = (token: string) => canaries.has(token);
+  // Reflexes (src/reflex.ts): what the agent taught this gateway to turn away without a run, for
+  // the release it serves. Read whole every second (a few dozen at most); hits written back then.
+  const reflexes = new ReflexIndex();
+  const loadReflexes = () => {
+    try {
+      reflexes.flush(db);
+      if (serving) reflexes.load(db, serving);
+    } catch (e) {
+      log.warn("reflexes.load_failed", { error: (e as Error).message });
+    }
+  };
+  // How fast they answer, for /info: the last few hundred, from the request reaching the gateway
+  // to the refusal, and the matching alone.
+  const reflexTimes: { ms: number; us: number }[] = [];
+  const reflexTiming = (): Timing => {
+    const med = (xs: number[]) => (xs.length ? xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+    return { reflex_ms: med(reflexTimes.map((t) => t.ms)), match_us: med(reflexTimes.map((t) => t.us)), n: reflexTimes.length };
+  };
   loadRestrictions();
   loadCanaries();
-  const restrictTimer = setInterval(() => (loadRestrictions(), loadCanaries()), 1_000);
+  loadReflexes();
+  const restrictTimer = setInterval(() => (loadRestrictions(), loadCanaries(), loadReflexes()), 1_000);
   const sweepTimer = setInterval(() => canaries.sweep(), 60_000);
   // Paths robots.txt asks visitors to stay out of: going there anyway flags a visitor.
   obs.access.setTraps(robotsTraps(cfg.siteDir));
@@ -280,8 +302,19 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // To anyone but the owner, a run that answered with a decoy, or tried to, shows no more than
   // an ordinary one: no decoy step, none of the model's notes, no tool calls (they could show
   // what the agent read to write it).
-  const ownerView = (trace: TraceStep[], admin: boolean) =>
-    admin || !trace.some((s) => s.kind === "decoy") ? trace : trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
+  // A run that taught a reflex (src/reflex.ts) shows that it did, never what the reflex matches or
+  // how the backtest went: that would tell whoever sent the request what to change.
+  const hideReflex = (s: TraceStep): TraceStep =>
+    s.kind === "tool" && s.name === "learn_reflex"
+      ? { ...s, args: "", result: s.error ? '{"error":"not learned"}' : '{"ok":true}' }
+      : s.kind === "reflex"
+        ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
+        : s;
+  const ownerView = (trace: TraceStep[], admin: boolean) => {
+    if (admin) return trace;
+    if (trace.some((s) => s.kind === "decoy")) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
+    return trace.some((s) => s.kind === "reflex" || (s.kind === "tool" && s.name === "learn_reflex")) ? trace.map(hideReflex) : trace;
+  };
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
   function adminOk(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
@@ -406,7 +439,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         cursor = Math.max(cursor, s.at);
         return;
       }
-      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk") return; // text the model wrote on the way, or bookkeeping: part of its response
+      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk" || s.kind === "reflex") return; // text the model wrote on the way, or bookkeeping: part of its response
       burst = null;
       if (s.kind === "attempt") {
         if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
@@ -709,6 +742,14 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return grantsMemo.v;
   }
 
+  // ---- /_ia/info/reflexes: what the agent taught the gateway to turn away, and how often it did. Routes and shapes, never a value or who. ----
+  let reflexMemo: { at: number; v: ReturnType<typeof reflexSummary> } | null = null;
+  function reflexInfo(admin: boolean) {
+    if (admin) return reflexSummary(db, app, { release: serving, admin: true, timing: reflexTiming() });
+    if (!reflexMemo || Date.now() - reflexMemo.at > 2000) reflexMemo = { at: Date.now(), v: reflexSummary(db, app, { release: serving, admin: false, timing: reflexTiming() }) };
+    return reflexMemo.v;
+  }
+
   // ---- /_ia/info/support: the support desk's tickets by category and what came of them. Counts, never who or what. ----
   let supportMemo: { at: number; v: ReturnType<typeof supportSummary> } | null = null;
   function supportInfo() {
@@ -768,6 +809,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/budget") json(budgetInfo(), 3);
     else if (p === "/_ia/info/support") json(supportInfo(), 3);
     else if (p === "/_ia/info/grants") json(grantsInfo(), 3);
+    else if (p === "/_ia/info/reflexes") json(reflexInfo(admin), 3);
     else if (p === "/_ia/info/releases") json(releaseInfo(admin), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
@@ -1254,7 +1296,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const via = iaPath.get(res);
       const status = res.statusCode;
       const tier: Tier =
-        typeof via === "string" && ["bff", "cache", "handler", "agent", "coalesced", "blocked"].includes(via)
+        typeof via === "string" && ["bff", "cache", "handler", "reflex", "agent", "coalesced", "blocked"].includes(via)
           ? (via as Tier)
           : status === 202
             ? "pending"
@@ -1320,9 +1362,37 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       return send(res, r, head);
     }
 
-    // 0. the app's own BFF code
+    // Reflexes (src/reflex.ts): an attack the agent turned down once, turned away here the next
+    // time, before any model run, whoever sends it. On a decoy route too: the model has judged this
+    // request already, and a visitor flagged for sending it keeps getting it turned away instead of
+    // a model run each time. Their other requests still reach the model, and may get a decoy.
+    const reflexAnswer = (): boolean => {
+      const m0 = performance.now();
+      const rx = reflexes.match(route!.match, nreq);
+      if (!rx) return false;
+      const us = (performance.now() - m0) * 1000;
+      reflexes.hit(rx.id);
+      // A match another site could have made this browser send (the URL, a form body) is turned
+      // away all the same, but not held against the visitor.
+      if (!(forgeable(rx.field, req.headers["content-type"]) && browserCrossSite(req.headers))) obs.access.reflexHit(realIp(req), String(req.headers["user-agent"] ?? ""));
+      const r = reflexResponse(rx);
+      record(req, session, nreq, "reflex", { response: r, ms: Date.now() - t0 });
+      reflexTimes.push({ ms: performance.now() - tStart, us });
+      if (reflexTimes.length > 300) reflexTimes.shift();
+      send(res, r, head, { "x-ia-path": "reflex", "x-ia-reflex": String(rx.id) });
+      return true;
+    };
     await bffReady;
     const br = bff.match(method, url.pathname);
+    // On a route app.json names exactly, before the app's own code runs (sign-up's password
+    // hashing included): the reflex was learned from that route's requests. On a prefix route,
+    // only for a path the app's own code has nothing for, so a reflex never stands in front of an
+    // answer that code gives; anywhere else, after it, on what it hands on.
+    const reflexed = reflexRoute(route) && reflexes.size > 0;
+    const reflexEarly = reflexed && (!br || !route!.match.includes("*"));
+    if (reflexEarly && reflexAnswer()) return;
+
+    // 0. the app's own BFF code
     if (br) {
       try {
         const ran = await bff.run(br, { ...nreq, body }, {
@@ -1399,6 +1469,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         }
       }
     }
+
+    // A reflex on what the app's own code handed on (a prefix route it has code for).
+    if (reflexed && !reflexEarly && reflexAnswer()) return;
 
     // 3/4. the agent
     const reject = (status: number, message: string, retryAfter: string) => {
@@ -1526,6 +1599,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     refresh() {
       loadRestrictions();
       canaries.reload(db);
+      loadReflexes();
     },
     async reload() {
       loadApp(cfg.siteDir); // validate first: a site that doesn't load is never recorded as a release
@@ -1550,6 +1624,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       clearInterval(budgetTimer);
       clearInterval(restrictTimer);
       clearInterval(sweepTimer);
+      try {
+        reflexes.flush(db);
+      } catch {}
       clearInterval(poll);
       clearInterval(refresh);
       clearInterval(releaseTimer);

@@ -188,7 +188,11 @@ function jsonStrings(body: string): string | null {
 const SIMPLE_BODY = /^\s*(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i;
 
 // Everywhere a request could carry a value it was handed: the path, the query, every header
-// (Basic credentials decoded), the body (and the strings in it, if it is JSON or a form).
+// (Basic credentials decoded), the body (and the strings in it, if it is JSON or a form). Not
+// Referer or Origin: a browser fills those in from the page it is on, so whoever made a link to
+// one of our pages with a canary in its URL would get everyone who opens it blocked, and the
+// page's own requests are same-origin, so being cross-site doesn't cover it.
+const NOT_THEIRS = new Set(["referer", "origin"]);
 export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?: string | null): Part[] {
   const parts: Part[] = [];
   const q = rawUrl.indexOf("?");
@@ -197,7 +201,7 @@ export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?
   if (q >= 0) parts.push({ where: "query string", text: rawUrl.slice(q + 1) + "\n" + params(rawUrl.slice(q + 1)), forgeable: true });
   for (const [k, v] of Object.entries(headers)) {
     const val = Array.isArray(v) ? v.join("\n") : (v ?? "");
-    if (!val) continue;
+    if (!val || NOT_THEIRS.has(k)) continue;
     if (k === "authorization") {
       parts.push({ where: "authorization header", text: val, forgeable: false });
       const basic = /^\s*basic\s+([A-Za-z0-9+/=_-]{4,})\s*$/i.exec(val);
