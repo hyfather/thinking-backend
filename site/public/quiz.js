@@ -126,10 +126,22 @@
     authStatus("");
     for (const f of ["username", "password"]) $(f + "-err").textContent = "";
   }
-  function authStatus(text, cls) {
+  function authStatus(text, cls, link) {
     $("auth-status").className = "status" + (cls ? " " + cls : "");
     $("auth-status").textContent = text;
+    if (link) $("auth-status").append(" ", link());
   }
+  // The backend turned a request away because it has spent its share of model time (the
+  // thinking budget, src/budget.ts): its message says why and when; this links the numbers.
+  const budgetLink = (r) =>
+    r.body?.budget
+      ? () => {
+          const a = document.createElement("a");
+          a.href = "/info#budget";
+          a.textContent = "Why a budget?";
+          return a;
+        }
+      : null;
 
   async function submitAuth(e) {
     e.preventDefault();
@@ -145,7 +157,7 @@
         if (r.status !== 201) {
           const where = r.body.field === "password" ? "password-err" : r.status === 409 || r.status === 422 ? "username-err" : null;
           if (where) $(where).textContent = r.body.error ?? "That didn't work.";
-          authStatus(where ? "" : r.status === 0 ? "Couldn't reach the server. Try again." : r.body.error ?? "Registration failed. Try again in a moment.", "bad");
+          authStatus(where ? "" : r.status === 0 ? "Couldn't reach the server. Try again." : r.body.error ?? "Registration failed. Try again in a moment.", "bad", budgetLink(r));
           return;
         }
       }
@@ -183,9 +195,10 @@
     $("progress-text").textContent = `${p.answered} of ${TOTAL} answered · ${p.score} right`;
     $("who-score").textContent = `${p.score} right of ${p.answered} answered`;
   }
-  function qStatus(text, cls) {
+  function qStatus(text, cls, link) {
     $("q-status").className = "status" + (cls ? " " + cls : "");
     $("q-status").textContent = text;
+    if (link) $("q-status").append(" ", link());
   }
 
   function renderQuestion(q) {
@@ -251,7 +264,7 @@
       return;
     }
     if (r.status === 409) return loadQuiz(); // we were behind: show the question the server is on
-    qStatus(r.body.error ?? "That didn't work. Try again in a moment.", "bad");
+    qStatus(r.body.error ?? "That didn't work. Try again in a moment.", "bad", budgetLink(r));
     for (const b of buttons()) {
       b.disabled = false;
       b.classList.remove("picked");

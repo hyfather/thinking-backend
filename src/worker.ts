@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SealedMap } from "./auth.ts";
 import { expireBans } from "./bans.ts";
+import { budgetForOps, estimateUsd, readBudget, recordSpend } from "./budget.ts";
 import { cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, effectiveModels, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, knobDefaults, type Knobs, noteEdgeRoute, openDb } from "./db.ts";
@@ -193,7 +194,10 @@ export class Worker {
     if (rank(a.level) < rank(this.ops.lastLevel)) this.ops.lastLevel = a.level; // calmer: the next rise counts again
     // A rise the ops agent caused itself needs no check about it, now or when its hold ends.
     if (a.source === "ops" && rank(a.level) > rank(this.ops.lastLevel)) this.ops.lastLevel = a.level;
-    const everyS = opsEvery(a.level, this.cfg.opsIntervalS, this.app.levels);
+    // Out of thinking budget (src/budget.ts): no new request reaches a model, and the ops agent
+    // keeps watch at the calm cadence instead of spending faster on a raised level.
+    const broke = readBudget(this.db)?.state === "out";
+    const everyS = opsEvery(broke ? "calm" : a.level, this.cfg.opsIntervalS, this.app.levels);
     const rose = rank(a.level) > rank(this.ops.lastLevel);
     if (!opsDue({ now, lastAt: this.ops.lastAt, everyS, level: a.level, lastLevel: this.ops.lastLevel, source: a.source })) return false;
     if (!this.scheduleOps(a.level, rose && a.source !== "ops" ? "level_rose" : "schedule")) return false;
@@ -268,7 +272,7 @@ export class Worker {
     let message: string;
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
-    let access: { decoy_allowed?: boolean } | undefined; // computed by the gateway when the request was queued
+    let access: { decoy_allowed?: boolean; alert?: { visitor?: string[] } } | undefined; // computed by the gateway when the request was queued
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
@@ -290,13 +294,14 @@ export class Worker {
       try {
         trigger = String(JSON.parse(job.request).trigger ?? "schedule");
       } catch {}
-      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger));
+      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db));
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
     trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
     const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed };
     let stats: RunStats | null = null;
+    let started = false; // the engine has the run: from here on it may cost money
     try {
       // The deadline is enforced here, not trusted to the engine: a hung run
       // releases its slot on time even if the engine ignores the signal.
@@ -304,6 +309,7 @@ export class Worker {
         abort.signal.addEventListener("abort", () => reject(new EngineError("timed out", false)), { once: true }),
       );
       const maxTurns = Math.min(profile.maxTurns, route?.max_turns ?? profile.maxTurns);
+      started = true;
       const res = await Promise.race([this.engine.run(profile, message, ctx, abort.signal, { maxTurns }), deadline]);
       if (abort.signal.aborted) throw new EngineError("timed out", false);
       stats = res.stats;
@@ -398,6 +404,31 @@ export class Worker {
       log.error("job.failed", { job: job.id, route: job.route, error: err.message, ms: Date.now() - t0 });
     } finally {
       clearTimeout(timer);
+      // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
+      if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
+    }
+  }
+
+  // What one attempt cost. A run that ended without a bill but had got going (timed out,
+  // stopped at its turn limit, crashed after the model answered) is charged the recent
+  // average for its model, marked as a guess; one that never reached the model, nothing.
+  private charge(job: JobRow, stats: RunStats | null, o: { cut: boolean; flagged: boolean; level: Level; model: string }): void {
+    try {
+      const billed = stats && Number.isFinite(stats.cost_usd) ? stats.cost_usd : null;
+      const usd = billed ?? (o.cut ? estimateUsd(this.db, o.model) : 0);
+      recordSpend(this.db, {
+        job_id: job.id,
+        kind: job.kind,
+        client: job.client,
+        addr: job.addr ?? "",
+        flagged: job.kind === "http" && o.flagged,
+        level: o.level,
+        model: stats?.model ?? o.model,
+        usd,
+        estimated: billed === null,
+      });
+    } catch (e) {
+      log.warn("budget.charge_failed", { job: job.id, error: (e as Error).message });
     }
   }
 

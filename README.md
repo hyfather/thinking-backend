@@ -94,7 +94,8 @@ gateway is the same code.
    │  1. verify the session cookie, redact password fields, turn away blocked visitors
    │     and anyone sending back a canary token from a decoy
    │  2. the app's own code, site/bff.js: lookups, validation, login (read-only database)
-   │  3. response cache   4. compiled handlers   5. enqueue a job at its alert level
+   │  3. response cache   4. compiled handlers   5. the thinking budget: 429/503 past a
+   │  visitor's, an address's or the site's allowance   6. enqueue a job at its alert level
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
    │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
@@ -165,6 +166,13 @@ and gives Opus to the ops agent. Under attack it moves to Sonnet, then Opus. If 
 moved money I would take a slower loop for a more careful one all the time. Both are
 settings in the same file.
 
+So is what the app is worth, in dollars. The essay says to keep spending tokens to defend
+the product, and the obvious attack on a model-served API is to make it spend them: every
+request costs money, and the alert levels put the visitors who look wrong on the priciest
+model. So the site runs on a thinking budget: so much a day and an hour for everyone, so
+much an hour for each visitor and each address, less for a visitor who looks wrong. It is
+a rate limit in dollars instead of requests. See [Thinking budget](#thinking-budget).
+
 ### What it doesn't do yet
 
 The title says no code in production, and there is code in production. `site/bff.js` and
@@ -177,6 +185,15 @@ It does switch to a stronger model under attack, but what flips the switch is co
 not judgement: fixed thresholds on scanner probes, password guesses and the like. The ops
 agent can raise the level when it sees what the counts miss; only time or an operator
 lowers a false alarm.
+
+The budget counts what Claude Code reports a run cost (`total_cost_usd`, from list
+prices), which can differ from the invoice. Its per-address allowance treats an office or a
+mobile carrier's shared address as one visitor. Its site caps turn an attacker with
+enough addresses into an outage: past the cap everyone waits. That is the trade, a bounded
+bill over an open one; the per-address allowances, the alert level and the ops agent stand
+between that attacker and the cap. `/info` shows the caps and how close the site is to them,
+which tells that attacker how much it would take: another reason to keep `/info` private on
+a real deployment.
 
 Decoys only reach requests the agent sees. On EC2 nginx answers `/.env` and the other
 scanner paths itself, and on Vercel only `/api/` gets to the backend, so the fake `.env` a
@@ -199,7 +216,7 @@ not yet against a real attacker.
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and an end-to-end test on a throwaway mock instance (alert levels, so far). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -244,6 +261,7 @@ sudo ia status            # queue depth, latency, error rate, cost per hour, kno
 sudo ia jobs 30           # recent jobs with model, turns, cost, duration, error
 sudo ia job <id>          # full request and response of one job
 sudo ia models            # model, effort, advisor and fallback per job kind and alert level
+sudo ia budget            # the thinking budget: spend today and this hour, who is spending, who was turned away
 sudo ia alert             # the alert level, why, and the counts behind it
 sudo ia alert attack 30   # hold it at calm, elevated or attack for 30 min; `ia alert auto` ends that
 sudo ia knob concurrency 12
@@ -279,8 +297,9 @@ new migrations) without dropping work. Changes under `src/` need a restart.
   agent may answer with a [decoy](#decoys)), `hidden_columns`, and the `egress` allowlist for
   third-party APIs.
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
-  model, effort, advisor and fallback, and `levels`: what replaces them while the site is on
-  alert, and how often the ops agent checks in then.
+  model, effort, advisor and fallback; `levels`: what replaces them while the site is on
+  alert, and how often the ops agent checks in then; and `budget`: the most the site may
+  spend on models, per day, per hour, per visitor and per address.
 - `public/`: the frontend. It keeps no state of its own: accounts, answers and scores live in
   the database and are written by the agent.
 
@@ -341,8 +360,10 @@ prompt cache; the HTTP response is structured output; model and effort are set p
 
 **Do not fall over.** nginx buffers requests, rate-limits per IP (tighter for writes) and caps
 bodies at 64 KB. The gateway answers `202` with a job URL instead of letting a proxy time out.
-The queue is bounded (503 with `Retry-After`), with a per-visitor in-flight cap (429). Each job
-has a wall-clock, turn and USD limit. Jobs hold 30-second leases, so a dead worker's jobs are
+The queue is bounded (503 with `Retry-After`), with a per-visitor in-flight cap (429), for any
+request that would add a job: a new `Idempotency-Key` or a new path is new work. Each job
+has a wall-clock, turn and USD limit, and the [thinking budget](#thinking-budget) caps what
+all of them add up to. Jobs hold 30-second leases, so a dead worker's jobs are
 picked up again. The ops agent raises or lowers concurrency and sheds load within fixed bounds.
 
 **Sandbox.** The agent has no shell, file or web access: the tools in `src/tools.ts` are its
@@ -499,6 +520,64 @@ The owner sees which runs were decoys. `sudo ia decoys` lists them with the cana
 each and the address each canary came back from. Remove `"decoys": true` from `app.json` to
 turn it off.
 
+## Thinking budget
+
+The essay says to continuously spend tokens to defend your product, and that how much
+intelligence sits at the core of the loop is set by the value of the app it guards. Alert
+levels decide when to spend more. The budget decides how much, and who gets to make the
+site spend it. `src/budget.ts` does that, from `site/models.json`:
+
+```jsonc
+"budget": {
+  "usd_per_day": 25,             // every agent run (requests and the ops agent), per UTC day
+  "usd_per_hour": 5,             // so a burst can't spend the day in an hour
+  "visitor_usd_per_hour": 1,     // one visitor: IP + user agent
+  "address_usd_per_hour": 3,     // every visitor behind one address (IPv6: its /64)
+  "flagged_usd_per_hour": 0.25,  // a visitor whose own traffic looks wrong
+  "tight_pct": 75                // past this share of a site cap, a raised level only for them
+}
+```
+
+On the shipped models a calm quiz answer costs about a tenth of a cent and an ops check
+about a cent. Under attack a request goes to Opus and costs a cent or two. The demo's
+numbers are on `/info`.
+
+- Every agent run's bill goes into a ledger (`spend` in `ia.sqlite`), one row per attempt:
+  retries, runs that lost a write conflict, decoys and the ops agent included. A run cut
+  off without a bill (timed out, stopped at its turn limit) is charged the recent average
+  for its model and marked as a guess.
+- The gateway checks the budget before it queues anything for the model. Past a visitor's
+  or an address's allowance the request gets `429`; past one of the site's caps, every
+  request that needs the model gets `503`. Each carries `Retry-After`, from when enough of
+  the window's spend will have aged out, and a sentence the quiz shows as it is. Answers
+  that need no model carry on (`site/bff.js`, the caches, promoted handlers), and so do
+  joining an identical request already in flight and retrying a write with the same
+  `Idempotency-Key`.
+- Runs still in flight count at the typical cost of a run at their alert level (the median
+  of the latest bills), so a burst of parallel requests can't overshoot an allowance. The
+  first run in an hour always fits.
+- A visitor whose own traffic looks wrong (the flags under [Alert levels](#alert-levels))
+  gets `flagged_usd_per_hour`, spent on the stronger model those flags already give them:
+  far fewer requests. That is the essay's "tighten a rate limit", in dollars.
+- A new user agent is a new visitor but not a new address, so rotating it buys at most the
+  address's allowance (attack case E30: 13 user agents from one address got $3.00 of model
+  time, then 429s).
+- Past `tight_pct` of a site cap, a raised alert level reaches only the visitors who earned
+  it; everyone else is answered by the calm model. Otherwise anyone could raise the level
+  with a dozen wrong passwords and spend the rest of the day on everyone's requests.
+- When a site cap is reached the owner gets an escalation (and the `IA_SUPPORT_WEBHOOK_URL`
+  webhook), and the ops agent keeps watch at the calm cadence until the money frees up.
+- The ops agent is told the budget and how the spend is spread (never who), and can shrink
+  every visitor's and address's allowance with the `visitor_budget_pct` knob, 5 to 100% of
+  what `models.json` says, when many addresses each spend a little. Nothing it can do raises
+  a cap; only the owner can, in `models.json`, then `sudo systemctl reload ia-gateway ia-worker`.
+
+`/info` shows today's and the last hour's spend against the caps, where it went (ordinary
+visitors, flagged ones, the ops agent), how many requests were turned away, and what a
+request costs at each alert level: the price of alertness. `sudo ia budget` adds who is
+spending, by visitor and address. Leave the section out of `models.json` to record and show
+spend without capping it.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -559,11 +638,13 @@ npm run loadtest -- --target http://127.0.0.1:18080 --events 30
 nginx). Its defaults (port 8080, edge sync on 8089, UDP 5514) are the ports of a live install,
 so on a machine that also runs the services always override them as above. `IA_ENGINE=mock`
 replaces the model with a scripted stand-in (`src/engine/mock.ts`) that uses the same tools;
-without it `npm run dev` needs `ANTHROPIC_API_KEY`.
+without it `npm run dev` needs `ANTHROPIC_API_KEY`. `IA_MOCK_COST_USD=0.001` makes each mock
+run report that cost (4x on a Sonnet profile, 15x on Opus), so the thinking budget has
+something to count.
 
-`npm test` runs the tests in `test/` with Node's own runner: unit tests, and an end-to-end
-test on a throwaway mock instance (gateway and worker in the test process) that needs Node 24
-and skips itself on Node 22.
+`npm test` runs the tests in `test/` with Node's own runner: unit tests, and end-to-end
+tests on throwaway mock instances (gateway and worker in the test process) that need Node 24
+and skip themselves on Node 22.
 
 `npm run attacktest` attacks it: see [Attack tests](#attack-tests).
 
@@ -576,14 +657,14 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 53 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 54 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (29) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001) |
+| `edge` (30) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10) |
 | `hijacked` (14) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache |
 | `model` (10) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes) |
 
@@ -628,6 +709,10 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   yet against the real model: M02 and M10 are the cases to run with `--target` once a real
   engine is up. The thresholds
   are a first guess; expect to tune them once real traffic has been through.
+- The thinking budget has been checked on the mock engine (`npm test`, attack case E30, and
+  60 load-test sessions on a mock billing $0.001 a run with no visitor turned away), not
+  yet against the real model's bills. The shipped caps are a first guess from the demo's
+  per-run costs; raise them before sending a crowd its way.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

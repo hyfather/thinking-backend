@@ -156,6 +156,47 @@ export interface AppConfig {
   hidden_columns?: string[];
   // From site/models.json: what changes when the site is on alert (src/threat.ts).
   levels?: Partial<Record<"elevated" | "attack", LevelBlock>>;
+  // From site/models.json: how much model time defending the app is worth (src/budget.ts).
+  // null/absent = no caps; spend is still recorded and shown.
+  budget?: BudgetConfig | null;
+}
+
+// The thinking budget, in US dollars of model time (src/budget.ts). A null cap is no cap.
+export interface BudgetConfig {
+  usd_per_day: number | null; // every agent run, per calendar day (UTC)
+  usd_per_hour: number | null; // every agent run, the last 60 minutes
+  visitor_usd_per_hour: number | null; // one visitor (IP + user agent), the last 60 minutes
+  address_usd_per_hour: number | null; // every visitor behind one address (IPv6: its /64)
+  flagged_usd_per_hour: number | null; // a visitor whose own traffic looks wrong (src/threat.ts visitorFlags)
+  tight_pct: number; // from this share of a site cap on, a raised alert level reaches flagged visitors only
+}
+export const BUDGET_CAPS = ["usd_per_day", "usd_per_hour", "visitor_usd_per_hour", "address_usd_per_hour", "flagged_usd_per_hour"] as const;
+
+// site/models.json "budget": every cap optional (absent or null = none), in dollars.
+export function parseBudget(v: unknown, p: string[]): BudgetConfig | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) {
+    p.push("budget: must be an object (or null for no caps)");
+    return null;
+  }
+  const b = v as Record<string, unknown>;
+  const known = [...BUDGET_CAPS, "tight_pct"];
+  for (const k of Object.keys(b)) if (!known.includes(k)) p.push(`budget.${k}: unknown setting (${known.join(", ")})`);
+  const out: BudgetConfig = { usd_per_day: null, usd_per_hour: null, visitor_usd_per_hour: null, address_usd_per_hour: null, flagged_usd_per_hour: null, tight_pct: 75 };
+  for (const k of BUDGET_CAPS) {
+    const x = b[k];
+    if (x === undefined || x === null) continue;
+    if (typeof x !== "number" || !Number.isFinite(x) || x <= 0 || x > 1_000_000) p.push(`budget.${k}: dollars, a number above 0 (or null for no cap)`);
+    else out[k] = x;
+  }
+  if (b.tight_pct !== undefined) {
+    if (!(Number.isInteger(b.tight_pct) && (b.tight_pct as number) >= 1 && (b.tight_pct as number) <= 100)) p.push("budget.tight_pct: integer 1..100 (percent of a site cap)");
+    else out.tight_pct = b.tight_pct as number;
+  }
+  const lt = (a: (typeof BUDGET_CAPS)[number], b2: (typeof BUDGET_CAPS)[number]) => out[a] !== null && out[b2] !== null && out[a]! > out[b2]!;
+  if (lt("usd_per_hour", "usd_per_day")) p.push("budget.usd_per_hour: more than usd_per_day, which then caps every hour anyway");
+  if (lt("flagged_usd_per_hour", "visitor_usd_per_hour")) p.push("budget.flagged_usd_per_hour: should be at most visitor_usd_per_hour (a visitor whose traffic looks wrong gets less, not more)");
+  return out;
 }
 
 // One alert level's settings. Model fields replace the calm ones for every request while
@@ -246,6 +287,8 @@ export function validateApp(app: AppConfig): string[] {
 // operations agent. routes: per-route overrides on top of default. levels: what
 // replaces those settings while the site is on alert (src/threat.ts), e.g.
 //     "levels": { "elevated": { "model": "...", "ops_every_s": 120 }, "attack": { ... } }
+// budget: the most model time the site may spend, in dollars (src/budget.ts), e.g.
+//     "budget": { "usd_per_day": 25, "usd_per_hour": 5, "visitor_usd_per_hour": 1 }
 // advisor_model turns on Claude Code's server-side advisor tool with that model
 // (it must be at least as capable as the main model; null = off).
 // fallback_model is used when the main model is overloaded or unavailable.
@@ -309,7 +352,8 @@ function applyModels(app: AppConfig, file: string): string[] {
     return [`not valid JSON: ${(e as Error).message}`];
   }
   if (!m || typeof m !== "object" || Array.isArray(m)) return ["must be a JSON object"];
-  for (const k of Object.keys(m)) if (!["default", "ops", "routes", "levels"].includes(k)) p.push(`${k}: unknown section (default, ops, routes, levels)`);
+  for (const k of Object.keys(m)) if (!["default", "ops", "routes", "levels", "budget"].includes(k)) p.push(`${k}: unknown section (default, ops, routes, levels, budget)`);
+  const budget = parseBudget(m.budget, p);
   const def = checkBlock(m.default, "default", p);
   const ops = checkBlock(m.ops, "ops", p);
   const levels: NonNullable<AppConfig["levels"]> = {};
@@ -358,6 +402,7 @@ function applyModels(app: AppConfig, file: string): string[] {
     if (o.fallback_model !== undefined) r.fallback_model = o.fallback_model;
   }
   app.levels = levels;
+  app.budget = budget;
   // Claude Code rejects a fallback equal to the main model.
   const same = (a?: string | null, b?: string | null) => !!a && a === b;
   if (same(app.fallback_model, app.model)) p.push("default.fallback_model: must differ from default.model");

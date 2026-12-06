@@ -60,6 +60,7 @@ export interface JobRow {
   sealed: string | null; // JSON SealedMap: values the agent may store but not read (src/auth.ts)
   level: string | null; // alert level it runs at (src/threat.ts); null on jobs from before levels
   decoy: number | null; // 1: answered with a decoy (src/decoy.ts)
+  addr: string | null; // the address, as the thinking budget counts it (src/budget.ts); '' when unknown
 }
 
 export interface RunStats {

@@ -17,6 +17,22 @@ export interface EnqueueInput {
   idemKey?: string | null; // Idempotency-Key: a retried POST gets the same job back
   sealed?: unknown; // values the agent may store but not read (src/auth.ts); kept out of `request`
   level?: string; // the alert level it runs at (src/threat.ts); calm when absent
+  addr?: string; // the address it came from, as the thinking budget counts it (src/budget.ts addrKey)
+}
+
+// The job a request would join instead of adding one: the same idempotent write retried,
+// or an identical read already in flight. Same lookups as enqueue(), outside its transaction:
+// the gateway asks first, because joining is free and adding a job is not.
+export function findReusable(db: DB, coalesceKey: string | null, idemKey: string | null): string | null {
+  if (idemKey) {
+    const hit = db.prepare("SELECT id FROM jobs WHERE idem_key = ? AND created_at > ? LIMIT 1").get(idemKey, Date.now() - 24 * 3600_000) as { id: string } | undefined;
+    if (hit) return hit.id;
+  }
+  if (coalesceKey) {
+    const hit = db.prepare("SELECT id FROM jobs WHERE coalesce_key = ? AND state IN ('queued','running') LIMIT 1").get(coalesceKey) as { id: string } | undefined;
+    if (hit) return hit.id;
+  }
+  return null;
 }
 
 export function enqueue(db: DB, input: EnqueueInput): { id: string; reused: boolean } {
@@ -35,8 +51,8 @@ export function enqueue(db: DB, input: EnqueueInput): { id: string; reused: bool
     }
     const id = newId();
     db.prepare(
-      `INSERT INTO jobs (id, kind, state, priority, client, route, coalesce_key, idem_key, request, created_at, sealed, level)
-       VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO jobs (id, kind, state, priority, client, route, coalesce_key, idem_key, request, created_at, sealed, level, addr)
+       VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       input.kind,
@@ -49,6 +65,7 @@ export function enqueue(db: DB, input: EnqueueInput): { id: string; reused: bool
       Date.now(),
       input.sealed ? JSON.stringify(input.sealed) : null,
       input.level ?? "calm",
+      input.addr ?? "",
     );
     return { id, reused: false };
   });
@@ -196,6 +213,7 @@ export function prune(db: DB, olderThanMs: number): void {
   db.prepare("DELETE FROM activity WHERE at < ?").run(cutoff);
   db.prepare("DELETE FROM cache WHERE expires_at < ?").run(Date.now());
   db.prepare("DELETE FROM canaries WHERE expires_at < ?").run(Date.now());
+  db.prepare("DELETE FROM spend WHERE at < ?").run(cutoff);
 }
 
 export function errorResponse(status: number, message: string): HttpResponse {

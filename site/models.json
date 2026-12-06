@@ -43,5 +43,25 @@
   "levels": {
     "elevated": { "model": "claude-sonnet-5-5", "effort": "medium", "ops_every_s": 120 },
     "attack":   { "model": "claude-opus-5-5", "effort": "medium", "advisor_model": null, "ops_every_s": 60 }
+  },
+
+  // The thinking budget (src/budget.ts): the most model time the site may spend, in US
+  // dollars, set by what defending this app is worth. Every agent run counts, the ops agent's
+  // included. Past a visitor's or an address's allowance their requests that need the model
+  // get 429 for a while; past a site cap everyone's do (503) until the hour or the day (UTC)
+  // frees up. Answers that need no model carry on. A visitor whose own traffic looks wrong
+  // (the same flags that put them an alert level up) gets the smaller flagged allowance, on
+  // a pricier model: far fewer requests. From tight_pct of a site cap on, a raised alert
+  // level only reaches those visitors; everyone else is answered by the calm model.
+  // On the shipped models a quiz answer costs about $0.001 when calm and a few cents under
+  // attack; an ops check about $0.01. Any cap can be null (no cap); leave the whole section
+  // out to record and show spend without capping it. Check with: sudo ia budget
+  "budget": {
+    "usd_per_day": 25,
+    "usd_per_hour": 5,
+    "visitor_usd_per_hour": 1,
+    "address_usd_per_hour": 3,
+    "flagged_usd_per_hour": 0.25,
+    "tight_pct": 75
   }
 }

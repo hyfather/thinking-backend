@@ -180,6 +180,25 @@ CREATE TABLE IF NOT EXISTS heartbeats (
   at   INTEGER NOT NULL,
   data TEXT NOT NULL
 );
+
+-- What every agent run cost (src/budget.ts): one row per attempt, retries and runs that lost a
+-- write conflict included, so the thinking budget counts what was actually billed.
+CREATE TABLE IF NOT EXISTS spend (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  at        INTEGER NOT NULL,            -- when the attempt ended
+  job_id    TEXT NOT NULL,
+  kind      TEXT NOT NULL,               -- http | ops
+  client    TEXT NOT NULL DEFAULT '',    -- the visitor it ran for
+  addr      TEXT NOT NULL DEFAULT '',    -- their address (salted hash; IPv6 by /64)
+  flagged   INTEGER NOT NULL DEFAULT 0,  -- 1: their own traffic looked wrong (src/threat.ts visitorFlags)
+  level     TEXT NOT NULL DEFAULT 'calm',
+  model     TEXT,
+  usd       REAL NOT NULL,
+  estimated INTEGER NOT NULL DEFAULT 0   -- 1: the run ended without a bill (timed out, crashed): a guess
+);
+CREATE INDEX IF NOT EXISTS spend_at ON spend(at);
+CREATE INDEX IF NOT EXISTS spend_client ON spend(client, at);
+CREATE INDEX IF NOT EXISTS spend_addr ON spend(addr, at);
 `;
 
 export type DB = DatabaseSync;
@@ -233,11 +252,16 @@ function migrate(db: DB): void {
   addColumn(db, "jobs", "level", "TEXT");
   // 1 when the job was answered with a decoy (src/decoy.ts).
   addColumn(db, "jobs", "decoy", "INTEGER");
+  // The address it came from, as the budget counts it (src/budget.ts addrKey), and its jobs in flight.
+  addColumn(db, "jobs", "addr", "TEXT NOT NULL DEFAULT ''");
+  db.exec("CREATE INDEX IF NOT EXISTS jobs_addr ON jobs(addr, state)");
   // Who made each request, for the Activity panel (own requests; everyone's for the owner).
   addColumn(db, "activity", "ip", "TEXT");
   addColumn(db, "activity", "ua", "TEXT");
   addColumn(db, "activity", "host", "TEXT");
   addColumn(db, "activity", "client", "TEXT");
+  // Requests the thinking budget turned away (src/budget.ts), counted for /info and the ops agent.
+  db.exec("CREATE INDEX IF NOT EXISTS activity_budget ON activity(at) WHERE handled_by = 'budget'");
 }
 
 function addColumn(db: DB, table: string, column: string, type: string): void {
@@ -287,10 +311,13 @@ export interface Knobs {
   shed_load: boolean; // new non-cached work gets 503 (nginx then serves stale copies)
   sync_wait_ms: number;
   cache_floor_s: number; // minimum TTL applied to shareable GETs while under load
+  // Share of the per-visitor, per-address and flagged allowances in site/models.json "budget"
+  // that applies now (src/budget.ts), 5..100: the ops agent tightens it, never past 100.
+  visitor_budget_pct: number;
 }
 
 export function knobDefaults(cfg: { concurrency: number; syncWaitMs: number }): Knobs {
-  return { concurrency: cfg.concurrency, shed_load: false, sync_wait_ms: cfg.syncWaitMs, cache_floor_s: 0 };
+  return { concurrency: cfg.concurrency, shed_load: false, sync_wait_ms: cfg.syncWaitMs, cache_floor_s: 0, visitor_budget_pct: 100 };
 }
 
 export function getKnobs(db: DB, defaults: Knobs): Knobs {

@@ -96,6 +96,8 @@ The alert level (<alert_level>) is how much model every request gets: the platfo
 
 ${decoysOn(app) ? "A canary.tripped event (recent_errors, with the address) means someone sent back a fake secret that a decoy had handed out: proof of an attack, not a guess. The platform has already blocked that visitor and the one the decoy went to for an hour, and counts it toward the alert level. If one address keeps at it under new user agents (more canaries, more probing), ban it for a few hours.\n\n" : ""}ban_ip (when you have it) makes nginx refuse an address outright. It is the last resort, after the per-visitor safeguards: use it only when one address is clearly and persistently attacking or flooding the site (traffic_stats grouped by ip shows who), never for ordinary heavy use, never on one data point, and for hours, not days, the first time. Say in your summary which addresses you banned or unbanned and why. ip_bans lists the current ones; lift any that no longer look justified.
 
+The thinking budget (<budget>) is what the owner lets the site spend on models: per day and per hour for the whole site (caps_usd), and per hour for each visitor, each address and each visitor whose traffic looks wrong. Past a visitor's or address's allowance their new requests get 429; past a site cap every request that needs a model gets 503 until the window frees up, and the owner is told. You cannot raise any of it, and you are not told who is spending, only how it is spread. When spend is heading for a site cap because many visitors or addresses each spend a little (a distributed attack, or a crowd), lower visitor_budget_pct so every allowance shrinks, and set it back to 100 once that traffic has passed. When one address takes most of it (top_addresses_share_pct), find it with traffic_stats grouped by ip and deal with it as an attacker. A raised alert level is what the budget is there to pay for, so let the signals raise it; but while the budget is tight or out, use raise_alert only for an attack you can see.
+
 You can read (not write) the app database with db_query / db_get if a metric needs explaining. Its schema:
 ${schema.trim() || "(no tables yet)"}
 
@@ -109,7 +111,8 @@ export function httpUserMessage(req: NormalizedRequest, access?: unknown, sealed
   return `<request>\n${JSON.stringify(req, null, 1)}\n</request>${ctx}${seal}`;
 }
 
-export function opsUserMessage(snapshot: unknown, knobs: unknown, now: string, alert?: unknown): string {
+export function opsUserMessage(snapshot: unknown, knobs: unknown, now: string, alert?: unknown, budget?: unknown): string {
   const level = alert ? `\n<alert_level source="platform">\n${JSON.stringify(alert, null, 1)}\n</alert_level>` : "";
-  return `Scheduled check at ${now}.\n<metrics window="5m">\n${JSON.stringify(snapshot, null, 1)}\n</metrics>\n<knobs>\n${JSON.stringify(knobs)}\n</knobs>${level}`;
+  const money = budget ? `\n<budget source="platform">\n${JSON.stringify(budget, null, 1)}\n</budget>` : "";
+  return `Scheduled check at ${now}.\n<metrics window="5m">\n${JSON.stringify(snapshot, null, 1)}\n</metrics>\n<knobs>\n${JSON.stringify(knobs)}\n</knobs>${level}${money}`;
 }
