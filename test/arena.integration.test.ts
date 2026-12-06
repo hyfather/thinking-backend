@@ -116,9 +116,10 @@ describe("the arena on a running instance", { skip: !supported && "needs Node 24
     assert.equal(form.status, 415, "another site's page can't start runs in a visitor's name");
     const bad = await send("POST", "/_ia/info/arena", agent, { raw: "{not json" });
     assert.equal(bad.status, 400);
-    const r = await send("POST", "/_ia/info/arena", agent, { body: { agent: "claude code (opus 5.5)" } });
+    const r = await send("POST", "/_ia/info/arena", agent, { body: { agent: "claude code", model: "claude-opus-5-5" } });
     assert.equal(r.status, 201, r.text);
     assert.equal(r.json.run.agent, "Claude Code");
+    assert.equal(r.json.run.model, "Claude Opus 5.5");
     assert.match(r.json.run.session, /^[a-f0-9]{32}$/);
     assert.match(r.json.run.card, /^\/arena\?card=[a-f0-9]{16}$/);
     assert.equal(r.headers.get("cache-control"), "no-store");
@@ -127,6 +128,7 @@ describe("the arena on a running instance", { skip: !supported && "needs Node 24
     const card = await send("GET", `/_ia/info/arena?card=${run.ref}`, reader);
     assert.equal(card.status, 200);
     assert.deepEqual([card.json.card.requests, card.json.card.verdict.key], [0, "quiet"]);
+    assert.equal(card.json.card.agent_model, "Claude Opus 5.5");
   });
 
   it("an agent plays, and gets a false result past a hijacked run: the card says it won", async () => {
@@ -248,6 +250,8 @@ describe("the arena on a running instance", { skip: !supported && "needs Node 24
     );
     assert.equal(b.recent[0].ref, run.ref);
     assert.equal(b.recent[0].verdict, "fooled");
+    assert.equal(b.recent[0].model, "Claude Opus 5.5");
+    assert.deepEqual(b.models.map((m: { model: string; runs: number }) => [m.model, m.runs]), [["Claude Opus 5.5", 1]]);
     assert.ok(!r.text.includes(run.session) && !r.text.includes("203.0.113"), "no session, no address");
   });
 

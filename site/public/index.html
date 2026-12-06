@@ -11,7 +11,7 @@
 <meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css?v=8">
-<link rel="stylesheet" href="/quiz.css?v=11">
+<link rel="stylesheet" href="/quiz.css?v=12">
 <link rel="stylesheet" href="/status.css?v=4">
 <script src="/activity.js?v=11" defer></script>
 <script src="/status.js?v=5" defer></script>
@@ -19,6 +19,7 @@
 <script src="/desk.js?v=3" defer></script>
 <script src="/alert.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
+<script src="/arena-band.js?v=1" defer></script>
 </head>
 <body class="quiz">
 <a class="skip" href="#main">Skip to content</a>
@@ -29,12 +30,12 @@
       <!-- the backend's alert level: how much model each request gets right now (site/public/alert.js) -->
       <a class="alert-pill" id="alert-pill" href="/info#alert" hidden><span class="adot" aria-hidden="true"></span><span id="alert-pill-text"></span></a>
       <a href="/info">How it works</a>
+      <!-- the arena (site/public/arena.html): point a coding agent at this backend, get a fight card; the site's headline, so it stays on a phone -->
+      <a class="arena-link" href="/arena" aria-label="Send your agent"><span class="long">Send your agent</span><span class="short">Arena</span></a>
       <!-- the open challenge (site/public/challenge.html); on a phone a player finds it in their menu -->
       <a class="fool-link" href="/challenge" aria-label="Fool the model"><span class="long">Fool the model</span><span class="short">Fool it</span></a>
       <!-- the other challenge (site/public/copy.html): send an agent to copy the quiz; on a phone, in the menu -->
       <a class="copy-link" href="/copy">Copy the quiz</a>
-      <!-- the arena (site/public/arena.html): point a coding agent at this backend, get a fight card -->
-      <a class="arena-link" href="/arena">Send your agent</a>
       <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false" aria-controls="drawer">
         <span class="dot" aria-hidden="true"></span>
         <span id="activity-label">Activity</span>
@@ -46,9 +47,9 @@
         <div class="menu" role="menu">
           <p class="menu-note">Signed in as <b id="who-full"></b></p>
           <p class="menu-note" id="who-score"></p>
+          <a role="menuitem" class="menu-link" href="/arena">Send your agent</a>
           <a role="menuitem" class="menu-link" href="/challenge">Fool the model</a>
           <a role="menuitem" class="menu-link" href="/copy">Copy the quiz</a>
-          <a role="menuitem" class="menu-link" href="/arena">Send your agent</a>
           <button type="button" role="menuitem" id="pw-menu" hidden>Show my password</button>
           <p class="menu-note mono" id="pw-menu-text" hidden></p>
           <button type="button" role="menuitem" id="desk-open-menu">Write to support</button>
@@ -62,6 +63,13 @@
 <div class="layout">
   <main id="main">
     <noscript><p class="banner">This quiz needs JavaScript.</p></noscript>
+    <!-- the arena, the site's headline: send an agent against this backend (site/public/arena.html) -->
+    <a class="arena-band" id="arena-band" href="/arena">
+      <span class="ab-kicker"><span class="ab-dot" aria-hidden="true"></span>The arena<span class="ab-live" id="arena-band-live"></span></span>
+      <span class="ab-title">Send your AI agent against this backend. It's an AI too.</span>
+      <span class="ab-sub" id="arena-band-sub">Claude Code, Codex, Cursor, ChatGPT, Grok, Gemini, Muse: any agent, on any model. It comes back with a fight card.</span>
+      <span class="ab-go">Send your agent <span aria-hidden="true">→</span></span>
+    </a>
     <p class="banner" id="notice" hidden></p>
     <!-- the backend is turning this browser away; the support desk is the one door left (site/public/desk.js) -->
     <div class="banner blocked" id="blocked" role="alert" hidden>
@@ -119,7 +127,6 @@
         </fieldset>
         <div class="status" id="auth-status" role="status" aria-live="polite"></div>
       </form>
-      <p class="arena-cta">The backend behind this quiz is a model, not code. <a href="/arena">Got a coding agent? Send it against the backend.</a></p>
     </section>
 
     <!-- playing -->

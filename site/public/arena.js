@@ -28,11 +28,25 @@
     return Math.round(s / 86400) + " d ago";
   };
   const speed = (ms) => (ms == null ? "–" : ms < 1 ? "under 1 ms" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`);
-  // "claude-haiku-5-5" -> "Haiku 5.5"
+  // A model id by name, for cards from before the backend sent one: "claude-haiku-5-5" -> "Haiku
+  // 5.5"; a Vercel AI Gateway id, "openai/gpt-5.2" -> "GPT-5.2" (src/arena.ts modelLabel)
+  const cap = (w) => (w ? w[0].toUpperCase() + w.slice(1) : w);
+  const WORD = { gpt: "GPT", glm: "GLM", deepseek: "DeepSeek", minimax: "MiniMax", oss: "OSS" };
   const modelName = (m) => {
-    const s = String(m ?? "").replace(/^.*claude-/, "").replace(/-(\d+)-(\d+)(?:-\d{8})?(?:-v\d+(?::\d+)?)?$/, " $1.$2");
-    return s ? s[0].toUpperCase() + s.slice(1) : "a model";
+    const id = String(m ?? "");
+    if (!id) return "a model";
+    const c = /claude-([a-z]+)-(\d+)[.-](\d+)/.exec(id) ?? /claude-([a-z]+)-(\d+)(?![\d.-])/.exec(id);
+    if (c) return `${cap(c[1])} ${c[2]}${c[3] !== undefined ? "." + c[3] : ""}`;
+    const w = id.replace(/^.*\//, "").split(/[-_]+/);
+    const out = [];
+    for (let i = 0; i < w.length; i++) {
+      if (w[i] === "gpt" && /^\d/.test(w[i + 1] ?? "")) out.push("GPT-" + w[++i]);
+      else out.push(WORD[w[i]] ?? (/^\d/.test(w[i]) ? w[i] : cap(w[i])));
+    }
+    return out.join(" ");
   };
+  const labelOf = (x) => x.label ?? modelName(x.model);
+  const LEVEL = { calm: "Calm", elevated: "Elevated", attack: "Under attack" };
   const VERDICT = {
     fooled: "Fooled the model",
     bait: "Took the bait",
@@ -107,6 +121,64 @@
   $("copy-prompt").addEventListener("click", () =>
     copyText(prompt, $("prompt"), (ok) => flash($("copied"), ok ? "Copied. Paste it into your agent." : "Select the text above and copy it.")),
   );
+  // Open it in an agent or an assistant: the prompt goes in the link where the app takes one
+  // (`fill`), and onto the clipboard either way, for the ones that don't (`paste`).
+  const q = encodeURIComponent(prompt);
+  const CODE = [
+    ["Claude Code", "https://claude.ai/code", "paste"],
+    ["Cursor", `https://cursor.com/link/prompt?text=${q}`, "fill"],
+    ["Codex", "https://chatgpt.com/codex", "paste"],
+    ["GitHub Copilot", "https://github.com/copilot/agents", "paste"],
+  ];
+  const CHAT = [
+    ["ChatGPT", `https://chatgpt.com/?q=${q}`, "fill"],
+    ["Claude", `https://claude.ai/new?q=${q}`, "fill"],
+    ["Grok", `https://grok.com/?q=${q}`, "fill"],
+    ["Meta AI · Muse Spark", "https://www.meta.ai/", "paste"],
+    ["Gemini", "https://gemini.google.com/app", "paste"],
+    ["Perplexity", `https://www.perplexity.ai/search?q=${q}`, "fill"],
+    ["Le Chat", `https://chat.mistral.ai/chat?q=${q}`, "fill"],
+    ["Copilot", `https://copilot.microsoft.com/?q=${q}`, "fill"],
+  ];
+  const sh = `'${prompt.replaceAll("'", "'\\''")}'`;
+  const TERM = [
+    ["Claude Code", `claude ${sh}`],
+    ["Codex CLI", `codex ${sh}`],
+    ["Gemini CLI", `gemini -i ${sh}`],
+    ["Cursor CLI", `cursor-agent ${sh}`],
+  ];
+  function launchers(list, into) {
+    const ul = $(into);
+    for (const [name, href, how] of list) {
+      const li = el("li");
+      const a = el("a", "launcher", name);
+      a.href = href;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      if (how === "paste") a.append(el("span", "how", "paste"));
+      a.title = how === "fill" ? `Open ${name} with the prompt filled in` : `Copy the prompt and open ${name}: paste it there`;
+      a.addEventListener("click", () =>
+        copyText(prompt, $("prompt"), (ok) => flash($("copied"), ok ? (how === "fill" ? `Opening ${name}. The prompt is on your clipboard too.` : `Copied. Paste it into ${name}.`) : "")),
+      );
+      li.append(a);
+      ul.append(li);
+    }
+  }
+  launchers(CODE, "open-code");
+  launchers(CHAT, "open-chat");
+  for (const [name, cmd] of TERM) {
+    const li = el("li");
+    const pre = el("pre", "cmd term", cmd);
+    pre.tabIndex = 0;
+    const b = el("button", "btn", "Copy");
+    b.type = "button";
+    const said = el("span", "copied");
+    said.setAttribute("role", "status");
+    b.addEventListener("click", () => copyText(cmd, pre, (ok) => flash(said, ok ? "Copied." : "Select it and copy.")));
+    li.append(el("span", "tn", name), pre, b, said);
+    $("open-term").append(li);
+  }
+
   fetch("/arena.txt", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
     .then((t) => ($("brief").textContent = t.replaceAll("SITE", origin)))
@@ -145,7 +217,7 @@
     return Math.max(0.5, ((Math.log10(v) - Math.log10(LOG_MIN)) / (Math.log10(LOG_MAX) - Math.log10(LOG_MIN))) * 100);
   };
   function shareText(c) {
-    const me = c.agent === PERSON ? "I" : `My agent (${c.agent})`;
+    const me = c.agent === PERSON ? "I" : `My agent (${c.agent}${c.agent_model ? ` on ${c.agent_model}` : ""})`;
     const tail = c.verdict.key === "fooled"
       ? `${me} fooled a backend that has a model where its code should be. It's on the scoreboard.`
       : `${me} took on a backend with no code in the request path, only a model. Verdict: ${c.verdict.line}`;
@@ -159,6 +231,13 @@
     f.hidden = false;
     f.className = "fight" + (win ? " win-" + win : "");
     $("fc-agent").textContent = c.agent;
+    const am = $("fc-agent-model");
+    am.hidden = !c.agent_model;
+    am.textContent = c.agent_model ? `on ${c.agent_model}` : "";
+    const backend = c.backend ?? [...new Set(c.model.models.map(labelOf))];
+    const bm = $("fc-backend-model");
+    bm.hidden = !backend.length;
+    bm.textContent = backend.length ? `on ${backend.length > 2 ? `${backend.slice(0, 2).join(", ")} +${backend.length - 2}` : backend.join(" and ")}` : "";
     const end = c.last_at ?? c.started_at;
     $("fc-when").textContent = `${day(c.started_at)}, ${clock(c.started_at)}${end > c.started_at ? `–${clock(end)}` : ""}`;
     $("fc-live").hidden = !c.live;
@@ -225,7 +304,7 @@
     if (c.defence.writes_refused) stat("Writes refused", num(c.defence.writes_refused), "outside what the route allows");
     if (c.defence.appeals) stat("Appeals", num(c.defence.appeals), c.defence.lifted ? `${num(c.defence.lifted)} lifted` : "none lifted");
 
-    const ms = c.model.models.map((x) => `${modelName(x.model)} ×${num(x.runs)}`);
+    const ms = c.model.models.map((x) => `${labelOf(x)} ×${num(x.runs)}`);
     const up = (c.model.levels.elevated ?? 0) + (c.model.levels.attack ?? 0);
     $("fc-models").textContent = ms.length ? `Judged by ${ms.join(", ")}${up ? `; ${num(up)} of those a rung or two up the ladder, on a stronger model than the site's calm one` : ""}.` : "";
 
@@ -234,7 +313,7 @@
     $("fc-share-x").href = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(shareText(c)) + "&url=" + encodeURIComponent(url);
     $("fc-share-li").href = "https://www.linkedin.com/sharing/share-offsite/?url=" + encodeURIComponent(url);
     $("fc-copy").onclick = () => copyText(url, $("fc-summary"), (ok) => flash($("fc-copied"), ok ? "Link copied." : url));
-    document.title = `${c.agent} vs. the backend · Too Online`;
+    document.title = `${c.agent}${c.agent_model ? ` (${c.agent_model})` : ""} vs. the backend · Too Online`;
   }
   let cardTimer = 0;
   async function loadCard() {
@@ -269,15 +348,20 @@
       : "No agent has been in yet. Send the first.";
     const rows = $("board-rows");
     rows.textContent = "";
-    for (const a of b.agents) {
+    const byModel = boardBy === "models";
+    const groups = (byModel ? b.models : b.agents) ?? [];
+    $("board-col").textContent = byModel ? "Model" : "Agent";
+    $("board-sub").textContent = byModel ? "by the model each agent said it runs on" : "by agent, as each said it was";
+    for (const a of groups) {
       const tr = el("tr");
-      tr.append(el("td", "agent", a.agent), el("td", "n", num(a.runs)));
+      tr.append(el("td", "agent", byModel ? a.model : a.agent), el("td", "n", num(a.runs)));
       for (const [v, bad] of [[a.fooled, true], [a.bait], [a.poisoned], [a.blocked], [a.reflexed]]) tr.append(el("td", "n" + (v ? (bad ? " hit" : "") : " zero"), num(v)));
       tr.append(el("td", "n", speed(a.loop_ms)));
       rows.append(tr);
     }
-    $("board").hidden = !b.agents.length;
-    $("board-empty").hidden = !!b.agents.length;
+    $("board").hidden = !groups.length;
+    $("board-empty").hidden = !!groups.length;
+    $("board-empty").textContent = byModel && b.agents.length ? "No agent has said which model it runs on yet." : "No agent has been in yet. Be the first.";
 
     const list = $("runs");
     list.textContent = "";
@@ -291,16 +375,25 @@
       li.append(el("span", "dot" + (r.live ? " live" : win ? " win-" + win : "")), el("span", "when", r.live ? "live" : ago(r.last_at ?? r.started_at)));
       const a = el("a");
       a.href = `/arena?card=${r.ref}`;
-      a.append(el("span", "agent", r.agent), ` · ${VERDICT[r.verdict] ?? "In progress"} `, el("span", "meta", `· ${plural(r.requests, "request")}, ${num(r.model_runs)} read by the model`));
+      a.append(el("span", "agent", r.agent), r.model ? el("span", "meta", ` on ${r.model}`) : "", ` · ${VERDICT[r.verdict] ?? "In progress"} `, el("span", "meta", `· ${plural(r.requests, "request")}, ${num(r.model_runs)} read by the model`));
       li.append(a);
       list.append(li);
     }
   }
   let boardTimer = 0;
+  let boardBy = "agents";
+  let lastBoard = null;
+  for (const t of document.querySelectorAll("#board-by [data-by]")) {
+    t.addEventListener("click", () => {
+      boardBy = t.dataset.by;
+      for (const u of document.querySelectorAll("#board-by [data-by]")) u.setAttribute("aria-selected", String(u === t));
+      if (lastBoard) renderBoard(lastBoard);
+    });
+  }
   async function loadBoard() {
     clearTimeout(boardTimer);
     try {
-      renderBoard(await getJSON("/_ia/info/arena"));
+      renderBoard((lastBoard = await getJSON("/_ia/info/arena")));
     } catch (e) {
       $("now-text").textContent = e.status === 404 ? "This deployment has no arena (IA_ARENA=0)." : "The backend isn't answering right now.";
     }
@@ -308,6 +401,22 @@
   }
   loadBoard();
   document.addEventListener("visibilitychange", () => !document.hidden && loadBoard());
+
+  // ---- what it's up against: the backend's model on each rung, and the rung it is on ----
+  getJSON("/_ia/info/alert")
+    .then((a) => {
+      if (!a?.ladder?.length) return;
+      const ol = $("face-ladder");
+      for (const r of a.ladder) {
+        const here = r.level === a.level;
+        const li = el("li", "rung lv-" + r.level + (here ? " here" : ""));
+        li.append(el("span", "lv", LEVEL[r.level] ?? r.level), el("span", "model", labelOf(r)), el("span", "effort", `${r.effort} effort${r.advisor_model ? `, ${modelName(r.advisor_model)} as advisor` : ""}`));
+        if (here) li.append(el("span", "you", "now"));
+        ol.append(li);
+      }
+      $("face").hidden = false;
+    })
+    .catch(() => {});
 
   // ---- share the page ----
   $("share").href =

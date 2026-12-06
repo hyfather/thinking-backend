@@ -20,6 +20,31 @@
 .brief-wrap summary:hover { color: var(--text-primary); }
 .arena .brief { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; font-size: 12.5px; }
 
+/* open it in: the agents and assistants, and the terminal one-liners */
+.launch { margin-top: 26px; max-width: 80ch; }
+.launch-h { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 4px; }
+.launch-group { margin-top: 14px; }
+.lg-h { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.launchers { display: flex; flex-wrap: wrap; gap: 8px; }
+.launcher { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--border); font-size: 14px; font-weight: 600; color: var(--text-primary); text-decoration: none; }
+.launcher::after { content: "↗"; font-weight: 400; color: var(--text-secondary); }
+.launcher:hover { border-color: var(--accent); color: var(--accent); }
+.launcher .how { font: 500 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); padding: 1px 5px; background: var(--wash); }
+.launch-group .note { margin-top: 10px; }
+.terms { display: grid; gap: 8px; }
+.terms li { display: grid; grid-template-columns: 11ch minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
+.terms .tn { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.arena .terms .cmd { margin: 0; padding: 8px 12px; font-size: 12.5px; white-space: nowrap; overflow-x: auto; }
+.arena .terms .btn { padding: 6px 12px; font-size: 13px; }
+.fight .vs .on { display: block; margin-top: 2px; font: 500 clamp(13px, 1.6vw, 15px)/1.3 var(--mono); letter-spacing: .02em; color: var(--text-secondary); }
+.fight .vs .side { display: inline-block; vertical-align: top; }
+
+/* the board's grouping */
+.seg { display: inline-flex; border: 1px solid var(--border); margin-bottom: 12px; }
+.seg button { font: 500 12px var(--mono); letter-spacing: .04em; padding: 6px 12px; background: none; border: 0; color: var(--text-secondary); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-selected="true"] { background: var(--text-primary); color: var(--page); }
+
 /* the fight card */
 .fight { --side: var(--deemph); margin-top: 32px; padding: 22px 24px 20px; border: 1px solid var(--border); border-top: 4px solid var(--side); }
 .fight.win-backend { --side: var(--accent); }
@@ -78,6 +103,9 @@
 .matches .meta { color: var(--text-secondary); }
 
 @media (max-width: 640px) {
+  .terms li { grid-template-columns: minmax(0, 1fr) auto; }
+  .terms .tn { grid-column: 1 / -1; }
+  .terms .copied { display: none; }
   .fight { padding: 18px 16px 16px; }
   .bars li { grid-template-columns: 10ch minmax(0, 1fr); }
   .bars .t { grid-column: 2; margin-top: -4px; }
