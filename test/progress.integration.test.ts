@@ -104,6 +104,37 @@ describe("progress on a running instance", { skip: !supported && "needs Node 24 
     } else assert.equal(done.status, 201, JSON.stringify(done.json));
   });
 
+  it("once answered, the whole run stays readable: its spans and size for its own visitor, less for anyone else", async () => {
+    release();
+    const res = await fetch(base + "/api/register", {
+      method: "POST",
+      headers: { "user-agent": UA, "x-real-ip": "198.51.100.7", "content-type": "application/json", prefer: "wait=1" },
+      body: JSON.stringify({ username: "prog_tester3", password: "correct horse battery" }),
+    });
+    const job = res.headers.get("x-ia-job");
+    assert.match(job ?? "", /^[a-f0-9]{32}$/);
+    if (res.status === 202) {
+      setTimeout(() => release(), 100);
+      const end = await get(`/_ia/jobs/${job}?wait=10`);
+      assert.equal(end.status, 201, JSON.stringify(end.json));
+    }
+    const mine = await get(`/_ia/jobs/${job}/run`);
+    assert.equal(mine.status, 200);
+    assert.equal(mine.json.stage, "done");
+    assert.equal(mine.json.status, 201);
+    assert.ok(mine.json.spans.some((s: any) => s.k === "calls" && s.calls.some((c: any) => c.text === "Looked up a users row")), JSON.stringify(mine.json.spans));
+    assert.ok(!mine.json.spans.some((s: any) => s.open), "nothing is still going");
+    assert.ok(mine.json.time.calls >= 1);
+    assert.equal(typeof mine.json.turns, "number");
+    assert.ok(!("response" in mine.json) && !JSON.stringify(mine.json).includes("prog_tester3"), "never the response or what was sent");
+    const theirs = await get(`/_ia/jobs/${job}/run`, "Mozilla/5.0 someone else");
+    assert.equal(theirs.status, 200);
+    assert.ok(!theirs.json.spans.some((s: any) => s.k === "calls"));
+    assert.equal(theirs.json.cost_usd, null);
+    assert.equal(theirs.json.turns, null);
+    assert.equal((await get(`/_ia/jobs/${"0".repeat(32)}/run`)).status, 404);
+  });
+
   it("a stale v is answered at once", async () => {
     release();
     const res = await fetch(base + "/api/register", {

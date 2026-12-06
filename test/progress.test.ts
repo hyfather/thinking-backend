@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { levelSettings, loadApp } from "../src/config.ts";
-import { jobProgress, modelLabel } from "../src/progress.ts";
+import { jobProgress, jobRun, modelLabel } from "../src/progress.ts";
 import type { TraceStep } from "../src/trace.ts";
 import type { JobRow } from "../src/types.ts";
 
@@ -30,7 +30,7 @@ const job = (over: Partial<JobRow> = {}): JobRow =>
     ...over,
   }) as JobRow;
 const opts = (trace: TraceStep[], over = {}) => ({ app, trace, hideSteps: false, ahead: null, engine: "claude", now: T0 + 5000, ...over });
-const tool = (name: string, args: unknown, at: number, error = false): TraceStep => ({ kind: "tool", at, turn: 1, name, args: JSON.stringify(args), result: "{}", error, ms: 5 });
+const tool = (name: string, args: unknown, at: number, error = false, turn = 1): TraceStep => ({ kind: "tool", at, turn, name, args: JSON.stringify(args), result: "{}", error, ms: 5 });
 
 describe("job progress", () => {
   it("names models the way a person would", () => {
@@ -114,5 +114,77 @@ describe("job progress", () => {
   it("the mock engine says it stands in", () => {
     const p = jobProgress(job(), opts([{ kind: "attempt", at: T0, n: 1, queued_ms: 0 }], { engine: "mock" }));
     assert.match(p.title, /\(mock\) is reading/);
+  });
+  it("where the time went: in line, thinking, tool bursts, each call in words", () => {
+    const t: TraceStep[] = [
+      { kind: "attempt", at: T0 + 100, n: 1, queued_ms: 100 },
+      tool("db_get", { table: "users", id: "eve" }, T0 + 1100, false, 1),
+      tool("db_get", { table: "answers", id: "x" }, T0 + 1110, false, 1),
+      tool("db_update", { table: "users", id: "bob" }, T0 + 2000, true, 2),
+    ];
+    const p = jobProgress(job({ started_at: T0 + 100 }), opts(t, { now: T0 + 3000 }));
+    assert.deepEqual(p.spans.map((s) => s.k), ["queue", "model", "calls", "model", "calls", "model"]);
+    const [queue, first, burst, , refused, open] = p.spans as any[];
+    assert.equal(queue.ms, 100);
+    assert.equal(first.ms, 1095 - 100, "thinking runs from the pick-up to the first call");
+    assert.equal(first.model, CALM);
+    assert.deepEqual(burst.calls.map((c: any) => c.text), ["Looked up a users row", "Looked up an answers row"]);
+    assert.equal(refused.calls[0].err, true);
+    assert.equal(refused.calls[0].text, "Tried to update a users row, and was refused");
+    assert.equal(open.open, true, "the model is thinking now");
+    assert.equal(open.ms, 1000);
+    assert.equal(p.time.calls, 3);
+    assert.equal(p.time.refused, 1);
+    assert.equal(p.time.responses, 3);
+    assert.equal(p.time.queue_ms, 100);
+    assert.doesNotMatch(JSON.stringify(p.spans), /eve|bob/, "never an argument beyond the table");
+    const later = jobProgress(job({ started_at: T0 + 100 }), opts(t, { now: T0 + 9000 }));
+    assert.equal(later.v, p.v, "an open span growing doesn't move v");
+    assert.equal((later.spans.at(-1) as any).ms, 7000);
+  });
+
+  it("a finished run: the whole of it, the platform's saving apart from the model, and its size", () => {
+    const t: TraceStep[] = [
+      { kind: "attempt", at: T0 + 50, n: 1, queued_ms: 50 },
+      tool("db_get", { table: "users" }, T0 + 900),
+      { kind: "commit", at: T0 + 2000, writes: ["answers/eve:1", "users/eve"] },
+      { kind: "result", at: T0 + 2010, status: 200, turns: 2, cost_usd: 0.004, warm: true, model: CALM },
+    ];
+    const done = job({ state: "done", started_at: T0 + 50, finished_at: T0 + 2020, status: 200, model: CALM, turns: 2, cost_usd: 0.004, input_tokens: 900, output_tokens: 120, cache_read_tokens: 3000, warm: 1 } as Partial<JobRow>);
+    const r = jobRun(done, opts(t, { now: T0 + 60_000 }));
+    assert.equal(r.stage, "done");
+    assert.equal(r.status, 200);
+    assert.equal(r.elapsed_ms, 2020, "its own length, not the time since it arrived");
+    assert.equal(r.title, `${modelLabel(CALM)} wrote the response`);
+    assert.deepEqual(r.spans.map((s) => s.k), ["queue", "model", "calls", "model", "mark", "save"]);
+    assert.ok(!r.spans.some((s) => "open" in s && s.open));
+    assert.equal(r.time.save_ms, 20);
+    assert.equal(r.turns, 2);
+    assert.equal(r.cost_usd, 0.004);
+    assert.equal(r.output_tokens, 120);
+    assert.equal(r.warm, true);
+    const refusal = jobRun(done, opts([t[0], t[1], t[3]], { now: T0 + 60_000 }));
+    assert.deepEqual(refusal.spans.map((s) => s.k), ["queue", "model", "calls", "model", "save"], "with nothing saved, the time after the model's answer is still the platform's");
+    const hidden = jobRun(done, opts(t, { now: T0 + 60_000, hideSteps: true }));
+    assert.deepEqual(hidden.spans.map((s) => s.k), ["queue", "model"], "without the steps: it waited, and a model ran");
+    assert.equal(hidden.cost_usd, null);
+    assert.equal(hidden.turns, null);
+    assert.equal(hidden.time.calls, 0);
+  });
+
+  it("a hand-up: the stronger model's spans are its own", () => {
+    const prior = JSON.stringify({ id: 1, why: "injection", from: { level: "calm", model: CALM, effort: "low" }, at: T0 + 800, up_at: T0 + 900 });
+    const t: TraceStep[] = [
+      { kind: "attempt", at: T0 + 50, n: 1, queued_ms: 50 },
+      tool("hand_up", { why: "injection" }, T0 + 800),
+      { kind: "handup", at: T0 + 900, from: CALM, to: TOP, why: "injection" },
+      { kind: "attempt", at: T0 + 1500, n: 1, queued_ms: 600, model: TOP },
+      tool("db_get", { table: "users" }, T0 + 2500, false, 1),
+    ];
+    const p = jobProgress(job({ level: "attack", handup: prior, started_at: T0 + 1500 }), opts(t, { now: T0 + 3000 }));
+    const models = p.spans.filter((s) => s.k === "model") as any[];
+    assert.equal(models[0].model, CALM);
+    assert.equal(models.at(-1).model, TOP);
+    assert.ok(p.spans.some((s) => s.k === "mark" && /^handed up/.test(s.what)));
   });
 });

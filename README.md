@@ -609,8 +609,9 @@ public in this repository. Image attributions are served at `/credits`.
 Every response a model wrote carries headers naming who: `x-ia-engine` (`claude`, or `mock` for
 the scripted stand-in), `x-ia-model`, `x-ia-ms` (the run's time) and `x-ia-turns`, and
 `x-ia-handed-up: 1` when a smaller model handed the request up to a stronger one. The quiz page
-shows them under each answer ("Claude Haiku 5.5 read your HTTP request, judged your answer and
-wrote this response · 2.4 s · 3 turns · see what it did"). A response the app's own code
+shows them under each answer, in the panel that stays there ("Claude Haiku 5.5 read your HTTP
+request, judged your answer and wrote this response · 2.4 s", and where that time went; see
+below). A response the app's own code
 answered (a lookup, a repeat of an answer already judged) has none of them.
 
 ### Saying what it is doing
@@ -637,11 +638,52 @@ Only the visitor whose job it is gets the steps; anyone else holding the id (the
 identical read) gets the stage and the model. A run that may be a decoy or a copier's shows no
 steps at all, so its shape gives nothing away.
 
-The pages show it in one small component (`site/public/status.js`, `status.css`): a headline
-with a running clock, a rail of the stages the request has passed (sent, in line, reading,
-working, handed up, answered), and the steps as they arrive. When the answer comes it settles
-into a line saying who answered and how, the steps folded behind a toggle. A request no model
-ran for (a reflex, a block, the app's own code) shows the stages it skipped.
+Each progress also says where the time is going, as `spans` (`src/spans.ts`, the same ones
+/info draws) and their sum, `time`:
+
+```json
+"spans": [{ "k": "queue", "at": 0, "ms": 9 },
+          { "k": "model", "at": 9, "ms": 1430, "n": 1, "model": "claude-haiku-5-5" },
+          { "k": "calls", "at": 1439, "ms": 28, "exec": 2, "model": "claude-haiku-5-5",
+            "calls": [{ "name": "db_get", "ns": "users", "ms": 1, "at": 1440, "err": false,
+                        "text": "Looked up a users row" }] },
+          { "k": "model", "at": 1467, "ms": 640, "n": 2, "open": true, "model": "claude-haiku-5-5" }],
+"time": { "queue_ms": 9, "model_ms": 2070, "save_ms": 0, "tools_ms": 28, "exec_ms": 2,
+          "responses": 2, "calls": 1, "refused": 0 }
+```
+
+`model` is the model thinking: from the pick-up or the last tool result to its next call or its
+answer. `calls` is a burst of tool calls in one model turn, each with the table it touched and
+how long it ran (`exec` is the tools' own time). `save` is the platform's time after the model has
+answered (the commit, the app's own checks), and `mark`s say what happened at a moment (a
+hand-up, the commit, a retry). The span still going is `open`; its length isn't part of `v`.
+Without the steps (someone else's job, a decoy, a copier's run) there are only waits and one model
+span: that it ran, not what it did.
+
+Once answered, `GET /_ia/jobs/<id>/run` (the id is the response's `x-ia-job`) returns the whole
+run on the same terms: every span and step, and, for its own visitor, its size: `turns`, tokens
+in, out and from the prompt cache, `cost_usd`, a warm or cold start. Never the response, the
+request or a tool's arguments.
+
+The pages show it in one component (`site/public/status.js`, `status.css`) that stays under the
+answer. While the request is out: a headline with a running clock, a rail of the stages it has
+passed (sent, in line, reading, working, handed up, answered), a bar of where the time is going
+(in line, thinking, tool calls) that grows as it goes, and the steps as they arrive. When the
+answer comes it settles into who answered and where the time went ("Thinking 2.1 s 92% · Tool
+calls (3) 40 ms 2%"), and **Inspect** opens it:
+
+- **Timeline**: every model response and tool call on one time axis, a row each, like a
+  browser's network waterfall. Pointing at a row (or tabbing through them) lights it up in the bar
+  and says what it was: the model reading the request, deciding what to do with what a tool
+  returned, writing the response; a call the platform refused, and why. A line follows the
+  pointer with the time under it. Underneath, the point in a sentence: no code path decided this,
+  the model chose its own tool calls and wrote the response, and most of the time was it thinking.
+- **Steps**: everything the run did, in words, with when.
+- **Numbers**: total time, thinking, tool calls, in line, turns, tokens, the model's cost.
+- **Your recent runs**: the last dozen this browser saw answered (kept in `localStorage`, spans
+  and numbers only), as bars to one scale; click one to inspect it again.
+
+A request no model ran for (a reflex, a block, the app's own code) shows the stages it skipped.
 
 ## Running agents as a backend
 
