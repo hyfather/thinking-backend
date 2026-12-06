@@ -300,6 +300,57 @@ CREATE TABLE IF NOT EXISTS reflexes (
 CREATE INDEX IF NOT EXISTS reflexes_live ON reflexes(release, expires_at);
 CREATE INDEX IF NOT EXISTS reflexes_client ON reflexes(client, created_at);
 CREATE INDEX IF NOT EXISTS reflexes_addr ON reflexes(addr, created_at);
+
+-- Trap streets (src/traps.ts): accounts and browsers a request agent judged to be copying the
+-- app's content rather than using it. One row per account (u:<user id>) and per browser (c:<client>).
+CREATE TABLE IF NOT EXISTS copiers (
+  who       TEXT PRIMARY KEY,            -- u:<user id> | c:<client>
+  user_id   TEXT,                        -- the account the judged request was logged in as
+  client    TEXT NOT NULL,               -- the browser it came from (salted hash of IP + user agent)
+  addr      TEXT NOT NULL DEFAULT '',    -- its address, as the budget counts it (src/budget.ts addrKey)
+  job_id    TEXT NOT NULL,               -- the run that marked it (the latest, if marked again)
+  route     TEXT NOT NULL,
+  why       TEXT NOT NULL DEFAULT '',    -- the agent's reason, for the owner only
+  since     INTEGER NOT NULL,
+  until     INTEGER NOT NULL,
+  lifted_at INTEGER,                     -- the owner lifted it early
+  lifted_by TEXT
+);
+CREATE INDEX IF NOT EXISTS copiers_user ON copiers(user_id);
+
+-- What the agent made up for a copier: the fingerprints the copy check looks for.
+CREATE TABLE IF NOT EXISTS traps (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  at         INTEGER NOT NULL,
+  job_id     TEXT NOT NULL,
+  route      TEXT NOT NULL,
+  copier     TEXT NOT NULL,              -- u:<user id> | c:<client>: whose copy carries it
+  client     TEXT NOT NULL,
+  addr       TEXT NOT NULL DEFAULT '',
+  user_id    TEXT,
+  item       TEXT NOT NULL DEFAULT '',   -- what it was about (traps.item: the question)
+  text       TEXT NOT NULL,              -- the made-up passage as served: the owner's eyes only
+  norm       TEXT NOT NULL,              -- the same, normalized for matching (src/traps.ts normText)
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS traps_at ON traps(at);
+CREATE INDEX IF NOT EXISTS traps_copier ON traps(copier, at);
+CREATE INDEX IF NOT EXISTS traps_expires ON traps(expires_at);
+
+-- Every copy check (the public form on /copy, and \`ia traps check\`): the public counts, and for
+-- the owner which copiers a copy came from and who checked it.
+CREATE TABLE IF NOT EXISTS trap_checks (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  at      INTEGER NOT NULL,
+  words   INTEGER NOT NULL,
+  found   INTEGER NOT NULL,                -- trap streets found in it
+  copies  INTEGER NOT NULL,                -- distinct copiers they were planted for
+  copiers TEXT NOT NULL DEFAULT '[]',      -- which (u:<user id> | c:<client>)
+  client  TEXT NOT NULL DEFAULT '',        -- who checked
+  addr    TEXT NOT NULL DEFAULT '',
+  ip      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS trap_checks_at ON trap_checks(at);
 `;
 
 export type DB = DatabaseSync;

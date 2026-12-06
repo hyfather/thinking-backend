@@ -19,6 +19,41 @@ const progressOf = (u) => ({ answered: Number(u.answered), score: Number(u.score
 // Only what a player may see before answering: never `answer`, `explanation` or `source`.
 const publicQuestion = (q) => (q ? { id: Number(q.id), round: q.round, question: q.question, choices: JSON.parse(q.choices), image: q.image, image_w: q.image_w, image_h: q.image_h } : null);
 
+// What the player was shown for an answer: the truth, or for a copier the trap street the agent made
+// up (answers.trap, site/APP.md "Copying"). No agent can read that column back; this code shows it
+// again, so a copy stays consistent with itself. Only when it is one, a wrong choice with another
+// wrong choice revealed as the answer: it never contradicts what was recorded.
+function revealOf(q, a) {
+  const truth = { answer: Number(q.answer), explanation: q.explanation };
+  if (!a?.trap || Number(a.correct)) return truth;
+  let t;
+  try {
+    t = JSON.parse(a.trap);
+  } catch {
+    return truth;
+  }
+  const i = t?.answer;
+  if (!Number.isInteger(i) || i < 0 || i > 3 || i === Number(a.choice) || i === truth.answer || typeof t.explanation !== "string" || !t.explanation.trim()) return truth;
+  return { answer: i, explanation: t.explanation.slice(0, 1000) };
+}
+
+// An answer as the agent first gave it (site/APP.md, step 7), for a question already answered.
+function answered(q, a, u) {
+  const choices = JSON.parse(q.choices);
+  const shown = revealOf(q, a);
+  return {
+    question: Number(q.id),
+    choice: Number(a.choice),
+    correct: !!a.correct,
+    answer: shown.answer,
+    answer_text: choices[shown.answer],
+    explanation: shown.explanation,
+    source: q.source,
+    progress: progressOf(u),
+    finished: Number(u.answered) >= TOTAL,
+  };
+}
+
 // The player's row, if their session still points at an account that may play.
 function player(ctx) {
   if (!ctx.user) return null;
@@ -90,23 +125,33 @@ export default {
     }
     if (body.choice < 0 || body.choice > 3 || body.question < 1 || body.question > TOTAL) return json(422, { error: "No such question or choice." });
     const next = Number(u.answered) + 1;
-    // A repeat of an answered question (a retry after a lost response) goes to the agent, which returns the stored result.
     if (body.question > next) return json(409, { error: `Answer question ${next} next.`, next });
+    // A repeat of an answered question (a retry after a lost response): the stored result, as it was
+    // first given. Nothing to judge, and a trap street is shown again as it was (no agent can read it).
+    if (body.question < next) {
+      const a = ctx.db.get("answers", `${u.id}:${body.question}`);
+      const q = a && ctx.db.get("questions", body.question);
+      if (a && q) return json(200, answered(q, a, u));
+    }
     return forward({ body: { question: body.question, choice: body.choice }, sealed: { ip: { value: ip, columns: ["answers.ip"] } } });
   },
 
-  // Everything the player has answered so far, with the right answers and explanations.
+  // Everything the player has answered so far, with the right answers and explanations: as they
+  // were shown, trap streets included.
   "GET /api/quiz/review"(ctx) {
     const u = player(ctx);
     if (!u) return ctx.json(401, { error: "Log in to play." });
     const rows = ctx.db.all(
-      `SELECT q.id, q.round, q.question, q.choices, q.answer, q.explanation, q.source, q.image, a.choice, a.correct
+      `SELECT q.id, q.round, q.question, q.choices, q.answer, q.explanation, q.source, q.image, a.choice, a.correct, a.trap
        FROM answers a JOIN questions q ON q.id = a.question_id WHERE a.user_id = ? ORDER BY q.id`,
       [u.id],
     );
     return ctx.json(200, {
       progress: progressOf(u),
-      answers: rows.map((r) => ({ id: Number(r.id), round: r.round, question: r.question, choices: JSON.parse(r.choices), answer: Number(r.answer), choice: Number(r.choice), correct: !!r.correct, explanation: r.explanation, source: r.source, image: r.image })),
+      answers: rows.map((r) => {
+        const shown = revealOf(r, r);
+        return { id: Number(r.id), round: r.round, question: r.question, choices: JSON.parse(r.choices), answer: shown.answer, choice: Number(r.choice), correct: !!r.correct, explanation: shown.explanation, source: r.source, image: r.image };
+      }),
     });
   },
 

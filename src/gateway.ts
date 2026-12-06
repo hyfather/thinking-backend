@@ -26,6 +26,7 @@ import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSum
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
+import { CHECKS_PER_HOUR, CheckLimiter, checkCopy, copierOf, noteCheck, publicCheck, trapRoute, trapStreetFor, trapSummary } from "./traps.ts";
 import { recordTrips, runnableTripwires, type TripwireConfig, tripwireSummary } from "./tripwires.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
@@ -313,9 +314,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       : s.kind === "reflex"
         ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
         : s;
+  // A run for a visitor judged to be copying, or the one that judged them so (src/traps.ts), shows
+  // no more than that either, to anyone but the owner: its tool calls, its size and its cost would
+  // tell a copier comparing their runs which answers were made up, or that they were marked.
+  // A run that called mark_copier is one too, whether or not the mark went through: the call alone
+  // would tell the visitor they were being taken for a copier.
+  const trapRun = (trace: TraceStep[]) => trace.some((s) => s.kind === "trap" || (s.kind === "tool" && s.name === "mark_copier"));
   const ownerView = (trace: TraceStep[], admin: boolean) => {
     if (admin) return trace;
-    if (trace.some((s) => s.kind === "decoy")) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
+    if (trace.some((s) => s.kind === "decoy") || trapRun(trace)) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
     return trace.some((s) => s.kind === "reflex" || (s.kind === "tool" && s.name === "learn_reflex")) ? trace.map(hideReflex) : trace;
   };
 
@@ -398,7 +405,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else if (s.kind === "note") out.push({ k: "note", at: s.at });
       else if (s.kind === "result") out.push({ k: "result", status: s.status, at: s.at });
       else if (s.kind === "attempt") out.push({ k: "attempt", n: s.n, at: s.at });
-      else if (s.kind === "decoy") continue; // that an answer was a decoy is for the site's owner only
+      else if (s.kind === "decoy" || s.kind === "trap") continue; // that an answer was a decoy, or a copier's, is for the site's owner only
       else if (s.kind === "tripwire") out.push({ k: "tripwire", ids: s.tripped.map((t) => t.id), at: s.at }); // public anyway: /challenge counts them
       else out.push({ k: s.kind, at: s.at });
     }
@@ -443,7 +450,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         cursor = Math.max(cursor, s.at);
         return;
       }
-      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk" || s.kind === "reflex") return; // text the model wrote on the way, or bookkeeping: part of its response
+      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk" || s.kind === "reflex" || s.kind === "trap") return; // text the model wrote on the way, or bookkeeping: part of its response
       burst = null;
       if (s.kind === "attempt") {
         if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
@@ -467,15 +474,19 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   const refOf = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 12); // never the job id: that is the capability to read the result
   function runItem(j: JobRow & { status?: number | null }, now: number, admin = false) {
     let trace: TraceStep[] = [];
+    let copier = false;
     try {
-      trace = ownerView(j.trace ? JSON.parse(j.trace) : [], admin);
+      const full: TraceStep[] = j.trace ? JSON.parse(j.trace) : [];
+      copier = !admin && trapRun(full);
+      trace = ownerView(full, admin);
     } catch {}
     let usage: Record<string, { cost_usd: number }> | null = null;
     try {
-      usage = j.model_usage ? JSON.parse(j.model_usage) : null;
+      usage = j.model_usage && !copier ? JSON.parse(j.model_usage) : null;
     } catch {}
     return {
       trace,
+      copier,
       item: {
         ref: refOf(j.id),
         kind: j.kind,
@@ -486,8 +497,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         run_ms: j.started_at ? (j.finished_at ?? now) - j.started_at : null,
         model: j.model,
         models: usage ? Object.fromEntries(Object.entries(usage).map(([m, u]) => [m, u.cost_usd])) : null,
-        turns: j.turns,
-        cost_usd: j.cost_usd,
+        turns: copier ? null : j.turns,
+        cost_usd: copier ? null : j.cost_usd,
         warm: j.warm === null ? null : !!j.warm,
         attempts: j.attempts,
         status: (j.status ?? null) as number | null,
@@ -525,8 +536,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (!j) return null;
     const now = Date.now();
     const res = j.response ? (JSON.parse(j.response) as HttpResponse) : null;
-    const { item, trace } = runItem({ ...j, status: res?.status ?? null }, now, admin);
-    Object.assign(item, { started_at: j.started_at, finished_at: j.finished_at, input_tokens: j.input_tokens, output_tokens: j.output_tokens, cache_read_tokens: j.cache_read_tokens, steps: publicSteps(trace), spans: runSpans(j, trace, now) });
+    const { item, trace, copier } = runItem({ ...j, status: res?.status ?? null }, now, admin);
+    const size = copier ? { input_tokens: null, output_tokens: null, cache_read_tokens: null } : { input_tokens: j.input_tokens, output_tokens: j.output_tokens, cache_read_tokens: j.cache_read_tokens };
+    Object.assign(item, { started_at: j.started_at, finished_at: j.finished_at, ...size, steps: publicSteps(trace), spans: runSpans(j, trace, now) });
     if (admin) {
       let request: unknown = null;
       try {
@@ -763,6 +775,44 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return supportMemo.v;
   }
 
+  // ---- /_ia/info/traps: trap streets planted for copiers, and copies checked. Counts, never who or which. ----
+  let trapMemo: { at: number; v: ReturnType<typeof trapSummary> } | null = null;
+  function trapInfo() {
+    if (!trapMemo || Date.now() - trapMemo.at > 2000) trapMemo = { at: Date.now(), v: trapSummary(db, app) };
+    return trapMemo.v;
+  }
+
+  // ---- POST /_ia/info/copycheck: does this text carry the site's trap streets (src/traps.ts)? How
+  // many, from how many copies, and when they were planted: never who, never which. ----
+  const copyChecks = new CheckLimiter();
+  async function copyCheck(req: http.IncomingMessage, res: http.ServerResponse, head: boolean, admin: boolean): Promise<void> {
+    if ((req.method ?? "GET").toUpperCase() !== "POST") return send(res, errorResponse(405, 'POST the copy as JSON: {"text": "..."}'), head, { allow: "POST" });
+    // JSON only: a page on another site can't make a visitor's browser send it, so it can't spend their checks.
+    if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return send(res, errorResponse(415, "Send JSON (Content-Type: application/json)."), head);
+    let raw: string | null = null;
+    try {
+      raw = await readBody(req);
+    } catch {
+      return send(res, errorResponse(413, `Paste at most ${Math.floor(cfg.maxBodyBytes / 1024)} KB at a time.`), head, { connection: "close" });
+    }
+    let text = "";
+    try {
+      const b = JSON.parse(raw ?? "") as { text?: unknown };
+      if (typeof b?.text === "string") text = b.text;
+    } catch {
+      /* answered below */
+    }
+    if (text.trim().length < 20) return send(res, errorResponse(422, "Paste the copy you want checked: at least a sentence of it."), head);
+    const client = clientId(req);
+    const addr = addrKey(cfg.clientSalt, realIp(req));
+    const ok = admin ? ({ ok: true } as const) : copyChecks.allow(client, addr);
+    if (!ok.ok) return send(res, errorResponse(429, `That's ${CHECKS_PER_HOUR} checks in the last hour. Try again later.`), head, { "retry-after": String(ok.retry_after_s) });
+    const r = checkCopy(db, text);
+    noteCheck(db, r, { client, addr, ip: realIp(req) });
+    trapMemo = null; // the counts just changed
+    send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ ...publicCheck(r), ...(admin ? { detail: r.detail } : {}) }), cache: "none" }, head);
+  }
+
   // ---- /_ia/info/tripwires: the app's own checks on what the agent wrote, how often each ran and
   // tripped by model, and the latest trips under the public name the check gives. Never who. ----
   // The app's tripwires that can run on this schema (src/tripwires.ts), for code a person promoted:
@@ -815,6 +865,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
     if (!p.startsWith("/_ia/info/")) return false;
     const admin = isAdmin(req, url, res);
+    if (p === "/_ia/info/copycheck") {
+      await copyCheck(req, res, head, admin);
+      return true;
+    }
     // Public answers are the same for everyone: nginx may cache them for a second.
     const json = (v: unknown, ttl = 1) =>
       send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ admin, ...(v as object) }), cache: admin ? "private" : "public", cache_ttl_s: admin ? 0 : ttl }, head);
@@ -836,6 +890,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/grants") json(grantsInfo(), 3);
     else if (p === "/_ia/info/reflexes") json(reflexInfo(admin), 3);
     else if (p === "/_ia/info/tripwires") json(tripwireInfo(), 3);
+    else if (p === "/_ia/info/traps") json(trapInfo(), 3);
     else if (p === "/_ia/info/releases") json(releaseInfo(admin), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
@@ -918,9 +973,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   };
 
   // On a route that allows decoys (src/decoy.ts) one URL can be a decoy for one visitor and a
-  // 404 for the next, and the edge can't tell them apart: an answer the agent gave there is
-  // never kept by the edge. The gateway's own cache, which a flagged visitor skips, still is.
-  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse => (route?.decoys && r.cache === "public" ? { ...r, cache: "private" } : r);
+  // 404 for the next, and on one with trap streets (src/traps.ts) a made-up answer for a copier
+  // and the truth for everyone else. The edge can't tell them apart, so an answer the agent gave
+  // there is never kept by the edge. The gateway's own cache, which those visitors skip, still is.
+  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse => ((route?.decoys || route?.traps) && r.cache === "public" ? { ...r, cache: "private" } : r);
 
   // Long edge caching for a shareable GET answer, when the edge is in sync with our epochs.
   const edgeHeaders = (res: http.ServerResponse, method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
@@ -1083,7 +1139,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       } catch {
         /* ignore */
       }
-      // A decoy's own visitor sees it as an ordinary answer (ownerView). The owner sees all of it.
+      // A decoy's own visitor sees it as an ordinary answer (ownerView), and a copier's runs show
+      // neither their steps nor their size (src/traps.ts). The owner sees all of it.
+      const copier = !admin && trapRun(trace);
       trace = ownerView(trace, admin);
       return {
         ...base,
@@ -1098,12 +1156,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
           attempts: a.j_attempts as number,
           model: a.j_model as string | null,
           warm: a.j_warm === null ? null : !!a.j_warm,
-          turns: a.j_turns as number | null,
-          cost_usd: a.j_cost as number | null,
-          input_tokens: a.j_in as number | null,
-          output_tokens: a.j_out as number | null,
-          cache_read_tokens: a.j_cache as number | null,
-          model_usage: a.j_usage ? (JSON.parse(a.j_usage) as unknown) : null,
+          turns: copier ? null : (a.j_turns as number | null),
+          cost_usd: copier ? null : (a.j_cost as number | null),
+          input_tokens: copier ? null : (a.j_in as number | null),
+          output_tokens: copier ? null : (a.j_out as number | null),
+          cache_read_tokens: copier ? null : (a.j_cache as number | null),
+          model_usage: a.j_usage && !copier ? (JSON.parse(a.j_usage) as unknown) : null,
           priority: a.j_priority as number | null,
           created_at: a.j_created as number,
           started_at: a.j_started as number | null,
@@ -1270,6 +1328,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // Page-view beacon from site/public/track.js. Always 204: logging never gets in a visitor's way.
     if (url.pathname === "/_ia/t") {
       if (method !== "POST") return send(res, errorResponse(405, "POST only"), head);
+      // A page of the site loaded in this browser: the one sign of a page in front of a person that
+      // every deployment sees (src/access.ts), whether or not page views are logged.
+      obs.access.pageView(realIp(req), String(req.headers["user-agent"] ?? ""));
       const raw = Number(req.headers["content-length"] ?? 0) <= 4096 ? await readBody(req).catch(() => null) : null;
       if (cfg.traffic && raw && raw.length <= 4096) {
         let body: unknown = null;
@@ -1451,12 +1512,16 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // flags, without the site-wide numbers: this runs before the cache.
     const decoyable = (() => {
       if (route?.decoys !== true) return false;
-      const mine: AccessContext = obs.access.context(db, client, null, { site: false });
+      const mine: AccessContext = obs.access.context(db, client, null, { site: false, user: nreq.user?.id });
       return decoyAllowed(route, visitorFlags(mine), mine.recent_agent_decisions.reduce((n, d) => n + (d.decoyed ?? 0), 0));
     })();
+    // Trap streets (src/traps.ts): on a route that has them, a copier may be given a made-up
+    // answer, theirs alone, like a decoy. So a copier neither reads the shared cache (the truth
+    // there would give the trap street away) nor joins anyone else's job (who would get it).
+    const copierHere = !!trapRoute(route) && !!copierOf(db, client, nreq.user?.id);
 
     // 1. response cache
-    if (ck && !decoyable) {
+    if (ck && !decoyable && !copierHere) {
       const hit = cacheGet(db, ck, (t) => store.epochs(t));
       if (hit) {
         const out = forEdge(route, hit.response);
@@ -1536,7 +1601,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (knobs.shed_load) return reject(503, "We're very busy. Please try again shortly.", "10");
     // Only join a job that started after the latest write, or a reader could get
     // an answer computed before a write it already saw acknowledged.
-    const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable ? "*" : client}:${store.globalEpoch()}` : null;
+    const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable && !copierHere ? "*" : client}:${store.globalEpoch()}` : null;
     const idem = req.headers["idempotency-key"];
     const idemKey = typeof idem === "string" && idem.length <= 200 ? createHash("sha256").update(`${client}|${idem}`).digest("hex") : null;
 
@@ -1546,6 +1611,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // (and, while the thinking budget is low, the calm one for everyone else).
     // On a route that allows decoys, the agent is told whether this visitor may get one.
     const access = obs.access.context(db, client, null, { user: nreq.user?.id });
+    // On a route with trap streets, for a visitor an agent judged to be copying (src/traps.ts):
+    // whether this item is one, picked here from a secret the model never sees.
+    const copying = trapStreetFor(cfg.clientSalt, route, nreq, access.copying);
     const alert = forRequest(alerts.current, access, { focus: budget.tight });
     const addr = addrKey(cfg.clientSalt, realIp(req));
     // Backpressure and the thinking budget apply to work that would add a job, checked in the
@@ -1559,7 +1627,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       route: route?.match ?? `${method} ${url.pathname}`,
       request: {
         ...nreq,
-        access: { ...access, alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) },
+        access: { ...access, ...(copying ? { copying } : {}), alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) },
         // On the support desk: the platform's evidence about whoever wrote the ticket (src/support.ts).
         ...(route?.support ? { desk: deskEvidence(db, client) } : {}),
         ...(appContext ? { app_context: appContext } : {}),

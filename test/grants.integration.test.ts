@@ -164,7 +164,7 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
     const g = r.json;
     assert.equal(g.enabled, true);
     assert.deepEqual(g.problems, []);
-    assert.deepEqual(g.hidden, ["users.password_hash", "users.signup_ip", "answers.ip"]);
+    assert.deepEqual(g.hidden, ["users.password_hash", "users.signup_ip", "answers.ip", "answers.trap"]);
     assert.deepEqual(g.routes.map((x: { route: string; writes: string | { table: string }[] }) => [x.route, typeof x.writes === "string" ? x.writes : x.writes.map((t) => t.table)]), [
       ["POST /api/quiz/answer", ["answers", "users"]],
       ["POST /api/register", ["users"]],

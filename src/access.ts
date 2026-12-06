@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DB } from "./db.ts";
 import { type SupportSignals, supportSignals } from "./support.ts";
+import { type CopierSignals, copierSignals } from "./traps.ts";
 import { type TripwireSignals, tripwireSignals } from "./tripwires.ts";
 
 // Recent access patterns per visitor, for the agent's threat judgement.
@@ -35,6 +36,7 @@ interface ClientRec {
   first: number;
   ev: Ev[];
   rx?: number[]; // when a reflex turned one of their requests away (src/reflex.ts)
+  pv?: number; // their last page view (site/public/track.js's beacon): kept while they stay active
 }
 
 export interface AccessContext {
@@ -57,6 +59,10 @@ export interface AccessContext {
     // requests a reflex turned away (src/reflex.ts): an attack the agent had already turned down,
     // sent again. Not one from a browser's cross-site request, which another page could have made.
     reflex_hits?: number;
+    // Minutes since this browser last loaded one of the site's pages (the page-view beacon, which
+    // every page sends once as it loads). Absent: none seen while they have been active, which is
+    // what a client that only calls the API looks like. A client can send the beacon too.
+    last_page_view_min_ago?: number;
   } | null; // null: no traffic seen from this visitor in the window
   same_ip: { other_clients: number; requests: number; last_min: number } | null;
   // decoyed: answered with a decoy (src/decoy.ts), not counted as ok. refused_writes (when
@@ -72,6 +78,9 @@ export interface AccessContext {
   // False results the app's own checks caught (src/tripwires.ts) from this visitor's requests or
   // in their account's favour; absent when there are none.
   tripwires?: TripwireSignals;
+  // An agent judged this account or browser to be copying the app's content (src/traps.ts):
+  // since when, and on a route with trap streets whether this request's item is one.
+  copying?: CopierSignals;
 }
 
 export class AccessTracker {
@@ -159,6 +168,20 @@ export class AccessTracker {
     if (this.clients.size > MAX_CLIENTS) this.clients.delete(this.clients.keys().next().value!);
   }
 
+  // A page of the site loaded in this browser (the beacon from site/public/track.js reached the
+  // gateway): the one sign of a person in front of a page that every deployment sees, since the
+  // pages themselves may be served by a CDN that never tells the gateway.
+  pageView(ip: string, ua: string, t = Date.now()): void {
+    if (!ip) return;
+    const id = this.clientId(ip, ua);
+    let c = this.clients.get(id);
+    if (c) this.clients.delete(id);
+    else c = { ip: this.ipKey(ip), ua: ua.slice(0, 160), first: t, ev: [] };
+    c.pv = t;
+    this.clients.set(id, c);
+    if (this.clients.size > MAX_CLIENTS) this.clients.delete(this.clients.keys().next().value!);
+  }
+
   // Site-wide counts over the last `windowMs`, for the alert level. Counted by address, not
   // by browser, so changing the user agent neither multiplies nor splits an attacker. Failed
   // logins count only from addresses with 3 or more (a guesser, not someone who mistyped)
@@ -188,7 +211,7 @@ export class AccessTracker {
     for (const [id, c] of this.clients) {
       while (c.ev.length && c.ev[0].t < cutoff) c.ev.shift();
       while (c.rx?.length && c.rx[0] < cutoff) c.rx.shift();
-      if (!c.ev.length && !c.rx?.length) this.clients.delete(id);
+      if (!c.ev.length && !c.rx?.length && !(c.pv && c.pv >= cutoff)) this.clients.delete(id);
     }
     for (const [k, p] of this.ips) {
       while (p.ev.length && p.ev[0] < cutoff) p.ev.shift();
@@ -252,6 +275,7 @@ export class AccessTracker {
       };
       const rx = (c.rx ?? []).filter((t) => t >= cutoff).length;
       if (rx) summary.reflex_hits = rx;
+      if (c.pv) summary.last_page_view_min_ago = Math.max(0, Math.round((now - c.pv) / 60_000));
       const p = this.ips.get(c.ip);
       if (p) {
         const pe = p.ev.filter((t) => t >= cutoff);
@@ -295,6 +319,7 @@ export class AccessTracker {
     const recent = opts.site === false ? [] : this.site.filter((e) => e.t >= siteCut);
     const support = supportSignals(db, client, opts.user, now);
     const tripwires = tripwireSignals(db, client, opts.user, now);
+    const copying = copierSignals(db, client, opts.user, now);
     return {
       window_min: WINDOW_MS / 60_000,
       client: summary,
@@ -309,6 +334,7 @@ export class AccessTracker {
       restricted_until: restrictedUntil ? new Date(restrictedUntil).toISOString() : null,
       ...(support ? { support } : {}),
       ...(tripwires ? { tripwires } : {}),
+      ...(copying ? { copying } : {}),
     };
   }
 }

@@ -1,6 +1,7 @@
 import type { AppConfig, RouteConfig } from "./config.ts";
 import { type DB, event } from "./db.ts";
 import type { TableInfo } from "./store.ts";
+import { trapColumn } from "./traps.ts";
 
 // Blast radius: what the agent answering each route may write (site/app.json "writes").
 //
@@ -211,7 +212,7 @@ export type Op = "insert" | "update" | "delete" | "increment";
 export interface Refusal {
   op: Op;
   table: string;
-  why: "table" | "op" | "column" | "value" | "owner" | "login" | "rows" | "amount";
+  why: "table" | "op" | "column" | "value" | "owner" | "login" | "rows" | "amount" | "trap";
   text: string;
 }
 
@@ -227,11 +228,22 @@ export class WriteGuard {
   // (else the increment would create a row), and still the player's if the table has an owner.
   readonly counted: { table: string; id: unknown; owner: string | null; stored: boolean }[] = [];
 
-  constructor(route: string, writes: Writes | null | undefined, user: string | null | undefined) {
+  // The route's trap column (src/traps.ts), on a run the platform didn't pick for a trap street:
+  // nothing may be stored in it, so only a trap street can leave a made-up answer on record.
+  private closed: { table: string; column: string } | null;
+
+  constructor(route: string, writes: Writes | null | undefined, user: string | null | undefined, closed: { table: string; column: string } | null = null) {
     if (writes === "*") throw new Error("WriteGuard: '*' needs no guard");
     this.route = route;
     this.writes = writes ?? null;
     this.user = user ?? null;
+    this.closed = closed;
+  }
+
+  private trap(op: Op, t: TableInfo, cols: string[]): Refusal | null {
+    const c = this.closed;
+    if (!c || c.table.toLowerCase() !== t.name.toLowerCase() || !cols.some((x) => x.toLowerCase() === c.column.toLowerCase())) return null;
+    return { op, table: t.name, why: "trap", text: `${this.route} may write ${t.name}.${c.column} only on a question the platform picked for a trap street, and this request isn't one` };
   }
 
   get userId(): string | null {
@@ -269,6 +281,8 @@ export class WriteGuard {
     if ("no" in r) return r.no;
     const g = r.g;
     if (!g.insert) return { op: "insert", table: t.name, why: "op", text: `${this.route} can't add rows to ${t.name}` };
+    const closed = this.trap("insert", t, Object.keys(given).filter((c) => given[c] !== null && given[c] !== undefined));
+    if (closed) return closed;
     if (g.insert !== "*") {
       const bad = Object.keys(given).filter((c) => !g.insert!.includes(c) && !isDefault(t, c, given[c]));
       if (bad.length) return { op: "insert", table: t.name, why: "column", text: `${this.route} may not set ${bad.map((c) => `${t.name}.${c}`).join(", ")} on a new row (it may set ${g.insert.join(", ")}; the rest take their defaults)` };
@@ -285,6 +299,8 @@ export class WriteGuard {
     const no = this.mine("update", t, g, cur);
     if (no) return no;
     const changed = Object.keys(patch).filter((c) => !same(patch[c], cur[c]));
+    const closed = this.trap("update", t, changed);
+    if (closed) return closed;
     if (g.owner && changed.includes(g.owner)) return { op: "update", table: t.name, why: "owner", text: `${this.route} can't change ${t.name}.${g.owner}: it says whose the row is` };
     const up = g.update;
     if (up !== "*") {
@@ -376,11 +392,13 @@ export function recordRefusals(
   }
 }
 
-// The guard for one run of `route`, or null when it may write anything.
-export function guardFor(app: AppConfig, route: RouteConfig | null, user: string | null | undefined): WriteGuard | null {
+// The guard for one run of `route`, or null when it may write anything. `trapStreet`: the
+// platform picked this request for a trap street (src/traps.ts), so the route's trap column is
+// open; on any other run it is closed.
+export function guardFor(app: AppConfig, route: RouteConfig | null, user: string | null | undefined, o: { trapStreet?: boolean } = {}): WriteGuard | null {
   const w = writesFor(app, route);
   if (w === "*") return null;
-  return new WriteGuard(route?.match ?? "this route", w, user ?? null);
+  return new WriteGuard(route?.match ?? "this route", w, user ?? null, o.trapStreet ? null : trapColumn(route));
 }
 
 // ---------------------------------------------------------------- values

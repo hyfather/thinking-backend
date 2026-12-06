@@ -333,6 +333,9 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .decoy-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
 #decoy-log code { font: 12.5px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
 .decoy-tag { color: var(--accent); }
+/* trap streets: copiers, and the copies they made */
+.traps { padding: 36px 0 8px; border-top: 1px solid var(--border); }
+.traps .decoy-lede a { color: var(--accent); text-underline-offset: 3px; }
 .trip-tag { color: var(--critical); }
 
 /* the support desk: tickets by how the agent filed them, appeals and what came of them */
