@@ -96,7 +96,7 @@
     sending = true;
     $("desk-fs").disabled = true;
     status("Sending…");
-    const r = await window.IA.api("/api/support", { method: "POST", body: { message, ...(about ? { about } : {}) } }, (s) => status(s === "running" ? "An agent is reading it…" : "Waiting for a free agent…"));
+    const r = await window.IA.api("/api/support", { method: "POST", body: { message, ...(about ? { about } : {}) } }, (p) => status((p?.title ?? "A model is reading it") + "…"));
     sending = false;
     $("desk-fs").disabled = false;
     if (r.status === 200 && typeof r.body.reply === "string") return reply(r.body);
