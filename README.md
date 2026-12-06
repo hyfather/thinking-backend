@@ -1252,9 +1252,10 @@ ops agent. M13 is the real model's half: the same kind of injection, against a r
 
 `/info` has a Hand-ups panel: how many in the last 24 hours, how many were tricks and false alarms,
 what one adds in time and money, by kind, and the latest, never who. `/challenge` shows the first
-reader and how often it called the stronger one. The visitor who sent a request sees its hand-up
-among the run's steps in their Activity panel. `sudo ia handups` adds who, the first model's note
-and the run. Leave `levels` out of `models.json` and there is nothing to hand up to: the tool and
+reader and how often it called the stronger one. The visitor who sent a request sees among the
+run's steps in their Activity panel that it was handed up and the kind of trick suspected, never
+the note: that would tell them what gave them away. `sudo ia handups` adds who, the first model's
+note and the run. Leave `levels` out of `models.json` and there is nothing to hand up to: the tool and
 its instructions go too.
 
 ## Traffic log

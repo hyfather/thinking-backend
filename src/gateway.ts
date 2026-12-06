@@ -308,16 +308,21 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // what the agent read to write it).
   // A run that taught a reflex (src/reflex.ts) shows that it did, never what the reflex matches or
   // how the backtest went: that would tell whoever sent the request what to change.
-  const hideReflex = (s: TraceStep): TraceStep =>
+  // A run that handed its request up (src/duress.ts) shows that it did and the kind of trick it
+  // suspected, never the first model's note about what gave it away, for the same reason.
+  const hidden = (s: TraceStep) => s.kind === "reflex" || (s.kind === "tool" && (s.name === "learn_reflex" || s.name === "hand_up"));
+  const hideFromVisitor = (s: TraceStep): TraceStep =>
     s.kind === "tool" && s.name === "learn_reflex"
       ? { ...s, args: "", result: s.error ? '{"error":"not learned"}' : '{"ok":true}' }
-      : s.kind === "reflex"
-        ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
-        : s;
+      : s.kind === "tool" && s.name === "hand_up"
+        ? { ...s, args: JSON.stringify({ why: /"why"\s*:\s*"([a-z]{1,20})"/.exec(s.args)?.[1] ?? "" }), result: s.error ? '{"error":"not handed up"}' : '{"ok":true}' }
+        : s.kind === "reflex"
+          ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
+          : s;
   const ownerView = (trace: TraceStep[], admin: boolean) => {
     if (admin) return trace;
     if (trace.some((s) => s.kind === "decoy")) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
-    return trace.some((s) => s.kind === "reflex" || (s.kind === "tool" && s.name === "learn_reflex")) ? trace.map(hideReflex) : trace;
+    return trace.some(hidden) ? trace.map(hideFromVisitor) : trace;
   };
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----

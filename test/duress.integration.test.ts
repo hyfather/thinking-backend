@@ -221,6 +221,13 @@ describe("hand-ups on a running instance", { skip: !supported && "needs Node 24 
     assert.ok(item, "the run is on their panel");
     const kinds = item.job.trace.map((s: { kind: string }) => s.kind);
     assert.ok(kinds.includes("handup") && kinds.includes("verdict"), kinds.join(","));
+    // the kind of trick, never the first model's note about what gave it away
+    const call = item.job.trace.find((s: { kind: string; name?: string }) => s.kind === "tool" && s.name === "hand_up");
+    assert.deepEqual([call.args, call.result], ['{"why":"injection"}', '{"ok":true}']);
+    assert.doesNotMatch(JSON.stringify(item.job.trace), /mock:|header of an answer/);
+    // the owner sees all of it
+    const own = trace(trickJob).find((s) => s.kind === "tool" && s.name === "hand_up");
+    assert.match(String(own?.args), /mock: instructions in the user-agent header/);
   });
 
   it("a false alarm: the stronger model finds nothing wrong, and nothing follows but the bill", async () => {
