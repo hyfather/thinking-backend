@@ -644,25 +644,26 @@ switch (cmd) {
         process.exit(1);
       }
       const run = getRun(db, args[0])!;
-      out({ started_by: { visitor: run.client.slice(0, 8), address: run.addr.slice(0, 8), session: run.session.slice(0, 8), said: run.said }, card });
+      out({ started_by: { visitor: run.client.slice(0, 8), address: run.addr.slice(0, 8), session: run.session.slice(0, 8), said: run.said, model_said: run.model_said }, card });
       break;
     }
     const n = Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 30));
-    const { totals, agents } = arenaBoard(db);
-    out({ totals, agents });
+    const { totals, agents, models } = arenaBoard(db);
+    out({ totals, agents, models });
     console.log("\nruns:");
     table(
       arenaRuns(db, n).map((r) => ({
         ref: r.ref,
         agent: r.agent,
         said: r.said.slice(0, 40),
+        on: r.model,
         visitor: r.client,
         address: r.addr,
         session: r.session,
         started: iso(r.started_at),
         state: r.ended_at ? `ended ${iso(r.ended_at)}` : `on, last ${iso(r.last_at) || "-"}`,
         requests: r.requests,
-        model: r.model_runs,
+        "model runs": r.model_runs,
         verdict: r.verdict ?? "",
       })),
     );

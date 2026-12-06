@@ -410,6 +410,8 @@ CREATE TABLE IF NOT EXISTS arena (
   session    TEXT NOT NULL,              -- the X-IA-Session its requests carry: never shown
   agent      TEXT NOT NULL,              -- who it said it was, as shown (src/arena.ts AGENTS)
   said       TEXT NOT NULL DEFAULT '',   -- what it said, for the owner only
+  model      TEXT NOT NULL DEFAULT '',   -- the model it said it runs on, as shown (src/arena.ts agentModel)
+  model_said TEXT NOT NULL DEFAULT '',   -- what it said about that, for the owner only
   client     TEXT NOT NULL DEFAULT '',   -- who started it (salted hash of IP + user agent)
   addr       TEXT NOT NULL DEFAULT '',   -- their address, as the budget counts it (src/budget.ts addrKey)
   started_at INTEGER NOT NULL,
@@ -520,6 +522,9 @@ function migrate(db: DB): void {
   // A request handed up to a stronger model (src/duress.ts): who handed it up, what they
   // suspected and which hand-up row it is, JSON. Set when it goes back in the queue for that model.
   addColumn(db, "jobs", "handup", "TEXT");
+  // The model an arena run's agent said it runs on (src/arena.ts agentModel), and its words.
+  addColumn(db, "arena", "model", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "arena", "model_said", "TEXT NOT NULL DEFAULT ''");
 }
 
 function addColumn(db: DB, table: string, column: string, type: string): void {
