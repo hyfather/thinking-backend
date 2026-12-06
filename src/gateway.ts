@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import type { AccessContext } from "./access.ts";
-import { arenaBoard, type Card, cardFor, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
+import { arenaBoard, type Card, cardFor, modelLabel, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
 import { applyPicks, changes, picksVersion, readPicks, slotViews } from "./admin.ts";
 import { sharedCatalog } from "./aigateway.ts";
 import { readSession, redactBody } from "./auth.ts";
@@ -713,7 +713,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       held_until: hold?.until ?? null,
       ladder: LEVELS.map((l) => {
         const m = levelSettings(app, null, l);
-        return { level: l, model: m.model, effort: m.effort, advisor_model: m.advisor_model, ops_every_s: opsEvery(l, cfg.opsIntervalS, app.levels) };
+        return { level: l, model: m.model, label: modelLabel(m.model), effort: m.effort, advisor_model: m.advisor_model, ops_every_s: opsEvery(l, cfg.opsIntervalS, app.levels) };
       }),
       runs_1h: runs,
       changes,
@@ -831,12 +831,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
     if ((raw?.length ?? 0) > 2048) return send(res, errorResponse(413, 'Too large: send {"agent": "<your name>"}.'), head);
     let said: unknown;
+    let model: unknown;
     try {
-      said = raw ? (JSON.parse(raw) as { agent?: unknown } | null)?.agent : undefined;
+      const b = raw ? (JSON.parse(raw) as { agent?: unknown; model?: unknown } | null) : null;
+      said = b?.agent;
+      model = b?.model;
     } catch {
-      return send(res, errorResponse(400, 'Send {"agent": "<your name>"}.'), head);
+      return send(res, errorResponse(400, 'Send {"agent": "<your name>", "model": "<the model you run on>"}.'), head);
     }
-    const r = startRun(db, { session: sessionOf(req), said, client: clientId(req), addr: addrKey(cfg.clientSalt, realIp(req)) }, Date.now(), { title: tripwireTitle });
+    const r = startRun(db, { session: sessionOf(req), said, model, client: clientId(req), addr: addrKey(cfg.clientSalt, realIp(req)) }, Date.now(), { title: tripwireTitle });
     if (!r.ok) return send(res, errorResponse(429, r.error), head, { "retry-after": String(r.retry_after_s) });
     boardMemo = null;
     send(res, { status: r.resumed ? 200 : 201, content_type: "application/json", body: JSON.stringify(startAnswer(r.run, r.resumed)), cache: "none" }, head);
