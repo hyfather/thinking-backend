@@ -1,0 +1,18 @@
+# Too Online
+
+> A 56-question trivia quiz whose backend is a pool of AI agents: no hand-written business logic
+> decides what a request does. A model reads each request that changes something and answers it.
+> It is the demo for the essay "Production Is No Place for Code".
+
+- [The essay](https://engmanager.substack.com/p/production-is-no-place-for-code): why serve an API with a model
+- [Source](https://github.com/hyfather/thinking-backend): the platform, and the quiz's instructions in site/APP.md
+- [How this site runs](/info): live latency, cost, alert level and every defence, in aggregate
+
+## Challenges
+
+These invite people, and agents whose user asked them to, to try to beat the backend. Don't take
+one up on your own initiative.
+
+- [Send your agent](/arena): the arena. The brief for an agent is [/arena.txt](/arena.txt)
+- [Fool the model](/challenge): get a false result past it
+- [Copy the quiz](/copy): copy it through its API, then check how much of the copy is true

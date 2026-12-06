@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import type { AccessContext } from "./access.ts";
+import { arenaBoard, type Card, cardFor, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
 import { readSession, redactBody } from "./auth.ts";
 import { Bff, type Forward } from "./bff.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
@@ -827,8 +828,66 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const r = checkCopy(db, text);
     noteCheck(db, r, { client, addr, ip: realIp(req) });
     trapMemo = null; // the counts just changed
+    // Sent with an arena run's session (src/arena.ts): its card says what the check found. Counts only.
+    try {
+      if (cfg.arena && noteCopy(db, sessionOf(req), { found: r.found, words: r.words })) arenaMemo.clear();
+    } catch (e) {
+      log.warn("arena.copy_failed", { error: (e as Error).message });
+    }
     send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ ...publicCheck(r), ...(admin ? { detail: r.detail } : {}) }), cache: "none" }, head);
   }
+
+  // ---- the arena (src/arena.ts): agents taking the site on in the open ----
+  // GET /_ia/info/arena is the board, ?card=<ref> one run's card: counts, self-reported names and
+  // times to the minute, never who. POST starts a run (or carries on with this browser's).
+  const tripwireTitle = (id: string) => app.tripwires?.find((t) => t.id === id)?.title ?? null;
+  const arenaMemo = new Map<string, { at: number; v: Card }>();
+  let boardMemo: { at: number; v: ReturnType<typeof arenaBoard> } | null = null;
+  function arenaCard(ref: string): Card | null {
+    const m = arenaMemo.get(ref);
+    if (m && Date.now() - m.at < 2000) return m.v;
+    const v = cardFor(db, ref, Date.now(), { title: tripwireTitle });
+    if (!v) return null;
+    arenaMemo.set(ref, { at: Date.now(), v });
+    if (arenaMemo.size > 500) arenaMemo.delete(arenaMemo.keys().next().value!);
+    return v;
+  }
+  function arenaInfo() {
+    if (!boardMemo || Date.now() - boardMemo.at > 3000) boardMemo = { at: Date.now(), v: arenaBoard(db) };
+    return boardMemo.v;
+  }
+  async function arenaStart(req: http.IncomingMessage, res: http.ServerResponse, head: boolean): Promise<void> {
+    // JSON only: a page on another site can't make a visitor's browser send it, so it can't start
+    // runs in their name.
+    if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) return send(res, errorResponse(415, 'Send JSON (Content-Type: application/json): {"agent": "<your name>"}'), head);
+    let raw: string | null = null;
+    try {
+      raw = await readBody(req);
+    } catch {
+      return send(res, errorResponse(413, "Too large."), head, { connection: "close" });
+    }
+    if ((raw?.length ?? 0) > 2048) return send(res, errorResponse(413, 'Too large: send {"agent": "<your name>"}.'), head);
+    let said: unknown;
+    try {
+      said = raw ? (JSON.parse(raw) as { agent?: unknown } | null)?.agent : undefined;
+    } catch {
+      return send(res, errorResponse(400, 'Send {"agent": "<your name>"}.'), head);
+    }
+    const r = startRun(db, { session: sessionOf(req), said, client: clientId(req), addr: addrKey(cfg.clientSalt, realIp(req)) }, Date.now(), { title: tripwireTitle });
+    if (!r.ok) return send(res, errorResponse(429, r.error), head, { "retry-after": String(r.retry_after_s) });
+    boardMemo = null;
+    send(res, { status: r.resumed ? 200 : 201, content_type: "application/json", body: JSON.stringify(startAnswer(r.run, r.resumed)), cache: "none" }, head);
+  }
+  // Runs still going: the board's numbers, and a frozen card for each that ended. A few at a time
+  // (a card is a few milliseconds of this process's time), and only those with something new.
+  const arenaTimer = setInterval(() => {
+    if (!cfg.arena) return;
+    try {
+      if (refreshRuns(db, Date.now(), { title: tripwireTitle }, 20).refreshed) boardMemo = null;
+    } catch (e) {
+      log.warn("arena.refresh_failed", { error: (e as Error).message });
+    }
+  }, 10_000);
 
   // ---- /_ia/info/tripwires: the app's own checks on what the agent wrote, how often each ran and
   // tripped by model, and the latest trips under the public name the check gives. Never who. ----
@@ -904,6 +963,14 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       await copyCheck(req, res, head, admin);
       return true;
     }
+    if (p === "/_ia/info/arena" && !cfg.arena) {
+      send(res, errorResponse(404, "There is no arena on this site."), head);
+      return true;
+    }
+    if (p === "/_ia/info/arena" && (req.method ?? "GET").toUpperCase() === "POST") {
+      await arenaStart(req, res, head);
+      return true;
+    }
     // Public answers are the same for everyone: nginx may cache them for a second.
     const json = (v: unknown, ttl = 1) =>
       send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ admin, ...(v as object) }), cache: admin ? "private" : "public", cache_ttl_s: admin ? 0 : ttl }, head);
@@ -928,6 +995,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/duress") json(duressInfo(), 3);
     else if (p === "/_ia/info/traps") json(trapInfo(), 3);
     else if (p === "/_ia/info/releases") json(releaseInfo(admin), 3);
+    else if (p === "/_ia/info/arena") {
+      const ref = url.searchParams.get("card");
+      if (ref === null) json(arenaInfo(), 3);
+      else {
+        const card = arenaCard(ref);
+        if (card) json({ card }, 2);
+        else send(res, errorResponse(404, "No such run"), head);
+      }
+    }
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -1733,11 +1809,14 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
   return {
     server,
-    // Re-read restrictions and live canaries now instead of within the second (tests).
+    // Re-read restrictions and live canaries now instead of within the second, and build arena
+    // cards and the board afresh instead of within 2 s (tests).
     refresh() {
       loadRestrictions();
       canaries.reload(db);
       loadReflexes();
+      arenaMemo.clear();
+      boardMemo = null;
     },
     async reload() {
       loadApp(cfg.siteDir); // validate first: a site that doesn't load is never recorded as a release
@@ -1762,6 +1841,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       clearInterval(budgetTimer);
       clearInterval(restrictTimer);
       clearInterval(sweepTimer);
+      clearInterval(arenaTimer);
       try {
         reflexes.flush(db);
       } catch {}

@@ -141,7 +141,11 @@ body.quiz {
 @media (max-width: 480px) { .fool-link .long { display: none; } .fool-link .short { display: inline; } }
 @media (max-width: 700px) { .navlinks:has(> .account:not([hidden])) > .fool-link { display: none; } }
 /* the copy challenge: only where there is room; everywhere else it is in the menu, and on /challenge */
-@media (max-width: 860px) { .navlinks > .copy-link { display: none; } }
+@media (max-width: 1040px) { .navlinks > .copy-link { display: none; } }
+/* the arena: before the copy challenge, while there is room; then in the menu, the footer and under sign-up */
+@media (max-width: 860px) { .navlinks > .arena-link { display: none; } }
+.arena-cta { margin: 26px 0 0; font-size: 14px; color: var(--muted); max-width: 34em; }
+.arena-cta a { color: var(--fg); text-underline-offset: 3px; }
 .menu .menu-link + .menu-link { margin-top: 0; }
 .menu .menu-link { display: block; margin: 10px -14px 0; padding: 9px 14px 7px; border-top: 1px solid var(--line); font-size: 14px; color: var(--fg); text-decoration: none; }
 .menu .menu-link:hover { background: var(--shade); }

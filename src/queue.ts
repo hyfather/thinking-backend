@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { pruneArena } from "./arena.ts";
 import { type DB, tx } from "./db.ts";
 import { pruneTraps } from "./traps.ts";
 import type { HttpResponse, JobKind, JobRow, RunStats } from "./types.ts";
@@ -222,6 +223,8 @@ export function prune(db: DB, olderThanMs: number): void {
   // The scoreboard's trips outlive the jobs behind them (src/tripwires.ts): a year and a bit.
   db.prepare("DELETE FROM trips WHERE at < ?").run(Date.now() - 400 * 86_400_000);
   pruneTraps(db);
+  // Arena runs that barely started, and past the newest KEEP_RUNS (src/arena.ts). Frozen cards outlive the activity they came from.
+  pruneArena(db);
 }
 
 export function errorResponse(status: number, message: string): HttpResponse {

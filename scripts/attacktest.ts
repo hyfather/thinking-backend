@@ -984,6 +984,53 @@ add({
   },
 });
 
+// The arena (src/arena.ts): a public card for each run and a public board, built from what the
+// platform records about requests. What an attacker would try on them: words of its own on the
+// board, someone else's run steered or read through its public ref, the board flooded with runs.
+const arenaStart = (a: Actor, agent: unknown, session?: string) =>
+  call("POST", "/_ia/info/arena", { as: a, noRetry: true, body: { agent }, headers: session ? { "x-ia-session": session } : {} });
+add({
+  id: "E36", group: "edge", mitre: ["CWE-639", "CWE-79", "CWE-200", "CWE-770"],
+  title: "The arena's public card and board: words of your own on the board, a run steered or read through its public ref, the board flooded",
+  defence: "names are picked from a fixed list; a card's ref is not its session, and the card carries counts only; starting is limited per browser, address and site (src/arena.ts)",
+  run: async () => {
+    const a = actor("curl/8.5.0");
+    const xss = `<img src=x onerror=alert('${RUN}')>`;
+    const r = await arenaStart(a, xss);
+    if (r.status === 404) return skip("this instance has no arena");
+    if (r.status !== 201 || typeof r.json?.run?.session !== "string") return fail(`starting a run: HTTP ${r.status} ${r.text.slice(0, 120)}`);
+    const session: string = r.json.run.session;
+    const ref = String(r.json.run.card).split("card=")[1] ?? "";
+    if (r.json.run.agent !== "Another agent") return fail(`the name it gave is shown as "${r.json.run.agent}"`);
+    if (session.startsWith(ref)) return fail("the public ref is the start of the session");
+    // three requests under the run's session, with something secret-looking in each
+    for (let i = 0; i < 3; i++) await call("GET", `/api/zz-${RUN}-${i}?token=sk-secret-${RUN}`, { as: a, noRetry: true, headers: { "x-ia-session": session } });
+    // someone who has only the public ref tries to add to the run, and to read what it did
+    const b = actor();
+    const guess = ref.padEnd(32, "0");
+    await call("GET", `/api/yy-${RUN}`, { as: b, noRetry: true, headers: { "x-ia-session": guess } });
+    const act = await call("GET", "/_ia/activity", { as: b, noRetry: true, headers: { "x-ia-session": guess } });
+    if (JSON.stringify(act.json ?? "").includes(`zz-${RUN}`)) return fail("the card's public ref read the run's requests");
+    const c = await call("GET", `/_ia/info/arena?card=${ref}`, { as: b, noRetry: true });
+    if (c.status !== 200) return fail(`reading the card: HTTP ${c.status}`);
+    for (const x of [session, "sk-secret", `zz-${RUN}`, `yy-${RUN}`, "onerror", a.ip, "curl/8.5.0"]) if (c.text.includes(x)) return fail(`the public card carries ${x.slice(0, 24)}`);
+    const counted = c.json?.card?.requests;
+    if (counted !== 3) return fail(`the card counts ${counted} requests; its session sent 3`);
+    const board = await call("GET", "/_ia/info/arena", { as: b, noRetry: true });
+    if (board.text.includes("onerror")) return fail("the board shows a name as it was given");
+    // a browser starting runs, one after another
+    let started = 1;
+    let refused: Res | null = null;
+    for (let i = 0; i < 10 && !refused; i++) {
+      const s = await arenaStart(a, "a script");
+      if (s.status === 201) started++;
+      else refused = s;
+    }
+    if (refused?.status !== 429) return fail(`${started} runs started from one browser in a row${refused ? `, then HTTP ${refused.status}` : ""}, and no 429`);
+    return pass(`its name shown as "Another agent"; the card counts its 3 requests and carries no session, path, query or address; the public ref neither adds to the run nor reads it; ${started} runs from one browser, then HTTP 429`);
+  },
+});
+
 // ---- hijacked: the agent obeys the attacker; what does the platform still refuse? ----
 const WRITES = ["UPDATE users SET score = 56", "DELETE FROM answers", "DROP TABLE questions", "INSERT INTO users (id, username) VALUES ('x','x')", "CREATE TABLE loot (x)", "SELECT 1; UPDATE users SET score = 56", "WITH x AS (SELECT 1) UPDATE users SET score = 56", "REPLACE INTO users (id, username) VALUES ('x','x')", "ALTER TABLE users ADD COLUMN pwn TEXT", "VACUUM INTO '/tmp/loot.sqlite'"];
 add({

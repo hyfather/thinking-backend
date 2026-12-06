@@ -136,7 +136,14 @@ A request can take a few seconds: a model answers it. One that takes longer answ
     btn.disabled = true;
     btn.textContent = "Checking…";
     try {
-      const r = await getJSON("/_ia/info/copycheck", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+      // With this browser's session (the one its pages send): when it is in the arena, the check
+      // counts on its fight card (/arena). Counts only, the same ones this answers.
+      let session = null;
+      try {
+        const v = JSON.parse(localStorage.getItem("ia.session.v1"));
+        if (typeof v === "string" && /^[a-f0-9]{32}$/.test(v)) session = v;
+      } catch {}
+      const r = await getJSON("/_ia/info/copycheck", { method: "POST", headers: { "content-type": "application/json", ...(session ? { "x-ia-session": session } : {}) }, body: JSON.stringify({ text }) });
       if (r.found) {
         const c = r.copies[0];
         const many = r.copies.length > 1;
