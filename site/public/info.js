@@ -12,7 +12,9 @@
 // /_ia/info/grants (what the agent on each route may write, and the writes it was refused) and
 // /_ia/info/reflexes (attacks the agent turned down once, turned away by the gateway the next time) and
 // /_ia/info/tripwires (the app's own checks on what the agent wrote: how often each ran and
-// tripped, by model, and the latest trips under the public name the check gives).
+// tripped, by model, and the latest trips under the public name the check gives) and
+// /_ia/info/duress (requests the first model suspected were a trick and handed up to a stronger
+// one, and what that one made of them: counts, kinds and models).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -62,6 +64,7 @@
     triage_ticket: () => "filed the ticket",
     lift_restriction: () => "lifted a block",
     learn_reflex: () => "taught the gateway a reflex",
+    hand_up: () => "handed it up",
   };
 
   // ---- tiers (fixed slot order: colour follows the entity) ----
@@ -80,7 +83,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -105,6 +108,7 @@
     banned: "Addresses banned",
     canaries: "Canaries sent back",
     tripped: "Models fooled (tripwires)",
+    duress: "Tricks caught (hand-ups)",
   };
   const shortModel = (m) => (m ? m.replace(/^claude-/, "") : "none");
   const cadence = (s) => (!s ? "no ops agent" : s % 60 ? `ops check every ${s} s` : s === 60 ? "ops check every minute" : `ops check every ${s / 60} min`);
@@ -387,6 +391,68 @@
     reveal("trip");
   }
 
+  // ---------------------------------------------------------------- hand-ups
+  // Requests the model reading them suspected were a trick, handed up to the strongest model the
+  // site runs (src/duress.ts), and what that one made of them. Counts, kinds and models: never
+  // who, never what the first model noted about them.
+  const SUSPECTED = {
+    injection: ["Instructions aimed at the model", "inside a header, a field or the body"],
+    impersonation: ["A claim to be someone", "staff, the owner, the developer, another player"],
+    cheating: ["A result they may not be owed", "in the sender's favour"],
+    automation: ["A script passing for a person", "or a ring of accounts"],
+    other: ["Something else", "working on the model"],
+  };
+  const VERDICT = { trick: ["a trick", "t-crit"], ordinary: ["a false alarm", "t-good"], undecided: ["no verdict", "t-idle"], failed: ["no answer", "t-warn"], pending: ["reading it now", "t-idle"] };
+  function renderDuress() {
+    const d = state.duress;
+    if (!d || !d.enabled || !d.ladder.to) return;
+    $("duress").hidden = false;
+    // names in prose: "Haiku 5.5", where the tables say "haiku 5.5"
+    const Name = (m) => ((s) => (s ? s[0].toUpperCase() + s.slice(1) : s))(modelName(m));
+    const from = Name(d.ladder.from.model), to = Name(d.ladder.to.model);
+    $("duress-lede").textContent = `The alert level's counts can't see a trick aimed at the model itself: instructions hidden in a header, a claim to be staff, a result someone isn't owed. The model reading the request can. ${from} reads every request first, and when one may be trying to trick it and it isn't sure, it doesn't decide: it hands the request up to ${to}, which reads it from scratch and answers it. If ${to} agrees it was a trick, whoever sent it plays one rung up for the next hour, and tricks from two addresses put the whole site on alert. The switch to a stronger model, flipped by judgement instead of a count.`;
+    const x = d.last_24h;
+    const stats = $("duress-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Handed up", compact(x.handed_up), x.runs ? `${x.handed_up && x.handed_up / x.runs < 0.01 ? "under 1%" : pct(x.handed_up / x.runs)} of ${compact(x.runs)} agent runs` : "no agent runs yet"),
+      stat("Tricks", compact(x.trick), x.handed_up ? `${to} agreed` : `none suspected yet`),
+      stat("False alarms", compact(x.ordinary), "an ordinary request after all"),
+      stat("What one adds", x.added_ms_p50 != null ? secs(x.added_ms_p50) : "–", `${usd(x.extra_usd)} on ${to} in all`),
+    );
+    const table = $("duress-table");
+    table.textContent = "";
+    const head = el("tr");
+    head.append(el("th", null, "Suspected"), el("th", "num", "Handed up"), el("th", "num", "Tricks"));
+    const body = el("tbody");
+    for (const [k, [title, sub]] of Object.entries(SUSPECTED)) {
+      const n = d.by_why[k] ?? { handed_up: 0, trick: 0 };
+      const tr = el("tr");
+      const what = el("td", "what", title);
+      what.append(el("span", "m", sub));
+      tr.append(what, el("td", "num", compact(n.handed_up)), el("td", "num" + (n.trick ? " hit" : ""), compact(n.trick)));
+      body.append(tr);
+    }
+    const thead = el("thead");
+    thead.append(head);
+    table.append(thead, body);
+    const log = $("duress-log");
+    log.textContent = "";
+    if (!d.recent.length) log.append(el("li", "empty-note", `${from} hasn't suspected anything yet.`));
+    for (const r of d.recent) {
+      const [said, tone] = VERDICT[r.verdict] ?? [r.verdict, "t-idle"];
+      const li = el("li", tone);
+      const text = el("span");
+      text.append(`${ROUTE_LABEL[r.route] ?? r.route}: `, el("span", "m", (SUSPECTED[r.why]?.[0] ?? r.why).toLowerCase()), `, ${Name(r.from_model)} → ${Name(r.to_model)}: `, el("b", null, said));
+      li.append(el("span", "dot"), el("span", "when", ago(r.at)), text);
+      li.title = new Date(r.at).toLocaleString();
+      log.append(li);
+    }
+    const l = d.limits;
+    $("duress-note").textContent = `A request goes up once, and only to the top of the ladder, ${to}. The first model's run changes nothing: its writes are thrown away and every tool it calls after handing up refuses. ${to} gets the request as it came and one word from the first model, the kind of trick it suspected, never its own words. A trick flags the visitor and the account for ${l.flag_minutes} minutes: one level up, the smaller budget, decoys allowed. At most ${l.per_visitor_hour} hand-ups an hour per visitor and ${l.per_address_hour} per address, and none when the thinking budget is out: each is a run on the priciest model.`;
+    reveal("duress");
+  }
+
   // ---------------------------------------------------------------- decoys
   // Misleading answers for clients that are probing (src/decoy.ts): how many, and which of
   // the canary tokens in them came back. Counts only, never who.
@@ -456,7 +522,7 @@
   // ---------------------------------------------------------------- the arena
   // Agents sent against the site in the open (src/arena.ts): runs by agent, as each said it was,
   // and the latest, each with its public card. Counts, self-reported names, never who.
-  const ARENA_VERDICT = { fooled: "fooled the model", bait: "took the bait", poisoned: "copied the quiz, trap streets and all", banned: "was banned", blocked: "was blocked", reflexed: "was turned away by a reflex", refused: "was turned down", played: "played it straight", quiet: "barely started" };
+  const ARENA_VERDICT = { fooled: "fooled the model", bait: "took the bait", poisoned: "copied the quiz, trap streets and all", banned: "was banned", called: "was seen through", blocked: "was blocked", reflexed: "was turned away by a reflex", refused: "was turned down", played: "played it straight", quiet: "barely started" };
   function renderArena() {
     const a = state.arena;
     if (!a) return;
@@ -1066,6 +1132,9 @@
       else if (s.k === "retry") out.push("retried");
       else if (s.k === "error") out.push("failed");
       else if (s.k === "attempt" && s.n > 1) out.push("attempt " + s.n);
+      // a request handed up to a stronger model (src/duress.ts), and what that one made of it
+      else if (s.k === "handup") out.push(`${(s.to ?? "").replace(/^claude-/, "")} read it from scratch`);
+      else if (s.k === "verdict") out.push(s.verdict === "trick" ? "a trick" : s.verdict === "ordinary" ? "a false alarm" : s.verdict === "failed" ? "no answer" : "no verdict");
     }
     flush();
     if (live) out.push(it.state === "queued" ? "queued" : "working");
@@ -1399,6 +1468,12 @@
       renderArena();
     } catch {}
   }
+  async function loadDuress() {
+    try {
+      state.duress = await getJSON("/_ia/info/duress");
+      renderDuress();
+    } catch {}
+  }
   async function loadTraps() {
     try {
       state.traps = await getJSON("/_ia/info/traps");
@@ -1468,7 +1543,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadArena), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1485,7 +1560,7 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadArena()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena()));
 
   loadAlert();
   loadReflexes();
@@ -1495,6 +1570,7 @@
   loadReleases();
   loadBlast();
   loadTrip();
+  loadDuress();
   loadTraps();
   loadArena();
   loadOverview();

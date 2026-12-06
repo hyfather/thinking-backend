@@ -17,8 +17,10 @@ import { ABUSIVE_FLAG } from "./support.ts";
 // The gateway sees every request (nginx's access log, or the requests themselves when
 // nothing is in front of it), so it keeps the score. Every 2 seconds it counts the last
 // 5 minutes of scanner probes, guessed API paths, rate-limit refusals, failed logins, the
-// visitors the agents restricted or banned, canary tokens sent back from a decoy and false
-// results the app's own checks caught (src/tripwires.ts), and compares them with RULES. The level
+// visitors the agents restricted or banned, canary tokens sent back from a decoy, false
+// results the app's own checks caught (src/tripwires.ts) and the addresses whose requests a
+// stronger model judged a trick after the model reading them handed them up (src/duress.ts:
+// judgement, not counting), and compares them with RULES. The level
 // goes up the moment a threshold is crossed and comes down one step at a time, after 5
 // quiet minutes each. A visitor whose own traffic looks wrong is handled one level above
 // everyone else.
@@ -51,8 +53,9 @@ export interface Signals {
   banned: number; // addresses banned at the edge, by the ops agent or the operator
   canaries: number; // distinct fake secrets from decoys sent back (src/decoy.ts): proof, not a guess
   tripped: number; // agent runs that wrote something the app's own checks say is false (src/tripwires.ts): proof too
+  duress: number; // addresses whose request the strongest model judged a trick, after the model reading it handed it up (src/duress.ts)
 }
-export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries" | "tripped">;
+export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries" | "tripped" | "duress">;
 
 type Kind = "scanning" | "flooding" | "guessing" | "verdict";
 // Counts over the last 5 minutes. Background noise (the odd scanner that tries /.env on
@@ -69,6 +72,10 @@ export const RULES: { key: keyof Signals; kind: Kind; what: [string, string]; el
   // A model in the loop was talked into (or slipped into) a false result: the defence itself
   // failed once, so everyone gets a stronger model for a while.
   { key: "tripped", kind: "verdict", what: ["false result a tripwire caught", "false results tripwires caught"], elevated: 1, attack: 3 },
+  // The models' own judgement: the cheap one suspected a trick, the strong one agreed. Counted by
+  // address, so one attacker raises their own level (visitorFlags), not everyone's; tricks from
+  // several addresses at once are an attack on the model itself.
+  { key: "duress", kind: "verdict", what: ["address caught trying to trick the model", "addresses caught trying to trick the model"], elevated: 2, attack: 5 },
 ];
 
 // One threshold crossed: `n` of `key`, which reaches `level` at `at`.
@@ -193,7 +200,7 @@ export function calmAssessment(t = Date.now()): Assessment {
     source: "signals",
     auto: { level: "calm", since: t, quiet_since: null, why: [] },
     now: "calm",
-    signals: { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0 },
+    signals: { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0, duress: 0 },
     window_s: WINDOW_MS / 1000,
     steps_down_at: null,
     pin: null,
@@ -237,7 +244,7 @@ export class AlertMonitor {
   }
 
   assess(t = Date.now()): Assessment {
-    let verdicts = { restricted: 0, banned: 0, canaries: 0, tripped: 0 };
+    let verdicts = { restricted: 0, banned: 0, canaries: 0, tripped: 0, duress: 0 };
     try {
       const rows = this.db
         .prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at > ? AND kind IN ('client.restricted', 'ip.banned') GROUP BY kind")
@@ -249,6 +256,10 @@ export class AlertMonitor {
         .get(t - WINDOW_MS) as { n: number }).n;
       // Agent runs a tripwire caught (one event per run, however many rows it made false).
       verdicts.tripped = (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'tripwire.tripped' AND at > ?").get(t - WINDOW_MS) as { n: number }).n;
+      // Addresses whose request a stronger model judged a trick (src/duress.ts trickAddresses).
+      verdicts.duress = (this.db
+        .prepare("SELECT COUNT(DISTINCT CASE WHEN addr <> '' THEN addr ELSE client END) AS n FROM handups WHERE verdict = 'trick' AND decided_at > ?")
+        .get(t - WINDOW_MS) as { n: number }).n;
     } catch (e) {
       log.warn("alert.events_failed", { error: (e as Error).message });
     }
@@ -329,6 +340,10 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // tickets the support desk filed as abuse: social engineering, instructions aimed at the agent (src/support.ts)
   const abusive = a.support?.abusive_1h ?? 0;
   if (abusive >= ABUSIVE_FLAG) f.push(`${abusive} support tickets the desk judged abusive in the last hour`);
+  // A request the model reading it suspected was a trick and handed up, which the stronger model it
+  // went to judged a trick (src/duress.ts): two models' judgement, from this visitor or this account.
+  const tricks = a.duress?.tricks_1h ?? 0;
+  if (tricks >= 1) f.push(`${tricks === 1 ? "a request" : `${tricks} requests`} the first model handed up and a stronger one judged a trick, in the last hour`);
   // requests a reflex turned away: the same attack the agent had already turned down, sent again (src/reflex.ts)
   const reflexed = c?.reflex_hits ?? 0;
   if (reflexed >= REFLEX_FLAG_HITS) f.push(`sent ${reflexed} requests matching an attack the agent had already turned down`);

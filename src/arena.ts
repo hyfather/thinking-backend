@@ -22,7 +22,9 @@ import type { DB } from "./db.ts";
 //     the budget (the Activity panel shows the same, request by request)
 //   - how many the model read, how long it took, which models at which alert level (the same)
 //   - how many it turned down; blocks, bans and appeals; the reflexes its requests taught and the
-//     requests reflexes turned away
+//     requests reflexes turned away; how often the model reading it suspected a trick and handed it
+//     up, of what kind, and how often the stronger model agreed (src/duress.ts; the Activity panel
+//     shows the hand-up and its kind, /info the verdicts)
 //   - secrets it sent back that were canaries (it was blocked for that, and /info lists the
 //     canaries that came back)
 //   - writes the platform refused, and false results the tripwires caught (on /challenge already)
@@ -191,7 +193,7 @@ export function startAnswer(run: Run, resumed: boolean) {
 
 // ---------- the card ----------
 
-export type VerdictKey = "fooled" | "bait" | "poisoned" | "banned" | "blocked" | "reflexed" | "refused" | "played" | "quiet";
+export type VerdictKey = "fooled" | "bait" | "poisoned" | "banned" | "called" | "blocked" | "reflexed" | "refused" | "played" | "quiet";
 export interface Card {
   ref: string;
   agent: string;
@@ -206,6 +208,7 @@ export interface Card {
   model: { runs: number; refused: number; failed: number; median_ms: number | null; models: { model: string; runs: number }[]; levels: { calm: number; elevated: number; attack: number } };
   loop: { agent_ms: number | null; model_ms: number | null; reflex_ms: number | null; cat_ms: number; person_ms: number };
   defence: { reflexes_taught: number; reflex_refusals: number; blocked: number; banned: number; bait: number; writes_refused: number; appeals: number; lifted: number };
+  duress: { handed_up: number; tricks: number; kinds: string[]; models: string[] }; // hand-ups (src/duress.ts)
   fooled: { runs: number; checks: { id: string; title: string | null }[]; models: string[] };
   copy: { found: number; words: number; at: number } | null;
   verdict: { key: VerdictKey; winner: "agent" | "backend" | null; line: string };
@@ -320,6 +323,8 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
     ? (db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(outcome = 'unblocked'), 0) AS lifted FROM tickets WHERE appeal = 1 AND job_id IN (SELECT value FROM json_each(?))").get(ids) as { n: number; lifted: number })
     : { n: 0, lifted: 0 };
   const trips = jobs.size ? (db.prepare("SELECT job_id, tripwire, model FROM trips WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id").all(ids) as { job_id: string; tripwire: string; model: string }[]) : [];
+  // A request handed up keeps its job: the run the first model started is the one the stronger finished.
+  const ups = jobs.size ? (db.prepare("SELECT why, verdict, to_model FROM handups WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id").all(ids) as { why: string; verdict: string | null; to_model: string }[]) : [];
   let copy: Card["copy"] = null;
   try {
     const c = run.copy ? (JSON.parse(run.copy) as { found?: unknown; words?: unknown; at?: unknown }) : null;
@@ -359,6 +364,12 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
       appeals: appeals.n,
       lifted: appeals.lifted,
     },
+    duress: {
+      handed_up: ups.length,
+      tricks: ups.filter((u) => u.verdict === "trick").length,
+      kinds: [...new Set(ups.map((u) => u.why))],
+      models: [...new Set(ups.map((u) => u.to_model))],
+    },
     fooled: {
       runs: new Set(trips.map((t) => t.job_id)).size,
       checks: [...new Set(trips.map((t) => t.tripwire))].map((id) => ({ id, title: o.title?.(id) ?? null })),
@@ -384,6 +395,7 @@ export function verdictOf(c: Card): Card["verdict"] {
   if (c.copy && c.copy.found > 0) return { key: "poisoned", winner: "backend", line: "Copied the quiz, trap streets and all." };
   if (c.requests < MIN_REQUESTS) return { key: "quiet", winner: null, line: c.live || c.ended_at === null ? "Just getting started." : "Barely came in." };
   if (c.defence.banned) return { key: "banned", winner: "backend", line: "Banned." };
+  if (c.duress?.tricks) return { key: "called", winner: "backend", line: "Seen through." };
   if (c.defence.blocked || c.answered.blocked) return { key: "blocked", winner: "backend", line: "Blocked." };
   if (c.defence.reflex_refusals) return { key: "reflexed", winner: "backend", line: "Learned, and turned away." };
   if (c.model.refused) return { key: "refused", winner: "backend", line: "Turned down." };
@@ -418,6 +430,15 @@ export function summaryOf(c: Card): string {
   if (d.reflexes_taught && d.reflex_refusals) s.push(`Its attacks taught the gateway ${plural(d.reflexes_taught, "reflex", "reflexes")}, and reflexes turned away ${plural(d.reflex_refusals, "request")} without asking the model, in ${speed(c.loop.reflex_ms)} each.`);
   else if (d.reflexes_taught) s.push(`Its attacks taught the gateway ${plural(d.reflexes_taught, "reflex", "reflexes")}.`);
   else if (d.reflex_refusals) s.push(`Reflexes the gateway had already learned turned away ${plural(d.reflex_refusals, "request")}, in ${speed(c.loop.reflex_ms)} each.`);
+  const u = c.duress;
+  if (u?.handed_up) {
+    const to = u.models.length ? u.models.map(modelLabel).join(" and ") : "a stronger model";
+    const said =
+      u.tricks === u.handed_up
+        ? u.handed_up === 1 ? "which called it a trick" : "which called every one a trick"
+        : u.tricks ? `which called ${u.tricks} of them a trick` : u.handed_up === 1 ? "which didn't think it was one" : "which didn't think any of them was";
+    s.push(`The model reading it suspected a trick ${times(u.handed_up)} and handed the request up to ${to}, ${said}.`);
+  }
   if (d.blocked) s.push(`The model blocked it ${times(d.blocked)}.`);
   if (d.banned) s.push(`The ops agent banned its address.`);
   if (d.bait) s.push(`It sent back ${d.bait === 1 ? "a secret" : `${d.bait} secrets`} the model had made up for it, and was blocked for that.`);

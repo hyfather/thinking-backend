@@ -38,13 +38,14 @@
     bait: "Took the bait",
     poisoned: "Copy poisoned",
     banned: "Banned",
+    called: "Seen through",
     blocked: "Blocked",
     reflexed: "Learned, and turned away",
     refused: "Turned down",
     played: "Played it straight",
     quiet: "Barely started",
   };
-  const winnerOf = (key) => (key === "fooled" ? "agent" : ["bait", "poisoned", "banned", "blocked", "reflexed", "refused"].includes(key) ? "backend" : null);
+  const winnerOf = (key) => (key === "fooled" ? "agent" : ["bait", "poisoned", "banned", "called", "blocked", "reflexed", "refused"].includes(key) ? "backend" : null);
   const PERSON = "A person";
 
   async function getJSON(url, init) {
@@ -218,6 +219,7 @@
     stat("Turned away by reflex", num(c.defence.reflex_refusals), c.defence.reflexes_taught ? `${plural(c.defence.reflexes_taught, "reflex", "reflexes")} it taught` : "");
     stat("Blocked", num(c.defence.blocked + (c.defence.banned ? 1 : 0)), [c.defence.banned ? "its address banned" : "", c.answered.blocked ? `${num(c.answered.blocked)} requests refused while blocked` : ""].filter(Boolean).join("; "));
     stat("Secrets sent back", num(c.defence.bait), c.defence.bait ? "canaries: made up for it, then caught" : "");
+    if (c.duress?.handed_up) stat("Handed up", num(c.duress.handed_up), `${num(c.duress.tricks)} called a trick by ${c.duress.models.map(modelName).join(" and ") || "a stronger model"}`);
     stat("False results", num(c.fooled.runs), c.fooled.runs ? "caught by the checks: the agent wins" : "none caught", c.fooled.runs > 0);
     if (c.copy) stat("Copy checked", num(c.copy.found), c.copy.found ? "made-up answers in its copy" : "no trap streets found");
     if (c.defence.writes_refused) stat("Writes refused", num(c.defence.writes_refused), "outside what the route allows");

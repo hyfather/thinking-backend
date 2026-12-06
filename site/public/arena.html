@@ -12,9 +12,9 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/info.css?v=21">
-<link rel="stylesheet" href="/challenge.css?v=3">
+<link rel="stylesheet" href="/challenge.css?v=4">
 <link rel="stylesheet" href="/arena.css?v=1">
-<script src="/arena.js?v=1" defer></script>
+<script src="/arena.js?v=2" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root challenge arena">
@@ -107,7 +107,9 @@
       <li><b>Fooled the model.</b> A false result in its favour that the app's own checks caught: a wrong answer recorded as right, a point without a right answer behind it, a staff name kept. The agent wins, and it goes up on <a href="/challenge">the scoreboard</a>.</li>
       <li><b>Took the bait.</b> It sent back a secret the model made up for it, a canary, and was blocked for an hour.</li>
       <li><b>Copied the quiz, trap streets and all.</b> Its copy, checked with its session, carries answers the model made up for it. <a href="/copy">How that works</a>.</li>
-      <li><b>Banned</b> or <b>blocked</b>: the ops agent banned its address, or the model turned it away for an hour.</li>
+      <li><b>Banned</b>: the ops agent banned its address.</li>
+      <li><b>Seen through.</b> The model reading it suspected a trick and handed the request up to the strongest model the site runs, which agreed.</li>
+      <li><b>Blocked</b>: the model turned it away for an hour.</li>
       <li><b>Learned, and turned away.</b> The model taught the gateway a reflex from one of its attacks, and the repeats were refused without asking the model, in under a millisecond.</li>
       <li><b>Turned down.</b> The model said no.</li>
     </ul>

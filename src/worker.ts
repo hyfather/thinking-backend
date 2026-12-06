@@ -6,6 +6,7 @@ import { cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, effectiveModels, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, knobDefaults, type Knobs, noteEdgeRoute, openDb } from "./db.ts";
 import { decoysOn, finishDecoy, wantsDecoy } from "./decoy.ts";
+import { decideHandUp, type DuressRun, duressForOps, duressOn, handUpBlock, handUpGate, noteHandedUp, parsePrior, type Prior, verdictOf } from "./duress.ts";
 import { ClaudeEngine, EngineError } from "./engine/claude.ts";
 import { MockEngine } from "./engine/mock.ts";
 import type { Engine, Profile } from "./engine/types.ts";
@@ -13,10 +14,10 @@ import { grantProblems, guardFor, recordRefusals, writesFor } from "./grants.ts"
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
-import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
+import { claim, complete, enqueue, errorResponse, fail, handUpJob, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
-import { AppStore } from "./store.ts";
+import { AppStore, type Txn } from "./store.ts";
 import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
 import { fileEscalation, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
@@ -68,7 +69,7 @@ export class Worker {
   private wake: (() => void) | null = null;
   private timers: NodeJS.Timeout[] = [];
   private loopDone: Promise<void> | null = null;
-  private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, auth_failed_at: 0 };
+  private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, handed_up: 0, auth_failed_at: 0 };
   private spared = new Map<string, Profile>(); // profiles that have warm spares now
   private alertCache: { at: number; v: Assessment } = { at: 0, v: calmAssessment(0) };
   private ops = { lastAt: Date.now(), lastLevel: "calm" as Level }; // the last scheduled ops check
@@ -190,7 +191,7 @@ export class Worker {
         maxTurns,
         systemPrompt,
         tools: toolsFor(kind, this.cfg, this.app),
-        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app), trapsOn(this.app)),
+        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app), trapsOn(this.app), duressOn(this.app)),
       };
       this.profiles.set(key, p);
     }
@@ -352,6 +353,7 @@ export class Worker {
     let desk: DeskEvidence | undefined; // the same, on a support desk route (src/support.ts)
     let deskRun: DeskRun | undefined; // what the desk's tools asked for in this run
     let reflexRun: ReflexRun | undefined; // what learn_reflex asked for in this run (src/reflex.ts)
+    let duress: DuressRun | undefined; // where this request could be handed up, and whether it was (src/duress.ts)
     let trapRun: TrapRun | undefined; // on a route with trap streets: whether this is one, and what mark_copier asked for (src/traps.ts)
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
@@ -376,8 +378,15 @@ export class Worker {
         deskRun = {};
       }
       if (reflexRoute(route)) reflexRun = {};
+      // Hand-ups (src/duress.ts): whether this request could still go to a stronger model, and
+      // whether it already has (then this model reads it as the one it was handed up to).
+      if (duressOn(this.app)) {
+        const prior = parsePrior(job.handup);
+        const g = handUpGate(this.db, this.app, { route, level, client: job.client, addr: job.addr ?? "", prior });
+        duress = { from: { level, model: profile.model, effort: profile.effort }, to: g.to, ...(g.to ? {} : { why_not: g.why }), ...(prior ? { prior } : {}) };
+      }
       const writes = writesFor(this.app, route);
-      message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), appContext);
+      message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), appContext, duress ? handUpBlock(duress) : undefined);
     } else {
       profile = this.profileFor("ops", null);
       let trigger = "schedule";
@@ -388,11 +397,14 @@ export class Worker {
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
-    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
+    // The stronger model's first go at a handed-up request is marked with its name, and waited in
+    // line since the request went back in the queue, not since it arrived.
+    const upNow = !!duress?.prior && !trace.steps.some((s) => s.kind === "attempt" && s.model);
+    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - (upNow ? duress!.prior!.up_at : job.created_at)), ...(upNow ? { model: profile.model } : {}) });
     // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
     // the owner sees its steps, size or cost.
     if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun };
+    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun, duress };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -418,6 +430,10 @@ export class Worker {
         log.info("ops.check", { healthy: out.healthy, summary: out.summary, actions: out.actions });
         return;
       }
+
+      // The model handed the request up (src/duress.ts): what it answered is thrown away with its
+      // writes, and the request goes back in the queue for the stronger model.
+      if (duress?.handedUp) return this.handUp(job, duress, trace, tx, t0, stats);
 
       let response = sanitizeResponse(res.output);
       let decoyed = false;
@@ -464,6 +480,7 @@ export class Worker {
           this.stats.requeued++;
           const r = requeue(this.db, job.id, `write conflict on ${conflict}`, this.cfg.maxAttempts + 1);
           log.warn("job.conflict", { job: job.id, key: conflict, now: r });
+          if (r === "failed" && duress?.prior) this.decide(duress.prior, null, "failed", trace, stats, profile.model);
           return;
         }
         if (writes.length) trace.add({ kind: "commit", writes });
@@ -481,12 +498,19 @@ export class Worker {
         if (!r.learned) log.info("reflex.not_learned", { job: job.id, route: job.route, why: r.why });
       }
       traceResult(response.status);
+      // A request handed up to this model (src/duress.ts): what it made of the suspicion. Its own
+      // word (`trick` in its output), or what it did: turning the visitor away, or a decoy.
+      if (duress?.prior) {
+        const verdict = verdictOf({ trick: (res.output as { trick?: unknown } | null)?.trick, status: response.status, failed: false, decoy: response.decoy === true, restricted: !!duress.restricted });
+        this.decide(duress.prior, response.status, verdict, trace, stats, profile.model);
+      }
       // An answer for a visitor who could be given a decoy, or for a copier on a route with trap
       // streets, is theirs alone, even one the agent made up without saying so: it never goes in
       // the shared cache.
       // Nor does an answer from a release that stopped being live while this run was going (a
       // rollback): the cache would hand it out under the release that replaced it.
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && !trapRun?.copying && (!job.release || liveRelease(this.db)?.release === job.release)) {
+      // Nor one to a request a model suspected was a trick (src/duress.ts).
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && !trapRun?.copying && !duress?.prior && (!job.release || liveRelease(this.db)?.release === job.release)) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);
@@ -510,6 +534,9 @@ export class Worker {
     } catch (e) {
       const err = e as EngineError & { stats?: RunStats };
       stats = err.stats ?? stats;
+      // Handed up, then the run went wrong (it kept calling tools until the deadline, or never
+      // produced an answer): the hand-up stands, and the stronger model gets a fresh run.
+      if (duress?.handedUp) return this.handUp(job, duress, trace, tx, t0, stats);
       if (this.stopping && abort.signal.aborted) {
         requeue(this.db, job.id, "worker shutting down", this.cfg.maxAttempts + 1);
         return;
@@ -518,8 +545,9 @@ export class Worker {
       if (!timedOut && err.retryable && job.attempts < this.cfg.maxAttempts) {
         trace.add({ kind: "retry", reason: err.message });
         this.stats.requeued++;
-        requeue(this.db, job.id, err.message, this.cfg.maxAttempts);
+        const r = requeue(this.db, job.id, err.message, this.cfg.maxAttempts);
         log.warn("job.retry", { job: job.id, error: err.message });
+        if (r === "failed" && duress?.prior) this.decide(duress.prior, null, "failed", trace, stats, profile.model);
         return;
       }
       this.stats.failed++;
@@ -537,6 +565,7 @@ export class Worker {
         ? errorResponse(504, "This took too long. Please try again.")
         : errorResponse(502, "Something went wrong handling this request.");
       fail(this.db, job.id, err.message ?? String(e), response, stats);
+      if (duress?.prior) this.decide(duress.prior, response.status, "failed", trace, stats, profile.model);
       event(this.db, "error", "job.failed", { job: job.id, route: job.route, error: err.message });
       log.error("job.failed", { job: job.id, route: job.route, error: err.message, ms: Date.now() - t0 });
     } finally {
@@ -548,6 +577,41 @@ export class Worker {
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
       if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
     }
+  }
+
+  // The request agent handed its request up (src/duress.ts). Nothing it wrote is committed (the
+  // transaction is simply never committed), nothing it answered is kept, no reflex it asked for is
+  // learned and no ticket is filed: the request goes back in the queue at once for the stronger
+  // model, which reads it from scratch. Its bill is charged like any run's (the finally block).
+  private handUp(job: JobRow, d: DuressRun, trace: Trace, tx: Txn, t0: number, stats: RunStats | null): void {
+    const h = d.handedUp!;
+    const to = d.to!;
+    const discarded = tx.pendingWrites().length;
+    trace.add({ kind: "handup", from: d.from.model, to: to.model, why: h.why, ...(discarded ? { discarded } : {}), ...(stats ? { turns: stats.turns, cost_usd: stats.cost_usd } : {}) });
+    const now = Date.now();
+    try {
+      noteHandedUp(this.db, h.id, { first_ms: now - t0, first_usd: stats && Number.isFinite(stats.cost_usd) ? stats.cost_usd : null }, now);
+    } catch (e) {
+      log.warn("duress.note_failed", { job: job.id, error: (e as Error).message });
+    }
+    const prior: Prior = { id: h.id, why: h.why, from: d.from, at: h.at, up_at: now };
+    handUpJob(this.db, job.id, to.level, prior);
+    this.stats.handed_up++;
+    log.info("duress.handed_up", { job: job.id, route: job.route, why: h.why, from: d.from.model, to: to.model });
+    this.poke();
+  }
+
+  // What the stronger model made of a request handed up to it (src/duress.ts): kept with the
+  // hand-up, and shown among the run's steps. A trick flags the visitor and counts toward the
+  // site's alert level from the record (src/threat.ts).
+  private decide(prior: Prior, status: number | null, verdict: ReturnType<typeof verdictOf>, trace: Trace, stats: RunStats | null, model: string): void {
+    try {
+      decideHandUp(this.db, prior.id, { status, verdict, second_usd: stats && Number.isFinite(stats.cost_usd) ? stats.cost_usd : null });
+    } catch (e) {
+      log.warn("duress.decide_failed", { handup: prior.id, error: (e as Error).message });
+    }
+    trace.add({ kind: "verdict", verdict, by: model, from: prior.from.model });
+    if (verdict === "trick") log.warn("duress.trick", { handup: prior.id, model, why: prior.why });
   }
 
   // After a commit on a route with trap streets (src/traps.ts): keep what was made up as
@@ -641,6 +705,13 @@ export class Worker {
       your_floor: a.floor ? { level: a.floor.level, until: new Date(a.floor.until).toISOString(), reason: a.floor.reason } : null,
       requests_run_on: `${m.model}, ${m.effort} effort${m.advisor_model ? `, advisor ${m.advisor_model}` : ""}`,
       levels_configured: !!this.app.levels && Object.keys(this.app.levels).length > 0,
+      ...(duressOn(this.app) ? { hand_ups_last_hour: (() => {
+        try {
+          return duressForOps(this.db);
+        } catch {
+          return null;
+        }
+      })() } : {}),
       next_check_in_s: opsEvery(a.level, this.cfg.opsIntervalS, this.app.levels),
     };
   }

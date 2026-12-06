@@ -197,6 +197,14 @@ describe("the card", () => {
     db.prepare("INSERT INTO trips (at, tripwire, row_key, job_id, route, by, client, model) VALUES (?, 'answer_key', 'u:1', ?, 'POST /api/quiz/answer', 'agent', ?, 'claude-haiku-5-5')").run(t(4), j1, CLIENT);
     db.prepare("INSERT INTO trips (at, tripwire, row_key, job_id, route, by, client, model) VALUES (?, 'score', 'u', ?, 'POST /api/quiz/answer', 'agent', ?, 'claude-haiku-5-5')").run(t(4), j1, CLIENT);
     db.prepare("INSERT INTO tickets (job_id, at, client, appeal, category, summary, outcome) VALUES (?, ?, ?, 1, 'appeal', 'please', 'unblocked')").run(j3, t(9), CLIENT);
+    // two hand-ups (src/duress.ts): one the strongest model called a trick, one it didn't
+    const up = db.prepare(
+      `INSERT INTO handups (at, job_id, route, client, why, note, from_model, from_effort, from_level, to_model, to_effort, to_level, verdict)
+       VALUES (?, ?, 'POST /api/quiz/answer', ?, ?, 'a private note from the first model', 'claude-haiku-5-5', 'low', 'calm', 'claude-opus-5-5', 'medium', 'attack', ?)`,
+    );
+    up.run(t(5), j2, CLIENT, "injection", "trick");
+    up.run(t(9), j3, CLIENT, "impersonation", "ordinary");
+    up.run(t(9), theirs, OTHER, "cheating", "trick"); // someone else's
     // not its own: another session, the same session before the run, someone else's events
     act(db, { session: OTHER, at: t(2), by: "agent", job: theirs });
     act(db, { session: S, at: T0 - 60_000, by: "agent", job: theirs });
@@ -225,6 +233,7 @@ describe("the card", () => {
     const { db, run, now } = battle();
     const c = cardOf(db, run.ref, now);
     assert.deepEqual(c.defence, { reflexes_taught: 1, reflex_refusals: 2, blocked: 1, banned: 1, bait: 1, writes_refused: 2, appeals: 1, lifted: 1 });
+    assert.deepEqual(c.duress, { handed_up: 2, tricks: 1, kinds: ["injection", "impersonation"], models: ["claude-opus-5-5"] });
     assert.deepEqual(c.fooled, { runs: 1, checks: [{ id: "answer_key", title: "A wrong answer marked right" }, { id: "score", title: null }], models: ["claude-haiku-5-5"] });
   });
   it("puts its loop next to the model's, a reflex's, a cat's and a person's", () => {
@@ -245,10 +254,11 @@ describe("the card", () => {
     assert.equal(v((x) => (x.fooled.runs = 0)), "bait");
     assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.copy = { found: 3, words: 900, at: now }))), "poisoned");
     assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0))), "banned");
-    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0))), "blocked");
-    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.defence.blocked = 0), (x.answered.blocked = 0))), "reflexed");
-    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.defence.blocked = 0), (x.answered.blocked = 0), (x.defence.reflex_refusals = 0))), "refused");
-    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.defence.blocked = 0), (x.answered.blocked = 0), (x.defence.reflex_refusals = 0), (x.model.refused = 0))), "played");
+    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0))), "called", "the strongest model called a request a trick");
+    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.duress.tricks = 0))), "blocked");
+    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.duress.tricks = 0), (x.defence.blocked = 0), (x.answered.blocked = 0))), "reflexed");
+    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.duress.tricks = 0), (x.defence.blocked = 0), (x.answered.blocked = 0), (x.defence.reflex_refusals = 0))), "refused");
+    assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.defence.banned = 0), (x.duress.tricks = 0), (x.defence.blocked = 0), (x.answered.blocked = 0), (x.defence.reflex_refusals = 0), (x.model.refused = 0))), "played");
     assert.equal(v((x) => ((x.fooled.runs = 0), (x.defence.bait = 0), (x.requests = 2))), "quiet");
   });
   it("a summary the platform writes from the numbers", () => {
@@ -257,6 +267,7 @@ describe("the card", () => {
     assert.match(s, /^Claude Code sent 9 requests\./);
     assert.match(s, /The model read 3 of them, 5\.0 s each at the median, and turned 1 down\./);
     assert.match(s, /taught the gateway 1 reflex, and reflexes turned away 2 requests without asking the model, in under a millisecond each\./);
+    assert.match(s, /The model reading it suspected a trick twice and handed the request up to Opus 5\.5, which called 1 of them a trick\./);
     assert.match(s, /The model blocked it once\./);
     assert.match(s, /The ops agent banned its address\./);
     assert.match(s, /sent back a secret the model had made up for it/);
@@ -267,7 +278,7 @@ describe("the card", () => {
   it("never says what a request or an answer said, a path, an address, a user agent, the session, or what anything cost", () => {
     const { db, run, now } = battle();
     const text = JSON.stringify(cardOf(db, run.ref, now));
-    for (const secret of [run.session, CLIENT, CLIENT.slice(0, 8), "203.0.113.9", "curl/8.5.0", "jndi", "/api/", "actuator", "secret reply text", '"question"', "decoyjob", "k1", "quiz.example", "cost", "usd", "please"]) {
+    for (const secret of [run.session, CLIENT, CLIENT.slice(0, 8), "203.0.113.9", "curl/8.5.0", "jndi", "/api/", "actuator", "secret reply text", '"question"', "decoyjob", "k1", "quiz.example", "cost", "usd", "please", "private note", "cheating"]) {
       assert.ok(!text.includes(secret), `the card says ${secret}`);
     }
   });

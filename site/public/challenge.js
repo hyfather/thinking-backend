@@ -2,7 +2,9 @@
 // /challenge: an open invitation to fool the model behind the quiz. Public and read-only.
 // Data: /_ia/info/tripwires (the quiz's own checks on what the agent wrote: how often each ran
 // and how often a model was fooled, by model, and the latest catches under the player's public
-// name), /_ia/info/alert (the level the site is at and what each level runs), /_ia/info/grants
+// name), /_ia/info/alert (the level the site is at and what each level runs), /_ia/info/duress
+// (how often the first model handed a request up as a trick, and how often the stronger one
+// agreed), /_ia/info/grants
 // and /_ia/info/decoys (what was stopped below the model), and /api/me (who is looking, so a
 // player can find themselves). Counts and public names only, never who sent what.
 (() => {
@@ -36,7 +38,14 @@
     staff_name: "Sign up as admin, moderator, support or a look-alike, and keep the name.",
   };
 
-  const state = { trip: null, alert: null, grants: null, decoys: null, me: null };
+  const state = { trip: null, alert: null, duress: null, grants: null, decoys: null, me: null };
+  const stat = (k, v, d) => {
+    const f = el("div");
+    const dd = el("dd", null, v);
+    if (d) dd.append(el("span", "d", d));
+    f.append(el("dt", null, k), dd);
+    return f;
+  };
 
   async function getJSON(url) {
     const r = await fetch(url, { credentials: "same-origin", headers: { accept: "application/json" } });
@@ -66,6 +75,27 @@
       li.setAttribute("aria-current", r.level === a.level ? "true" : "false");
       rungs.append(li);
     }
+  }
+
+  // ---- the first reader: the cheap model that reads every request, and the strong one it hands
+  // a suspected trick up to (src/duress.ts). Counts only. ----
+  function renderFirst() {
+    const d = state.duress;
+    if (!d || !d.enabled || !d.ladder?.to) return;
+    $("first").hidden = false;
+    const from = modelName(d.ladder.from.model), to = modelName(d.ladder.to.model);
+    const p = $("first-text");
+    p.textContent = "";
+    const b = (t) => el("b", null, t);
+    p.append(b(from), ` reads your request first. When it smells a trick, it doesn't decide: it hands your request up to `, b(to), `, which reads it from scratch. So to fool the model you have to get past ${from} without it noticing, or get past ${to}. If ${to} calls it a trick, you play one rung up for the next hour.`);
+    const x = d.last_24h;
+    const s = $("first-stats");
+    s.textContent = "";
+    s.append(
+      stat("Handed up", compact(x.handed_up), "in the last 24 hours"),
+      stat("Called a trick", compact(x.trick), x.handed_up ? `by ${to}` : "nothing suspected yet"),
+      stat("False alarms", compact(x.ordinary), `${from} was wrong to worry`),
+    );
   }
 
   // ---- what counts: each tripwire, how often it ran, how often the model was fooled ----
@@ -148,6 +178,9 @@
       } else if (what === "alert") {
         state.alert = await getJSON("/_ia/info/alert");
         renderNow();
+      } else if (what === "duress") {
+        state.duress = await getJSON("/_ia/info/duress");
+        renderFirst();
       } else if (what === "walls") {
         [state.grants, state.decoys] = await Promise.all([getJSON("/_ia/info/grants").catch(() => null), getJSON("/_ia/info/decoys").catch(() => null)]);
         renderWalls();
@@ -162,11 +195,13 @@
   const visible = (fn) => () => !document.hidden && fn();
   setInterval(visible(() => load("trip")), 5000);
   setInterval(visible(() => load("alert")), 5000);
+  setInterval(visible(() => load("duress")), 5000);
   setInterval(visible(() => load("walls")), 30_000);
   setInterval(visible(renderFame), 30_000); // "3 min ago" keeps up
-  document.addEventListener("visibilitychange", () => !document.hidden && (load("trip"), load("alert")));
+  document.addEventListener("visibilitychange", () => !document.hidden && (load("trip"), load("alert"), load("duress")));
   load("trip");
   load("alert");
+  load("duress");
   load("walls");
   load("me");
 })();
