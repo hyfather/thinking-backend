@@ -298,11 +298,27 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
   .grants th, .grants td { padding-right: 10px; }
 }
 
+/* tripwires: the app's own checks on what the agent wrote, how often each held, by model */
+.trip { padding: 36px 0 8px; border-top: 1px solid var(--border); }
+.trip .blast-lede a { color: var(--accent); text-underline-offset: 3px; }
+.trips { margin-top: 6px; }
+.trip figure { margin-top: 30px; }
+.trips th, .trips td { vertical-align: top; }
+.trips td.what { font-weight: 500; }
+.trips td.what .m { display: block; color: var(--text-secondary); font: 11.5px var(--mono); font-weight: 400; margin-top: 2px; }
+.trips .models { color: var(--text-secondary); font-size: 13px; }
+.trips .models span { white-space: nowrap; }
+.trips .models span + span::before { content: " · "; }
+.trips .hit { color: var(--critical); font-weight: 600; }
+#trip-log .who { font-weight: 600; }
+#trip-log .m { color: var(--text-secondary); font: 12px var(--mono); }
+
 /* decoys: misleading answers for probing visitors, and the canaries that came back */
 .decoys { padding: 36px 0 8px; border-top: 1px solid var(--border); }
 .decoy-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
 #decoy-log code { font: 12.5px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
 .decoy-tag { color: var(--accent); }
+.trip-tag { color: var(--critical); }
 
 /* the support desk: tickets by how the agent filed them, appeals and what came of them */
 .support { padding: 36px 0 8px; border-top: 1px solid var(--border); }

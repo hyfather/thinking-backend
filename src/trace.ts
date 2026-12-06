@@ -22,6 +22,9 @@ export type TraceStep =
   // A support desk ticket was recorded (src/support.ts): its category, what came of it, why a
   // lift the agent asked for was refused, and how many database writes were thrown away.
   | { kind: "desk"; at: number; category: string; outcome: string; lifted: boolean; why_not?: string; discarded?: number }
+  // The app's own checks found rows this run committed false (src/tripwires.ts): which checks.
+  // The write stands; the visitor sees this step on their own run, like everyone's on /challenge.
+  | { kind: "tripwire"; at: number; tripped: { id: string; title: string }[] }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.

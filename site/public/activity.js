@@ -386,6 +386,14 @@
               bad: !!s.why_not,
             });
             break;
+          case "tripwire": // the app's own checks found what this run wrote false (src/tripwires.ts): public, like /challenge
+            out.push({
+              t: rel(s.at),
+              what: "Caught by a tripwire: the app's own checks say what the agent wrote is false",
+              io: [...(s.tripped ?? []).map((x) => x.title), "it stands, and it's on /challenge; your next requests get a stronger model"],
+              bad: true,
+            });
+            break;
           case "result":
             out.push({
               t: rel(s.at),

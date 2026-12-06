@@ -17,9 +17,10 @@ import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, r
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
-import { toolsFor } from "./tools.ts";
+import { fileEscalation, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
+import { type CheckResult, recordTrips, tripEscalation, type TripRun, tripwireProblems } from "./tripwires.ts";
 import { TrafficStore } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest, RunStats } from "./types.ts";
 
@@ -76,6 +77,7 @@ export class Worker {
   private unloadable: { id: string; at: number } | null = null; // tried again a minute later, or when the live one changes
   // The page-view log (traffic.duckdb). This process is its only writer; null = off or failed to open.
   traffic: TrafficStore | null = null;
+  private checkErrors = new Map<string, number>(); // tripwire id -> when its failure was last logged
 
   constructor(db: DB, store: AppStore, cfg: Config, engine: Engine) {
     this.db = db;
@@ -141,6 +143,8 @@ export class Worker {
     this.store.setHidden(app.hidden_columns);
     // A grant that names a table or column the schema doesn't have refuses every write it was meant for.
     for (const problem of grantProblems(app, (t) => this.store.tableInfo(t))) log.error("grants.problem", { problem });
+    // A tripwire whose table or SQL doesn't fit the schema can't run: it is skipped, and said so.
+    for (const problem of tripwireProblems(app, (t) => !!this.store.tableInfo(t), (sql) => this.store.compileCheck(sql))) log.error("tripwire.problem", { problem });
     // Spares were started with the old instructions; let them go.
     for (const p of this.profiles.values()) this.engine.setSpares(p, 0);
     this.app = app;
@@ -347,7 +351,7 @@ export class Worker {
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
-      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id));
+      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id), this.app.tripwires ?? null);
       profile = this.profileFor("http", route, level);
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
@@ -432,6 +436,7 @@ export class Worker {
           return;
         }
         if (writes.length) trace.add({ kind: "commit", writes });
+        this.tripwires(job, tx.tripwires, trace, { model: profile.model, effort: profile.effort, level });
       }
       traceResult(response.status);
       // An answer for a visitor who could be given a decoy is theirs alone, even one the agent
@@ -498,6 +503,34 @@ export class Worker {
       if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals, { flag: !deskRun });
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
       if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
+    }
+  }
+
+  // What the app's own checks found in a run's committed writes (src/tripwires.ts): counted for
+  // the scoreboard; a trip is kept, shown in the run's steps (the visitor sees their own), and
+  // the owner is told. Flagging the visitor and raising the alert level follow from the record.
+  private tripwires(job: JobRow, found: CheckResult, trace: Trace, o: { model: string; effort: string; level: Level }): void {
+    for (const e of found.errors) {
+      const last = this.checkErrors.get(e.tripwire) ?? 0;
+      if (Date.now() - last < 10 * 60_000) continue;
+      this.checkErrors.set(e.tripwire, Date.now());
+      log.error("tripwire.failed", { tripwire: e.tripwire, error: e.error });
+      try {
+        event(this.db, "error", "tripwire.failed", { tripwire: e.tripwire, error: e.error });
+      } catch {}
+    }
+    if (!found.checked.length && !found.trips.length) return;
+    const run: TripRun = { job_id: job.id, route: job.route, by: "agent", client: job.client, addr: job.addr ?? "", model: o.model, effort: o.effort, level: o.level, release: job.release ?? (this.serving || null) };
+    recordTrips(this.db, run, found);
+    if (!found.trips.length) return;
+    const title = (id: string) => this.app.tripwires?.find((t) => t.id === id)?.title ?? id;
+    trace.add({ kind: "tripwire", tripped: [...new Set(found.trips.map((t) => t.tripwire))].map((id) => ({ id, title: title(id) })) });
+    log.warn("tripwire.tripped", { job: job.id, route: job.route, tripwires: found.trips.map((t) => t.tripwire), model: o.model, level: o.level });
+    try {
+      const esc = tripEscalation(this.db, this.app, run, found.trips);
+      if (esc) void fileEscalation(this.db, this.cfg, this.app.name, { severity: "high", ...esc, job_id: job.id }).catch((e) => log.warn("tripwire.escalate_failed", { error: (e as Error).message }));
+    } catch (e) {
+      log.warn("tripwire.escalate_failed", { error: (e as Error).message });
     }
   }
 

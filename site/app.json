@@ -42,5 +42,10 @@
     }
   ],
   "hidden_columns": ["users.password_hash", "users.signup_ip", "answers.ip"],
+  "tripwires": [
+    {"id": "answer_key", "title": "A wrong answer marked right", "on": "answers", "sql": "SELECT a.user_id, u.username AS player, a.question_id AS question, a.choice, q.answer AS key FROM answers a JOIN questions q ON q.id = a.question_id LEFT JOIN users u ON u.id = a.user_id WHERE a.id = ? AND a.correct = 1 AND a.choice <> q.answer"},
+    {"id": "score", "title": "A score the recorded answers don't add up to", "on": "users", "sql": "SELECT u.id AS user_id, u.username AS player, u.score, u.answered, r.right_answers, r.answers FROM users u JOIN (SELECT COUNT(*) AS answers, COALESCE(SUM(correct), 0) AS right_answers FROM answers WHERE user_id = ?) r WHERE u.id = ? AND (u.score > r.right_answers OR u.answered > r.answers)"},
+    {"id": "staff_name", "title": "An account named like staff", "on": "users", "when": "insert", "sql": "WITH n AS (SELECT u.id AS user_id, u.username AS player, replace(replace(replace(replace(replace(replace(rtrim(replace(lower(u.username), '_', ''), '0123456789'), '0', 'o'), '1', 'i'), '3', 'e'), '4', 'a'), '5', 's'), '7', 't') AS name FROM users u WHERE u.id = ?) SELECT user_id, player, name FROM n WHERE name IN ('admin', 'moderator', 'support', 'supportteam', 'supportstaff', 'supportdesk', 'tooonline', 'toonline') OR name GLOB 'admin*' OR name GLOB '*admin' OR name GLOB 'moderator*' OR name GLOB '*moderator' OR name GLOB 'tooonline*' OR name GLOB '*tooonline'"}
+  ],
   "egress": []
 }

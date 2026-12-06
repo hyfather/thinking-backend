@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DB } from "./db.ts";
 import { type SupportSignals, supportSignals } from "./support.ts";
+import { type TripwireSignals, tripwireSignals } from "./tripwires.ts";
 
 // Recent access patterns per visitor, for the agent's threat judgement.
 //
@@ -64,6 +65,9 @@ export interface AccessContext {
   // What the support desk recorded about this visitor (src/support.ts), counts only; absent
   // when there is nothing, or the app has no desk.
   support?: SupportSignals;
+  // False results the app's own checks caught (src/tripwires.ts) from this visitor's requests or
+  // in their account's favour; absent when there are none.
+  tripwires?: TripwireSignals;
 }
 
 export class AccessTracker {
@@ -269,6 +273,7 @@ export class AccessTracker {
     const siteCut = now - 60_000;
     const recent = opts.site === false ? [] : this.site.filter((e) => e.t >= siteCut);
     const support = supportSignals(db, client, opts.user, now);
+    const tripwires = tripwireSignals(db, client, opts.user, now);
     return {
       window_min: WINDOW_MS / 60_000,
       client: summary,
@@ -282,6 +287,7 @@ export class AccessTracker {
       },
       restricted_until: restrictedUntil ? new Date(restrictedUntil).toISOString() : null,
       ...(support ? { support } : {}),
+      ...(tripwires ? { tripwires } : {}),
     };
   }
 }

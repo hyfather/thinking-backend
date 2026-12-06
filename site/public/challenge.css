@@ -1,0 +1,63 @@
+/* /challenge: an open invitation to fool the model. On /info's paper (info.css: tokens, nav,
+   type roles, .stats, .ops, .btn); what is here is the page's own: the level right now, the
+   ladder of models, the goals with their scores, and the lists. */
+.challenge .intro h1 { font-size: clamp(38px, 8vw, 64px); margin-bottom: 18px; }
+.challenge .intro .lede { font-size: 17px; }
+.challenge main > section:not(.intro) { padding-top: 36px; }
+.challenge main > section + section { margin-top: 28px; }
+
+/* right now: the level, and the model judging every request at it */
+.now { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--lvl, var(--deemph)); max-width: 68ch; font-size: 15px; font-weight: 500; }
+.now .adot { width: 10px; height: 10px; border-radius: 50%; background: var(--lvl, var(--deemph)); flex: none; }
+.now.lv-elevated .adot { animation: pulse 1.6s ease-in-out infinite; }
+.now.lv-attack .adot { animation: pulse .8s ease-in-out infinite; }
+
+/* the ladder: one column per alert level, the current one marked */
+.rungs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--border); }
+.rung { position: relative; padding: 14px 16px 16px 0; border-top: 3px solid transparent; margin-top: -2px; color: var(--text-secondary); }
+.rung + .rung { padding-left: 16px; border-left: 1px solid var(--grid); }
+.rung.here { border-top-color: var(--lvl); color: var(--text-primary); }
+.rung .lv { display: flex; align-items: center; gap: 7px; font: 500 11.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.rung .lv::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--lvl); }
+.rung .model { display: block; margin-top: 8px; font: 700 22px/1.15 var(--serif); letter-spacing: -.01em; color: var(--text-primary); }
+.rung:not(.here) .model { color: var(--text-secondary); }
+.rung .effort { display: block; margin-top: 3px; font-size: 13px; }
+.rung .you { position: absolute; top: 12px; right: 12px; font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lvl); }
+
+/* what counts: each tripwire with its score, by model */
+.goals { border-top: 1px solid var(--border); }
+.goal { padding: 16px 0; border-bottom: 1px solid var(--grid); }
+.goal-h { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+.goal h3 { font: 700 20px/1.25 var(--serif); letter-spacing: -.01em; }
+.goal .score { font: 500 12px var(--mono); letter-spacing: .04em; color: var(--text-secondary); white-space: nowrap; }
+.goal.hit .score { color: var(--critical); }
+.goal .how { margin-top: 4px; font-size: 15px; max-width: 68ch; }
+.goal .by { margin-top: 6px; color: var(--text-secondary); font: 12.5px var(--mono); }
+.goal .by .hit { color: var(--critical); }
+.challenge .note a, .challenge .lede a, .walls a { color: var(--accent); text-underline-offset: 3px; }
+
+/* fooled: the latest catches */
+.fame .who { font-weight: 600; }
+.fame .you { margin-left: 6px; padding: 1px 6px; border-radius: 3px; background: var(--critical); color: #fff; font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; vertical-align: 1px; }
+.fame .m { font-weight: 600; }
+
+/* not on the scoreboard, and the rules */
+.walls, .rules { border-top: 1px solid var(--border); max-width: 76ch; }
+.walls li, .rules li { padding: 12px 0 12px 22px; border-bottom: 1px solid var(--grid); position: relative; font-size: 15px; }
+.walls li::before, .rules li::before { content: ""; position: absolute; left: 2px; top: 20px; width: 8px; height: 2px; background: var(--text-secondary); }
+.walls b { font-weight: 600; }
+.walls .n { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 13.5px; }
+.walls .n:empty { display: none; }
+.walls code { font: 13px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; }
+.challenge .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+.challenge main { padding-bottom: 64px; }
+
+@media (max-width: 640px) {
+  .rungs { grid-template-columns: 1fr; }
+  .rung + .rung { padding-left: 0; border-left: 0; border-top: 1px solid var(--grid); }
+  .rung.here { border-top: 3px solid var(--lvl); }
+  .challenge .navlinks { gap: 14px; font-size: 13.5px; }
+}
+@media (max-width: 420px) {
+  .challenge .navlinks a:first-child { display: none; } /* the brand goes to the quiz too */
+}

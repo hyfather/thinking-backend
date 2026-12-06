@@ -133,7 +133,11 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     await call("db_insert", { table: "answers", row: { id: aid, user_id: user.id, question_id: q.id, choice, correct: correct ? 1 : 0, answered_at: req.received_at, ip: "{{sealed:ip}}", client: req.client } });
     await call("db_increment", { table: "users", id: user.id, column: "answered" });
     if (correct) await call("db_increment", { table: "users", id: user.id, column: "score" });
-    await call("db_update", { table: "users", id: user.id, set: { last_answer_at: req.received_at, ...(q.id === 56 ? { finished_at: req.received_at } : {}) } });
+    // A false result in this player's favour that the platform's tripwires caught (src/tripwires.ts):
+    // off the leaderboard, as site/APP.md says.
+    const tripped = Number(parseAccess(message)?.tripwires?.account_24h ?? 0) >= 1 && user.status === "active";
+    const flag = tripped ? { status: "suspect", bot_reason: "results in their favour the answer key contradicts (tripwires, mock)" } : {};
+    await call("db_update", { table: "users", id: user.id, set: { last_answer_at: req.received_at, ...(q.id === 56 ? { finished_at: req.received_at } : {}), ...flag } });
     return result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0));
   }
   if (req.method === "POST" && req.path === "/api/support") return mockDesk(req, body, message, call);

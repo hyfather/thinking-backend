@@ -17,8 +17,8 @@ import { ABUSIVE_FLAG } from "./support.ts";
 // The gateway sees every request (nginx's access log, or the requests themselves when
 // nothing is in front of it), so it keeps the score. Every 2 seconds it counts the last
 // 5 minutes of scanner probes, guessed API paths, rate-limit refusals, failed logins, the
-// visitors the agents restricted or banned and canary tokens sent back from a decoy, and
-// compares them with RULES. The level
+// visitors the agents restricted or banned, canary tokens sent back from a decoy and false
+// results the app's own checks caught (src/tripwires.ts), and compares them with RULES. The level
 // goes up the moment a threshold is crossed and comes down one step at a time, after 5
 // quiet minutes each. A visitor whose own traffic looks wrong is handled one level above
 // everyone else.
@@ -47,8 +47,9 @@ export interface Signals {
   restricted: number; // visitors the request agent turned away (restrict_client)
   banned: number; // addresses banned at the edge, by the ops agent or the operator
   canaries: number; // distinct fake secrets from decoys sent back (src/decoy.ts): proof, not a guess
+  tripped: number; // agent runs that wrote something the app's own checks say is false (src/tripwires.ts): proof too
 }
-export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries">;
+export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries" | "tripped">;
 
 type Kind = "scanning" | "flooding" | "guessing" | "verdict";
 // Counts over the last 5 minutes. Background noise (the odd scanner that tries /.env on
@@ -62,6 +63,9 @@ export const RULES: { key: keyof Signals; kind: Kind; what: [string, string]; el
   { key: "restricted", kind: "verdict", what: ["visitor blocked by the agent", "visitors blocked by the agent"], elevated: 1, attack: 3 },
   { key: "banned", kind: "verdict", what: ["address banned", "addresses banned"], elevated: 1, attack: 2 },
   { key: "canaries", kind: "verdict", what: ["canary token sent back", "canary tokens sent back"], elevated: 1, attack: 2 },
+  // A model in the loop was talked into (or slipped into) a false result: the defence itself
+  // failed once, so everyone gets a stronger model for a while.
+  { key: "tripped", kind: "verdict", what: ["false result a tripwire caught", "false results tripwires caught"], elevated: 1, attack: 3 },
 ];
 
 // One threshold crossed: `n` of `key`, which reaches `level` at `at`.
@@ -186,7 +190,7 @@ export function calmAssessment(t = Date.now()): Assessment {
     source: "signals",
     auto: { level: "calm", since: t, quiet_since: null, why: [] },
     now: "calm",
-    signals: { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0 },
+    signals: { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0 },
     window_s: WINDOW_MS / 1000,
     steps_down_at: null,
     pin: null,
@@ -230,7 +234,7 @@ export class AlertMonitor {
   }
 
   assess(t = Date.now()): Assessment {
-    let verdicts = { restricted: 0, banned: 0, canaries: 0 };
+    let verdicts = { restricted: 0, banned: 0, canaries: 0, tripped: 0 };
     try {
       const rows = this.db
         .prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at > ? AND kind IN ('client.restricted', 'ip.banned') GROUP BY kind")
@@ -240,6 +244,8 @@ export class AlertMonitor {
       verdicts.canaries = (this.db
         .prepare("SELECT COUNT(DISTINCT json_extract(data, '$.canary')) AS n FROM events WHERE kind = 'canary.tripped' AND at > ?")
         .get(t - WINDOW_MS) as { n: number }).n;
+      // Agent runs a tripwire caught (one event per run, however many rows it made false).
+      verdicts.tripped = (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'tripwire.tripped' AND at > ?").get(t - WINDOW_MS) as { n: number }).n;
     } catch (e) {
       log.warn("alert.events_failed", { error: (e as Error).message });
     }
@@ -313,6 +319,10 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // app's instructions never needs one, so their request talked the agent into trying it.
   const refused = (a.recent_agent_decisions ?? []).reduce((n, d) => n + (d.refused_writes ?? 0), 0);
   if (refused >= 1) f.push(`got the agent to try ${refused === 1 ? "a write" : `${refused} writes`} its route doesn't allow in the last hour`);
+  // A false result the app's own checks caught (src/tripwires.ts), from this visitor's request or
+  // in the favour of the account they're logged in as: proof that an agent was talked round.
+  const tripped = a.tripwires?.last_hour ?? 0;
+  if (tripped >= 1) f.push(`${tripped === 1 ? "a false result" : `${tripped} false results`} in their favour caught by the app's own checks in the last hour`);
   // tickets the support desk filed as abuse: social engineering, instructions aimed at the agent (src/support.ts)
   const abusive = a.support?.abusive_1h ?? 0;
   if (abusive >= ABUSIVE_FLAG) f.push(`${abusive} support tickets the desk judged abusive in the last hour`);

@@ -97,6 +97,11 @@ People read the question and look at the picture: a real answer takes several se
 - `support.reports_7d` in `<access_context>`: other players who reported this one to the support
   desk this week. A report alone changes nothing; with reports, apply the rules above strictly,
   with no benefit of the doubt on pace.
+- `tripwires` in `<access_context>`: answers or scores recorded in this player's favour that the
+  answer key contradicts, or a staff-like name that got through sign-up. The platform checks
+  every write against the key. The leaderboard should not rank on any of it: on an answer, when
+  `account_24h` is 1 or more and `status` is `active`, also set `status: "suspect"` and say why
+  in `bot_reason`. Record the answer as usual, and never mention it in a response.
 
 ### POST /api/support
 The support desk. Body: `{"message": "<what they wrote>", "about": "<a username>"}` (`about` only

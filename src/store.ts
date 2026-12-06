@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import type { Refusal, WriteGuard } from "./grants.ts";
 import { log } from "./log.ts";
+import { type CheckResult, compare, runCheck, targetsOf, type TripwireConfig } from "./tripwires.ts";
 
 // The app's own database: real tables the agent reads with SQL and writes
 // row by row. A separate SQLite file (app.sqlite) from the platform's queue and
@@ -25,6 +26,8 @@ import { log } from "./log.ts";
 //     counters never cause conflicts.
 //   - each write is first checked against what the run's route may write (its
 //     grant, src/grants.ts): tables, columns, how many rows, and whose.
+//   - the app's own checks (tripwires, src/tripwires.ts) run in the commit, on each row the
+//     run wrote, before and after its writes: a row it made false is reported, not refused.
 // Every committed write bumps an epoch per table; caches (gateway, nginx edge)
 // key on the epochs of the tables a response read.
 
@@ -266,6 +269,26 @@ export class AppStore {
     return r ? { ...(r as Row) } : null;
   }
 
+  // Whether SQL compiles against the schema as a read: a tripwire's check (src/tripwires.ts),
+  // tried when the app loads. Null when it does; else why not. Nothing is run.
+  compileCheck(sql: string): string | null {
+    const auth = (this.r as unknown as { setAuthorizer?: (fn: ((action: number) => number) | null) => void }).setAuthorizer?.bind(this.r);
+    let denied = "";
+    auth?.((action: number) => {
+      if (action === SQLITE_READ || action === SQLITE_SELECT || action === SQLITE_FUNCTION || action === SQLITE_RECURSIVE) return SQLITE_OK;
+      denied ||= `action ${action}`;
+      return SQLITE_DENY;
+    });
+    try {
+      this.r.prepare(sql);
+      return null;
+    } catch (e) {
+      return denied ? "a check may only read" : (e as Error).message;
+    } finally {
+      auth?.(null);
+    }
+  }
+
   // ---------------------------------------------------------------- stats
   stats() {
     const tables = this.tableNames().map((name) => ({ name, rows: (this.r.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n }));
@@ -291,9 +314,10 @@ export class AppStore {
     return out;
   }
 
-  // `guard`: what this run's route may write (src/grants.ts); null = anything.
-  txn(readOnly = false, trusted = false, guard: WriteGuard | null = null): Txn {
-    return new Txn(this, readOnly, trusted, guard);
+  // `guard`: what this run's route may write (src/grants.ts); null = anything. `checks`: the
+  // app's tripwires (src/tripwires.ts), run in the commit on the rows the run writes.
+  txn(readOnly = false, trusted = false, guard: WriteGuard | null = null, checks: TripwireConfig[] | null = null): Txn {
+    return new Txn(this, readOnly, trusted, guard, checks);
   }
 
   // used by Txn.commit
@@ -336,12 +360,16 @@ export class Txn {
   // Writes the grant refused, in order: a run that tries one was asked to step outside
   // what its route does, by a confused model or by whoever talked it round.
   readonly refusals: Refusal[] = [];
+  private checks: TripwireConfig[] | null; // the app's tripwires (src/tripwires.ts)
+  // What the tripwires found when this run committed: rows it made false, and which checks ran.
+  tripwires: CheckResult = { checked: [], trips: [], errors: [] };
 
-  constructor(store: AppStore, readOnly: boolean, trusted = false, guard: WriteGuard | null = null) {
+  constructor(store: AppStore, readOnly: boolean, trusted = false, guard: WriteGuard | null = null, checks: TripwireConfig[] | null = null) {
     this.store = store;
     this.readOnly = readOnly;
     this.trusted = trusted;
     this.grant = guard;
+    this.checks = checks?.length ? checks : null;
   }
 
   private allow(no: Refusal | null): void {
@@ -525,6 +553,10 @@ export class Txn {
           return `${o.table}/${String(o.id)}`;
         }
       }
+      // Tripwires: each row this run writes to a checked table, as it stands before the writes.
+      const targets = this.checks ? targetsOf(this.checks, this.intents) : [];
+      const errors: CheckResult["errors"] = [];
+      const before = targets.map((x) => runCheck(db, x.check, x.key, errors));
       const written = new Set<string>();
       for (const i of this.intents) {
         const t = this.store.table(i.table);
@@ -548,9 +580,13 @@ export class Txn {
           if (Number(r.changes) === 0) db.prepare(`INSERT INTO "${t.name}" ("${t.pk}", "${i.column}") VALUES (?, ?)`).run(toSql(i.id) as never, i.by);
         }
       }
+      // ...and after them, in the same transaction: a row that passed and now fails is a trip.
+      // Reported once the commit stands; never a reason to refuse it.
+      const result = targets.length ? compare(targets, before, targets.map((x) => runCheck(db, x.check, x.key, errors)), errors) : null;
       const bump = db.prepare("INSERT INTO _epochs (tbl, epoch) VALUES (?, 1) ON CONFLICT(tbl) DO UPDATE SET epoch = epoch + 1");
       for (const t of written) bump.run(t);
       db.exec("COMMIT");
+      if (result) this.tripwires = result;
       return null;
     } catch (e) {
       try {

@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=16">
+<link rel="stylesheet" href="/info.css?v=17">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=16" defer></script>
+<script src="/info.js?v=17" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -21,6 +21,7 @@
     <nav class="navlinks" aria-label="Site">
       <a href="/">Play the quiz</a>
       <a href="/info" aria-current="page">How it works</a>
+      <a href="/challenge">Fool the model</a>
     </nav>
   </div>
 </header>
@@ -29,7 +30,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. Inside those bounds the model is still the judge, so the platform checks what it wrote against what the quiz knows to be true: a false result in someone's favour trips a wire, raises the alert level and goes up on <a href="/challenge">a public scoreboard</a>. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -79,6 +80,18 @@ deploy/hosted.sh</code></pre>
       <ol class="ops" id="blast-log"></ol>
     </figure>
     <p class="note" id="blast-note"></p>
+  </section>
+
+  <section class="trip" id="trip" aria-labelledby="trip-h" hidden>
+    <div class="sec-h"><h2 class="label" id="trip-h">Tripwires</h2><span class="sub">where only the model stands in the way</span></div>
+    <p class="blast-lede">Inside the blast radius the model is the only judge: talk the agent behind <em>Judge an answer</em> round and it can mark your wrong answer right. So after every run the platform checks what the agent wrote against what the quiz knows to be true, in the same transaction. A trip doesn't undo the write, because the model decides and the code only checks. It does put the site on alert, give whoever caused it a stronger model for an hour, and tell the owner. <a href="/challenge">Try to trip one.</a></p>
+    <dl class="stats" id="trip-stats"></dl>
+    <div class="table-wrap"><table class="routes trips" id="trip-table" aria-label="Each check: what it catches, how often it ran and how often it tripped, by model"></table></div>
+    <figure>
+      <figcaption><span class="cap">Caught</span><span class="sub">the latest false results, and the model that wrote each</span></figcaption>
+      <ol class="ops" id="trip-log"></ol>
+    </figure>
+    <p class="note" id="trip-note"></p>
   </section>
 
   <section class="budget st-ok" id="budget" aria-labelledby="budget-h" hidden>
