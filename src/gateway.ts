@@ -26,7 +26,7 @@ import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSum
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
-import { CHECKS_PER_HOUR, CheckLimiter, checkCopy, noteCheck, publicCheck, trapStreetFor, trapSummary } from "./traps.ts";
+import { CHECKS_PER_HOUR, CheckLimiter, checkCopy, copierOf, noteCheck, publicCheck, trapRoute, trapStreetFor, trapSummary } from "./traps.ts";
 import { recordTrips, runnableTripwires, type TripwireConfig, tripwireSummary } from "./tripwires.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
@@ -317,10 +317,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // A run for a visitor judged to be copying, or the one that judged them so (src/traps.ts), shows
   // no more than that either, to anyone but the owner: its tool calls, its size and its cost would
   // tell a copier comparing their runs which answers were made up, or that they were marked.
-  const trapRun = (trace: TraceStep[]) => trace.some((s) => s.kind === "trap");
+  // A run that called mark_copier is one too, whether or not the mark went through: the call alone
+  // would tell the visitor they were being taken for a copier.
+  const trapRun = (trace: TraceStep[]) => trace.some((s) => s.kind === "trap" || (s.kind === "tool" && s.name === "mark_copier"));
   const ownerView = (trace: TraceStep[], admin: boolean) => {
     if (admin) return trace;
-    if (trace.some((s) => s.kind === "decoy" || s.kind === "trap")) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
+    if (trace.some((s) => s.kind === "decoy") || trapRun(trace)) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
     return trace.some((s) => s.kind === "reflex" || (s.kind === "tool" && s.name === "learn_reflex")) ? trace.map(hideReflex) : trace;
   };
 
@@ -971,9 +973,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   };
 
   // On a route that allows decoys (src/decoy.ts) one URL can be a decoy for one visitor and a
-  // 404 for the next, and the edge can't tell them apart: an answer the agent gave there is
-  // never kept by the edge. The gateway's own cache, which a flagged visitor skips, still is.
-  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse => (route?.decoys && r.cache === "public" ? { ...r, cache: "private" } : r);
+  // 404 for the next, and on one with trap streets (src/traps.ts) a made-up answer for a copier
+  // and the truth for everyone else. The edge can't tell them apart, so an answer the agent gave
+  // there is never kept by the edge. The gateway's own cache, which those visitors skip, still is.
+  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse => ((route?.decoys || route?.traps) && r.cache === "public" ? { ...r, cache: "private" } : r);
 
   // Long edge caching for a shareable GET answer, when the edge is in sync with our epochs.
   const edgeHeaders = (res: http.ServerResponse, method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
@@ -1509,12 +1512,16 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // flags, without the site-wide numbers: this runs before the cache.
     const decoyable = (() => {
       if (route?.decoys !== true) return false;
-      const mine: AccessContext = obs.access.context(db, client, null, { site: false });
+      const mine: AccessContext = obs.access.context(db, client, null, { site: false, user: nreq.user?.id });
       return decoyAllowed(route, visitorFlags(mine), mine.recent_agent_decisions.reduce((n, d) => n + (d.decoyed ?? 0), 0));
     })();
+    // Trap streets (src/traps.ts): on a route that has them, a copier may be given a made-up
+    // answer, theirs alone, like a decoy. So a copier neither reads the shared cache (the truth
+    // there would give the trap street away) nor joins anyone else's job (who would get it).
+    const copierHere = !!trapRoute(route) && !!copierOf(db, client, nreq.user?.id);
 
     // 1. response cache
-    if (ck && !decoyable) {
+    if (ck && !decoyable && !copierHere) {
       const hit = cacheGet(db, ck, (t) => store.epochs(t));
       if (hit) {
         const out = forEdge(route, hit.response);
@@ -1594,7 +1601,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (knobs.shed_load) return reject(503, "We're very busy. Please try again shortly.", "10");
     // Only join a job that started after the latest write, or a reader could get
     // an answer computed before a write it already saw acknowledged.
-    const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable ? "*" : client}:${store.globalEpoch()}` : null;
+    const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable && !copierHere ? "*" : client}:${store.globalEpoch()}` : null;
     const idem = req.headers["idempotency-key"];
     const idemKey = typeof idem === "string" && idem.length <= 200 ? createHash("sha256").update(`${client}|${idem}`).digest("hex") : null;
 

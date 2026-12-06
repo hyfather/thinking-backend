@@ -40,6 +40,10 @@ export type TraceStep =
 type StepInput = TraceStep extends infer S ? (S extends TraceStep ? Omit<S, "at"> : never) : never;
 
 const MAX_STEPS = 120;
+// Past the cap only what says how a run ended is kept, and the steps that decide what anyone but
+// the owner may see of it (src/gateway.ts ownerView): a decoy, a copier's run, a reflex. A few per
+// run at most, so the cap still holds.
+const KEEP = new Set<TraceStep["kind"]>(["result", "commit", "error", "decoy", "trap", "desk", "reflex", "tripwire"]);
 const PREVIEW = 400;
 
 export const preview = (v: unknown, n = PREVIEW): string => {
@@ -69,7 +73,7 @@ export class Trace {
   add(step: StepInput): void {
     if (this.steps.length >= MAX_STEPS) {
       if (this.steps.length === MAX_STEPS) this.steps.push({ kind: "note", at: Date.now(), turn: this.turn, text: "(trace truncated)" });
-      if (step.kind !== "result" && step.kind !== "commit" && step.kind !== "error") return;
+      if (!KEEP.has(step.kind)) return;
     }
     this.steps.push({ ...step, at: Date.now() } as TraceStep);
     this.flush();

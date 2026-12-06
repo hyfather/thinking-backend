@@ -389,6 +389,9 @@ export class Worker {
 
     const trace = new Trace(this.db, job.id, job.trace);
     trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
+    // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
+    // the owner sees its steps, size or cost.
+    if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
     const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
@@ -478,11 +481,12 @@ export class Worker {
         if (!r.learned) log.info("reflex.not_learned", { job: job.id, route: job.route, why: r.why });
       }
       traceResult(response.status);
-      // An answer for a visitor who could be given a decoy is theirs alone, even one the agent
-      // made up without saying so: it never goes in the shared cache.
+      // An answer for a visitor who could be given a decoy, or for a copier on a route with trap
+      // streets, is theirs alone, even one the agent made up without saying so: it never goes in
+      // the shared cache.
       // Nor does an answer from a release that stopped being live while this run was going (a
       // rollback): the cache would hand it out under the release that replaced it.
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && (!job.release || liveRelease(this.db)?.release === job.release)) {
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && !trapRun?.copying && (!job.release || liveRelease(this.db)?.release === job.release)) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);
@@ -563,7 +567,8 @@ export class Worker {
     } catch (e) {
       log.warn("trap.record_failed", { job: job.id, error: (e as Error).message });
     }
-    if (run.copying || marked || trap.declared)
+    // (a copier's run is marked as one from its start; this is what became of it)
+    if (marked || trap.declared)
       trace.add({ kind: "trap", copier: run.copying, trap_street: run.trap_street, marked, planted, ...(trap.declared && trap.served && trap.unmatched ? { unmatched: trap.unmatched } : {}) });
     return { planted, marked };
   }

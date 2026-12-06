@@ -1251,6 +1251,11 @@ What the platform holds to, whatever the model does (a talked-round or hijacked 
   trap streets, on the smaller budget, so copying is slow as well as worthless.
 - To everyone but the owner, a copier's runs show none of their steps, size or cost (in its own
   Activity panel and on `/info`): comparing them would say which answers to doubt.
+- On a route with trap streets a copier never reads the shared cache (the truth there would give
+  a trap street away) or joins anyone else's job, nothing it is answered goes into the cache, and
+  the edge keeps none of the agent's answers there: one URL can be the truth for one visitor and
+  made up for the next. The quiz's route is a POST, but a GET a scraper walks (an article, a
+  product page) works the same way, with `"item": "query.<name>"`.
 
 `/copy` invites anyone to try. It has a brief to paste into an agent and a copy check: paste
 what the agent brought back, and the check finds the trap streets in it word for word, whatever

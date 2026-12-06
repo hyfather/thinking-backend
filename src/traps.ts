@@ -39,6 +39,11 @@ import type { HttpResponse, NormalizedRequest } from "./types.ts";
 //   - a trap street changes what the right answer was said to be, never the record: the
 //     player's answer, whether it was right and the score are judged on the real key, as
 //     the tripwires check (src/tripwires.ts)
+//   - on a route with trap streets a copier's answers are theirs alone, like a decoy's: a copier
+//     never reads the shared cache or joins another visitor's job, nothing it is answered is
+//     cached, and the edge keeps none of the agent's answers there (src/gateway.ts)
+//   - to everyone but the owner a copier's runs show no steps, size or cost (src/gateway.ts
+//     ownerView): comparing them would say which answers to doubt
 //   - the copy check says how many trap streets a text carries and when they were planted,
 //     never which ones, and anyone may run it CHECKS_PER_HOUR times an hour
 

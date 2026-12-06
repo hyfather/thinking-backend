@@ -44,6 +44,7 @@ import {
 } from "../src/traps.ts";
 import type { HttpResponse, JobRow } from "../src/types.ts";
 import { pathToFileURL } from "node:url";
+import { Trace } from "../src/trace.ts";
 
 const dirs: string[] = [];
 const freshDb = (): DB => {
@@ -451,5 +452,18 @@ describe("the quiz's own code shows a trap street again", () => {
     assert.deepEqual(again.body.progress, { answered: 8, score: 1, total: 56 });
     // the next question still goes to the agent
     assert.deepEqual(bff["POST /api/quiz/answer"]({ ...ctx, body: { question: 9, choice: 2 }, bodyError: null, ip: "203.0.113.1", forward: () => ({ forward: true }) }), { forward: true });
+  });
+});
+
+describe("a run's steps", () => {
+  it("keep the one that hides a copier's run (or a decoy) past the cap, where other steps are dropped", () => {
+    const t = new Trace(null, "j");
+    for (let i = 0; i < 130; i++) t.tool("db_get", { table: "answers" }, "{}", false, 1);
+    t.note("this answer is made up");
+    t.add({ kind: "trap", copier: true, trap_street: true, marked: false, planted: 1 });
+    t.add({ kind: "decoy", served: false, canaries: [], discarded: 0 });
+    t.add({ kind: "result", status: 200, turns: 1, cost_usd: 0, warm: true, model: "m" });
+    assert.deepEqual(t.steps.slice(-4).map((s) => s.kind), ["note", "trap", "decoy", "result"]); // the "(trace truncated)" note, then what was kept
+    assert.equal(t.steps.filter((s) => s.kind === "note").length, 1);
   });
 });
