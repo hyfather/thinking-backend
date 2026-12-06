@@ -230,6 +230,41 @@ export function finishTicket(
   });
 }
 
+// ---------- the site's owner: every ticket in full ----------
+
+// The latest tickets as the owner reads them (`ia tickets`, the dashboard): what each visitor
+// wrote and what the desk replied, from the job rows, beside how the agent filed it.
+export function ticketList(db: DB, limit = 20) {
+  const rows = db
+    .prepare(
+      `SELECT t.job_id, t.at, t.client, t.user_id, t.appeal, t.category, t.about_user, t.outcome, t.summary,
+              json_extract(j.request, '$.body') AS body, json_extract(j.response, '$.body') AS reply
+       FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id ORDER BY t.at DESC LIMIT ?`,
+    )
+    .all(limit) as { job_id: string; at: number; client: string; user_id: string | null; appeal: number; category: string; about_user: string | null; outcome: string; summary: string; body: unknown; reply: unknown }[];
+  const field = (raw: unknown, key: string): string => {
+    try {
+      const v = (JSON.parse(String(raw ?? "")) as Record<string, unknown> | null)?.[key];
+      return typeof v === "string" ? v.slice(0, 1000) : "";
+    } catch {
+      return "";
+    }
+  };
+  return rows.map((r) => ({
+    job_id: r.job_id,
+    at: r.at,
+    visitor: r.client.slice(0, 8),
+    player: r.user_id,
+    appeal: !!r.appeal,
+    category: r.category,
+    about: r.about_user,
+    outcome: r.outcome,
+    summary: r.summary,
+    message: field(r.body, "message"),
+    reply: field(r.reply, "reply"),
+  }));
+}
+
 // ---------- what the ops agent is told: counts, never text ----------
 
 function tally(db: DB, from: number) {

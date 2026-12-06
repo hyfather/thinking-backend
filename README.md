@@ -662,6 +662,9 @@ included):
   proof, not a judgement. The desk is told the visitor used "a secret that was never given
   to them to use", never that the secret was planted, so its reply can't give the decoy away.
 - A ticket that carries a live canary isn't an appeal. It is the bait coming back.
+- The desk takes JSON only. A page on another site can't make a visitor's browser send that
+  without asking first, so it can't file abusive tickets in their name to get them flagged,
+  or spend their appeals.
 
 `/info` shows tickets by category, appeals and how many were granted, and how long the desk
 takes to answer: counts only. `sudo ia tickets` shows what each visitor wrote, the category,

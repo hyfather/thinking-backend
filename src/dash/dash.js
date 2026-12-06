@@ -280,8 +280,25 @@
       const tr = el("tr");
       const c = el("td");
       c.append(el("code", null, r.client));
-      tr.append(c, el("td", null, ago(r.created_at)), el("td", null, new Date(r.until).toLocaleTimeString()), el("td", "wrap", r.reason));
+      tr.append(c, el("td", null, ago(r.created_at)), el("td", null, new Date(r.until).toLocaleTimeString()), el("td", "wrap", (r.by === "canary" ? "canary token: " : "") + r.reason));
       rsb.append(tr);
+    }
+
+    // the support desk: what visitors wrote, how the agent filed it, what it replied
+    const tkb = $("tickets").tBodies[0];
+    tkb.textContent = "";
+    if (!o.tickets?.length) tkb.append(emptyRow(5, "No tickets yet"));
+    for (const t of o.tickets ?? []) {
+      const tr = el("tr");
+      const who = [t.player ? `player ${t.player}` : `visitor ${t.visitor}`, t.appeal ? "appeal" : "", t.about ? `about ${t.about}` : ""].filter(Boolean).join(" · ");
+      const wrote = el("td", "wrap", t.message || "–");
+      wrote.title = who;
+      const filed = el("td", "wrap", t.category);
+      if (t.summary) filed.title = t.summary;
+      const outcome = t.outcome === "unblocked" ? status("good", "Unblocked") : t.outcome === "declined" ? status("warn", "Declined") : t.outcome === "escalated" ? status("warn", "Escalated") : status("", "Answered");
+      tr.append(el("td", null, ago(t.at)), wrote, filed, el("td"), el("td", "wrap", t.reply || "–"));
+      tr.children[3].append(outcome);
+      tkb.append(tr);
     }
 
     // events

@@ -19,7 +19,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { AppStore } from "./store.ts";
-import { APPEALS_PER_HOUR, deskEvidence, supportSummary, TICKETS_PER_HOUR } from "./support.ts";
+import { APPEALS_PER_HOUR, deskEvidence, supportSummary, ticketList, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
@@ -223,7 +223,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const handlerRows = db.prepare("SELECT id, route, state, shadow_match, shadow_mismatch FROM handlers ORDER BY created_at DESC LIMIT 10").all();
     const edgeRoutes = db.prepare("SELECT route, deps, updated_at FROM edge_routes ORDER BY updated_at DESC LIMIT 50").all();
     const restrictions = db
-      .prepare("SELECT substr(client, 1, 8) AS client, until, reason, created_at FROM restrictions WHERE until > ? ORDER BY created_at DESC LIMIT 20")
+      .prepare("SELECT substr(client, 1, 8) AS client, until, reason, by, created_at FROM restrictions WHERE until > ? ORDER BY created_at DESC LIMIT 20")
       .all(Date.now());
     return {
       now: Date.now(),
@@ -238,6 +238,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       handlers: handlerRows,
       edge_routes: edgeRoutes,
       restrictions,
+      tickets: ticketList(db, 15), // the support desk, in full: the owner's view (src/support.ts)
       alert: { ...alerts.current, why_text: publicWhy(alerts.current) },
       budget: budget.current,
       database: store.stats(),
@@ -1176,13 +1177,22 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // who brings back a canary token from a decoy (src/decoy.ts): they took the bait. The one
     // door left open is the support desk (src/support.ts), a few times an hour: an appeal.
     // Never for a request that carries a canary itself.
+    // The desk takes JSON only: a page on another site can't make a visitor's browser send that
+    // without a CORS preflight, so it can't file tickets in their name (abusive ones flag their
+    // sender) or spend their appeals.
+    const deskJson = route?.support !== true || /^application\/json\b/i.test(String(req.headers["content-type"] ?? ""));
     const hit = canaryIn(req, body);
     const blockedUntil = (hit ? caught(req, client, hit) : null) ?? restrictedUntil(client);
-    const appeal = !!blockedUntil && !hit && route?.support === true;
+    const appeal = !!blockedUntil && !hit && route?.support === true && deskJson;
     if (blockedUntil && !appeal) {
       const r = blockedResponse();
       record(req, session, nreq, "gateway", { response: r, ms: 0 });
       return send(res, r, head, { "x-ia-path": "blocked", "retry-after": String(Math.ceil((blockedUntil - Date.now()) / 1000)) });
+    }
+    if (!deskJson) {
+      const r = errorResponse(415, "Send JSON (Content-Type: application/json).");
+      record(req, session, nreq, "gateway", { response: r, ms: 0 });
+      return send(res, r, head);
     }
 
     // 0. the app's own BFF code
