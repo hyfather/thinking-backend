@@ -93,7 +93,7 @@ interface RouteStat {
   ms: number[];
 }
 const routes = new Map<string, RouteStat>();
-const totals = { sessions: 0, requests: 0, timeouts: 0, network: 0, registered: 0, register_refused: 0, logins: 0, answers: 0, correct: 0, answer_errors: 0, refused_as_expected: 0, unexpected: [] as string[] };
+const totals = { sessions: 0, requests: 0, timeouts: 0, network: 0, registered: 0, register_refused: 0, logins: 0, answers: 0, correct: 0, answer_errors: 0, tickets: 0, refused_as_expected: 0, unexpected: [] as string[] };
 const routeOf = (method: string, path: string) => `${method} ${path.replace(/\?.*$/, "").replace(/^\/_ia\/jobs\/.*/, "/_ia/jobs/:id").replace(/^\/quiz\/q\d+\.jpg$/, "/quiz/qNN.jpg")}`;
 
 interface Reply {
@@ -199,7 +199,16 @@ async function player(v: Visitor, i: number): Promise<void> {
   }
   if (rnd() < 0.3) await v.call("GET", "/api/quiz/review");
   await v.call("GET", "/api/leaderboard");
+  if (rnd() < 0.15) await ticket(v, pick(["The picture for this question won't load.", "Answers are taking a while to come back.", "I think the answer to the last question is wrong."]));
   if (rnd() < 0.2) await v.call("POST", "/api/logout", {});
+}
+
+// Writes to the support desk (POST /api/support): an agent answers it.
+async function ticket(v: Visitor, message: string): Promise<void> {
+  await pause(5); // writes it
+  const r = await v.call("POST", "/api/support", { message });
+  if (r.status === 200 && typeof r.body?.reply === "string") totals.tickets++;
+  else expect("support ticket", r, [200]);
 }
 
 async function browser(v: Visitor): Promise<void> {
@@ -214,6 +223,7 @@ async function browser(v: Visitor): Promise<void> {
   }
   if (rnd() < 0.3) await v.call("GET", "/credits");
   await v.call("GET", "/api/leaderboard");
+  if (rnd() < 0.1) await ticket(v, "How does this site work without a backend?");
 }
 
 // What the frontend server should turn away without an agent run.
@@ -265,7 +275,7 @@ function report(wallS: number, interrupted = false): void {
   const out = { target: TARGET, interrupted, wall_s: Math.round(wallS * 10) / 10, ...totals, requests_per_s: Math.round((totals.requests / wallS) * 10) / 10, routes: table };
   if (arg.json) return console.log(JSON.stringify(out, null, 1));
   console.log(`\n${interrupted ? "Interrupted. " : ""}${totals.sessions} sessions, ${totals.requests} requests in ${out.wall_s} s (${out.requests_per_s}/s); ${totals.timeouts} timed out, ${totals.network} network errors`);
-  console.log(`accounts: ${totals.registered} created, ${totals.register_refused} refused · logins: ${totals.logins} · answers: ${totals.answers} judged (${totals.correct} correct), ${totals.answer_errors} failed · refused as expected: ${totals.refused_as_expected}`);
+  console.log(`accounts: ${totals.registered} created, ${totals.register_refused} refused · logins: ${totals.logins} · answers: ${totals.answers} judged (${totals.correct} correct), ${totals.answer_errors} failed · support tickets answered: ${totals.tickets} · refused as expected: ${totals.refused_as_expected}`);
   console.log(`\n${"route".padEnd(30)} ${"n".padStart(5)}  ${"p50".padStart(6)} ${"p90".padStart(6)} ${"p99".padStart(6)} ${"max".padStart(6)}  status · answered by`);
   for (const r of table) {
     const fmt = (o: Record<string, number>) => Object.entries(o).map(([k, n]) => `${k}×${n}`).join(" ");

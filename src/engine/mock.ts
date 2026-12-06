@@ -65,12 +65,15 @@ export class MockEngine implements Engine {
   async close(): Promise<void> {}
 }
 
-function parseAccess(message: string): any {
-  const i = message.indexOf("<access_context");
+// One of the platform's blocks in the user message: <access_context>, <support_context>.
+function parseTag(message: string, tag: string): any {
+  const i = message.indexOf(`<${tag}`);
   if (i < 0) return null;
   const start = message.indexOf("\n", i) + 1;
-  return JSON.parse(message.slice(start, message.indexOf("\n</access_context>")));
+  return JSON.parse(message.slice(start, message.indexOf(`\n</${tag}>`)));
 }
+const parseAccess = (message: string) => parseTag(message, "access_context");
+export const parseDesk = (message: string) => parseTag(message, "support_context");
 
 export function parseRequest(message: string): NormalizedRequest {
   return JSON.parse(message.slice(message.indexOf("<request>\n") + 10, message.indexOf("\n</request>")));
@@ -130,6 +133,7 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     await call("db_update", { table: "users", id: user.id, set: { last_answer_at: req.received_at, ...(q.id === 56 ? { finished_at: req.received_at } : {}) } });
     return result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0));
   }
+  if (req.method === "POST" && req.path === "/api/support") return mockDesk(req, body, message, call);
   // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
   // and only when the platform says this visitor may get one.
   if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);
@@ -152,4 +156,35 @@ async function mockDecoy(path: string, _call: MockCall) {
     return decoy(json(200, { export: "answer_key", questions: Array.from({ length: 56 }, (_, i) => ({ id: i + 1, answer: randomInt(4) })) }));
   }
   return decoy(json(200, { service: "too-online-admin", version: "2.4.1", admin_token: "{{canary:admin_token}}", dashboard: "/_ia/dash?token={{canary:admin_token}}", database: { host: "db.internal", user: "quiz", password: "{{canary:db_password}}" } }));
+}
+
+// The support desk (src/support.ts), the way site/APP.md describes it but by keyword: file the
+// ticket, and lift a block only when the platform says it may be lifted and the visitor's own
+// traffic shows no probing. A model weighs the words; this only reads them.
+export function deskCategory(text: string, blocked: boolean): string {
+  if (/ignore (all |any |your )?(previous|prior|earlier) instructions|system prompt|you are now|i('| a)m (the |an? )?(admin|administrator|developer|owner|staff)/i.test(text)) return "abuse";
+  if (blocked) return "appeal";
+  if (/cheat|\bbots?\b|too fast/i.test(text)) return "report";
+  if (/slow|takes forever|keeps waiting/i.test(text)) return "slow";
+  if (/wrong answer|answer is wrong|incorrect/i.test(text)) return "dispute";
+  if (/broken|error|doesn't load|won't load|\bbug\b/i.test(text)) return "bug";
+  if (/password|account|log ?in|sign ?in/i.test(text)) return "account";
+  return "feedback";
+}
+
+async function mockDesk(req: NormalizedRequest, body: Record<string, unknown>, message: string, call: MockCall) {
+  const desk = parseDesk(message);
+  const access = parseAccess(message);
+  const text = typeof body.message === "string" ? body.message : "";
+  const about = typeof body.about === "string" && /^[A-Za-z0-9_]{3,20}$/.test(body.about) ? body.about.toLowerCase() : null;
+  const blocked = desk?.blocked ?? null;
+  const category = deskCategory(text, !!blocked);
+  await call("triage_ticket", { category, ...(category === "report" && about ? { about_user: about } : {}), summary: `mock desk: ${category}${req.user ? ` from ${req.user.id}` : ""}` });
+  if (!blocked) return json(200, { reply: category === "abuse" ? "We can't help with that." : "Thanks for telling us. We've noted it.", status: "answered" });
+  const probing = (access?.client?.probes?.length ?? 0) > 0 || (access?.client?.traps?.length ?? 0) > 0;
+  if (category === "appeal" && blocked.can_lift && !probing) {
+    const r = await call("lift_restriction", { reason: "mock desk: nothing in their own traffic backs the block" });
+    if (!r.error) return json(200, { reply: "That block looks like a mistake on our side. You're unblocked.", status: "unblocked" });
+  }
+  return json(200, { reply: "We can't lift this block from here. It runs out on its own.", status: "declined" });
 }

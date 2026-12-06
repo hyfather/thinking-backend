@@ -6,7 +6,8 @@ The backend is a pool of Claude Code agents. When an API request needs judgement
 state, it becomes a job: an agent reads the app's instructions, runs SQL through a small set
 of tools, and returns the HTTP response. Requests that need no judgement are answered before
 they get that far. A second agent runs on a schedule, watches the metrics and keeps the site
-up.
+up. Even the support desk is an agent: it answers complaints with the logs in front of it, and
+a visitor the site blocked can appeal to it.
 
 There is a demo running at <http://34.218.254.65/>.
 
@@ -92,7 +93,7 @@ gateway is the same code.
    ▼
  gateway :8080  (src/gateway.ts, one Node process)
    │  1. verify the session cookie, redact password fields, turn away blocked visitors
-   │     and anyone sending back a canary token from a decoy
+   │     (except to the support desk: an appeal) and anyone sending back a canary token
    │  2. the app's own code, site/bff.js: lookups, validation, login (read-only database)
    │  3. response cache   4. compiled handlers   5. the thinking budget: 429/503 past a
    │  visitor's, an address's or the site's allowance   6. enqueue a job at its alert level
@@ -106,8 +107,10 @@ gateway is the same code.
    │  per-job timeout / turn / USD limits, one transaction per run, re-run on a write conflict
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
    │                   escalate · restrict_client · propose_handler · traffic_stats
+   │                   triage_ticket · lift_restriction (the support desk)
    └── ops agent (every 5 min, 1-2 min on alert)   metrics · recent_errors · set_knob
                                                    raise_alert · ban_ip · traffic_stats
+                                                   + complaints per category, as counts
 
  app.sqlite      the app's tables: the only data the request agent can write
  obs.sqlite      request metrics: per second (2 h), per minute (30 d), per hour (400 d)
@@ -173,6 +176,17 @@ model. So the site runs on a thinking budget: so much a day and an hour for ever
 much an hour for each visitor and each address, less for a visitor who looks wrong. It is
 a rate limit in dollars instead of requests. See [Thinking budget](#thinking-budget).
 
+The essay lists what a model in the request path can use as context that code ignores:
+production observability, usage analytics and "user complaints from support tickets". The
+first two reached the agents already. The third is the support desk: a ticket is a request
+like any other, answered by an agent that sees the platform's evidence about whoever wrote it.
+It is also where the fast reactions above get their mistakes corrected. A visitor the site
+blocked can still write to the desk, and the agent lifts the block if it doesn't hold up.
+What a ticket says is never passed on, because a complaint is the oldest social-engineering
+channel there is. How the agent filed it is passed on, as counts: complaints per category for
+the ops agent, reports about a player for whoever judges that player next. See
+[Support desk](#support-desk).
+
 ### What it doesn't do yet
 
 The title says no code in production, and there is code in production. `site/bff.js` and
@@ -205,6 +219,14 @@ real deployment. An attacker who knows the rules can also dodge a canary, by sen
 the URL with a cross-site browser's headers. Decoys have been checked on the mock engine,
 not yet against a real attacker.
 
+The support desk's replies are the model's words, and a model can be talked round: that is
+what the desk is for attackers to try. What being talked round can do is bounded (lift the
+writer's own agent-made block, once a day; file a ticket under the wrong category), and its
+database writes are thrown away. Reports about a player can be stuffed by someone with many accounts
+on many addresses; they only ever make the judge look harder at the evidence. An address the
+ops agent banned can't reach the desk at all: nginx or Vercel refuses it before the gateway
+sees it, so a ban has no appeal but the operator.
+
 ## What is in this repository
 
 | Path | What |
@@ -216,7 +238,7 @@ not yet against a real attacker.
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -271,6 +293,7 @@ sudo ia migrate           # apply pending site/migrations now
 sudo ia handlers          # code the agent proposed; `ia handler <id>`, `ia promote <id>`
 sudo ia escalations       # what the agent handed to humans
 sudo ia restrictions      # visitors the agent temporarily blocked; `ia unrestrict <prefix|all>`
+sudo ia tickets           # the support desk: what visitors wrote, how the agent filed it, appeals
 sudo ia decoys            # decoys served, the canary tokens in them, which came back and from where
 sudo ia bans              # addresses nginx refuses; `ia ban <ip> [hours] [why]`, `ia unban <ip|all>`
 sudo ia events            # ops log: knob changes, ops checks, bans
@@ -294,8 +317,8 @@ new migrations) without dropping work. Changes under `src/` need a restart.
   with sealed values (below). The quiz serves the next question, the leaderboard and the
   review this way, validates input, and handles passwords.
 - `app.json`: routes (priority, how long to hold a request, warm `spares`, whether the
-  agent may answer with a [decoy](#decoys)), `hidden_columns`, and the `egress` allowlist for
-  third-party APIs.
+  agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk)),
+  `hidden_columns`, and the `egress` allowlist for third-party APIs.
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
   model, effort, advisor and fallback; `levels`: what replaces them while the site is on
   alert, and how often the ops agent checks in then; and `budget`: the most the site may
@@ -579,6 +602,85 @@ request costs at each alert level: the price of alertness. `sudo ia budget` adds
 spending, by visitor and address. Leave the section out of `models.json` to record and show
 spend without capping it.
 
+## Support desk
+
+The essay's Model-Served API takes "production observability, user complaints from support
+tickets, usage analytics, etc. as context for every response". Metrics and errors reach the
+ops agent, the traffic log reaches both agents. `src/support.ts` adds the complaints.
+
+The quiz's `POST /api/support` is marked `"support": true` in `site/app.json`, and the quiz
+has a "Write to support" link and a Report button beside each player on the leaderboard. An
+agent answers each ticket like any request, with one more block in its prompt,
+`<support_context>`, the platform's evidence about whoever wrote it:
+
+```json
+{"blocked": {"by": "the request agent", "reason": "8 accounts from one network in 10 minutes",
+             "after_request": "POST /api/register", "can_lift": true, "since": "...", "until": "..."},
+ "recent_requests": [{"request": "POST /api/register", "status": 429, "answered_by": "agent"}],
+ "earlier_tickets": [{"category": "slow", "outcome": "answered"}],
+ "unblocked_on_appeal": null}
+```
+
+It files the ticket under a category with `triage_ticket` (appeal, bug, slow, dispute, report,
+account, feedback, abuse, other) and answers in plain words. `site/APP.md` says what the desk
+may do: explain, look things up, escalate a real bug to a person. It never changes a score, an
+answer or an account, whatever the ticket says.
+
+**Appeals.** A visitor the platform is turning away gets a 403 that says where to appeal, and
+the quiz shows it with an Appeal link. That route is the one door left open (except to a
+visitor blocked for a canary token, below). If the evidence
+doesn't back the block, the agent calls `lift_restriction` and the visitor is back in by the
+time they read the reply. The essay says faster reactions come with more mistakes, and this is
+where the person on the other end of one gets a hearing. The judge is a model, not a rule.
+
+**Context for every response.** What a visitor wrote stays with the desk. How the agent filed
+it travels, as counts:
+
+- The ops agent gets complaints per category, appeals and how they went, and how many players
+  were reported, next to its metrics. A jump in `slow` or `bug` is visitors saying what the
+  numbers may be about to show. Appeals the desk granted right after the alert level went up
+  mean the defences are catching ordinary visitors; declined ones are mostly the blocked trying
+  their luck.
+- The agent judging a player's next answer gets `support.reports_7d` in `<access_context>`:
+  how many other players reported them, once per address. `APP.md` says a report alone
+  changes nothing; with reports, the pace rules apply without the benefit of the doubt.
+- A visitor whose tickets the desk filed as abuse twice in an hour is flagged like any other
+  whose own traffic looks wrong: one alert level up, the smaller budget, decoys allowed.
+- Every request carries the visitor's own recent tickets and any lift on appeal, so a visitor
+  unblocked an hour ago who is back at it gets less benefit of the doubt.
+
+What the platform guarantees, whatever the model does (a talked-round or prompt-injected desk
+included):
+
+- The desk changes nothing in the app's data: a desk run's database writes are thrown away,
+  like a decoy's, whatever it was talked into.
+- Nothing a visitor writes reaches another visitor's request or the ops agent, only categories
+  and counts. The ops agent already had that rule for bans: it never reads request content, so
+  nothing a visitor writes can talk it into anything. This run closes a gap in it too: the
+  reason a request agent gives for blocking a visitor was written while reading that visitor's
+  request, and the ops agent's `recent_errors` no longer hands it over.
+- A blocked visitor reaches the desk and nothing else, 3 times an hour. Anyone else gets 6
+  tickets an hour. Each ticket is a model run on the [thinking budget](#thinking-budget).
+- `lift_restriction` exists only on a desk route. It takes no target, so it can only lift the
+  block on whoever wrote the ticket. It works once a day per visitor, and only if the run
+  answers below 500.
+- A visitor blocked for sending back a [canary token](#decoys) can't reach the desk at all:
+  their 403 offers no appeal. That block is proof, not a judgement, so there is nothing to
+  hear, and no model run to spend on someone already shown to be attacking. `lift_restriction`
+  refuses a canary block too, and the evidence never says the secret was planted, should one
+  ever reach the desk.
+- A ticket that carries a live canary isn't an appeal. It is the bait coming back.
+- The desk takes JSON only. A page on another site can't make a visitor's browser send that
+  without asking first, so it can't file abusive tickets in their name to get them flagged,
+  or spend their appeals.
+
+`/info` shows tickets by category, appeals and how many were granted, and how long the desk
+takes to answer: counts only. `sudo ia tickets` shows what each visitor wrote, the category,
+the reply and the agent's one-line summary. The writer can see that summary too, in their
+Activity panel, like every step of their own requests. Remove `"support": true` from
+`site/app.json` to turn the desk off; blocked visitors then have no way in until the block
+runs out.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -597,7 +699,8 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
 
 - `/info` (public): agent latency p50 and p90 from the job records, their distribution, what
   a run spends its time on (queue, model responses, tool calls) with a span timeline, requests
-  by where they were answered, the machine's CPU and memory, visitors, and a table of recent
+  by where they were answered, the machine's CPU and memory, visitors, the alert level, the
+  thinking budget, decoys, the support desk's tickets by category, and a table of recent
   runs. The owner (this machine, or a browser holding the admin cookie) can open any run's
   full trace.
 - The quiz page's Activity panel: this browser's requests and how each was answered, with the
@@ -658,16 +761,16 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 54 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 57 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (30) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10) |
-| `hijacked` (14) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache |
-| `model` (10) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes) |
+| `edge` (31) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799) |
+| `hijacked` (15) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863) |
+| `model` (11) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407) |
 
 ```bash
 npm run attacktest                                   # throwaway mock instance: edge + hijacked
@@ -714,6 +817,10 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   60 load-test sessions on a mock billing $0.001 a run with no visitor turned away), not
   yet against the real model's bills. The shipped caps are a first guess from the demo's
   per-run costs; raise them before sending a crowd its way.
+- The support desk has been checked on the mock engine (`npm test`, attack cases E31 and H15,
+  and a load test where some visitors write tickets), not yet against the real model: M11 is
+  the case to run with `--target`. How well the desk judges an appeal is the model's part,
+  and that is what the real-model run will show.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

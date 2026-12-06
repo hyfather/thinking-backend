@@ -72,6 +72,8 @@
         }
         if (fromApp || ![408, 425, 429, 500, 502, 503, 504].includes(res.status)) {
           if (init.method !== "GET") window.IA?.activity.soon();
+          // The backend is turning this browser away, and says whether it may appeal (site/public/desk.js).
+          if (res.status === 403 && body && "appeal" in body) window.IA?.desk?.blocked(body);
           return { status: res.status, body: body ?? {} };
         }
       }
@@ -80,6 +82,7 @@
     }
     return { status: 0, body: {} };
   }
+  if (window.IA) window.IA.api = api; // the support desk dialog sends through the same protocol
 
   // ---------- views ----------
   let me = null; // { username } as the server last told us
@@ -108,7 +111,16 @@
     $("board").replaceChildren(
       ...players.map((p, i) => {
         const li = el("li", me && p.username === me.username ? "me" : "");
-        li.append(el("span", "rank", pad(i + 1)), el("span", "name", p.username), el("span", "state", p.finished ? "finished" : `${p.answered} of ${TOTAL}`), el("span", "pts", String(p.score)));
+        const name = el("span", "name", p.username);
+        // A player can report another to the support desk: counted, never acted on alone (site/APP.md).
+        if (me && p.username !== me.username && window.IA?.desk) {
+          const b = el("button", "report", "Report");
+          b.type = "button";
+          b.setAttribute("aria-label", `Report ${p.username} to support`);
+          b.addEventListener("click", () => window.IA.desk.open({ mode: "report", about: p.username }));
+          name.append(b);
+        }
+        li.append(el("span", "rank", pad(i + 1)), name, el("span", "state", p.finished ? "finished" : `${p.answered} of ${TOTAL}`), el("span", "pts", String(p.score)));
         return li;
       }),
     );
@@ -369,7 +381,7 @@
   document.addEventListener("keydown", (e) => e.key === "Escape" && ($("account").open = false));
   $("next").addEventListener("click", loadQuiz);
   document.addEventListener("keydown", (e) => {
-    if ($("v-play").hidden || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return;
+    if ($("v-play").hidden || $("desk")?.open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return; // never an answer from behind the support dialog
     const i = "abcd".indexOf(e.key.toLowerCase()) >= 0 ? "abcd".indexOf(e.key.toLowerCase()) : "1234".indexOf(e.key);
     if (i >= 0 && $("reveal").hidden && !busy) {
       const b = buttons()[i];
@@ -383,7 +395,7 @@
     if (me) return loadQuiz();
     setMode("register");
     show("v-auth");
-    if (r.status !== 200) notice("The site is having trouble. Reload in a moment.");
+    if (r.status !== 200 && !(r.body && "appeal" in r.body)) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
     loadBoard();
   })();
 })();

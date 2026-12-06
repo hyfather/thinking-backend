@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DB } from "./db.ts";
+import { type SupportSignals, supportSignals } from "./support.ts";
 
 // Recent access patterns per visitor, for the agent's threat judgement.
 //
@@ -58,6 +59,9 @@ export interface AccessContext {
   recent_rejections: string[];
   site: { requests_last_min: number; clients_last_min: number; rate_limited_last_min: number };
   restricted_until: string | null;
+  // What the support desk recorded about this visitor (src/support.ts), counts only; absent
+  // when there is nothing, or the app has no desk.
+  support?: SupportSignals;
 }
 
 export class AccessTracker {
@@ -175,8 +179,9 @@ export class AccessTracker {
   }
 
   // `site: false` leaves out the site-wide numbers (which scan everyone's last minute): for a
-  // quick look at one visitor's flags.
-  context(db: DB, client: string, restrictedUntil: number | null, opts: { site?: boolean } = {}): AccessContext {
+  // quick look at one visitor's flags. `user`: the account the request is logged in as, for
+  // the reports about that player the support desk has counted.
+  context(db: DB, client: string, restrictedUntil: number | null, opts: { site?: boolean; user?: string | null } = {}): AccessContext {
     const now = Date.now();
     const cutoff = now - WINDOW_MS;
     const c = this.clients.get(client);
@@ -260,6 +265,7 @@ export class AccessTracker {
 
     const siteCut = now - 60_000;
     const recent = opts.site === false ? [] : this.site.filter((e) => e.t >= siteCut);
+    const support = supportSignals(db, client, opts.user, now);
     return {
       window_min: WINDOW_MS / 60_000,
       client: summary,
@@ -272,6 +278,7 @@ export class AccessTracker {
         rate_limited_last_min: recent.filter((e) => e.limited).length,
       },
       restricted_until: restrictedUntil ? new Date(restrictedUntil).toISOString() : null,
+      ...(support ? { support } : {}),
     };
   }
 }

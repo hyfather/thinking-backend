@@ -6,6 +6,7 @@ import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
 import { AppStore } from "./store.ts";
+import { ticketList } from "./support.ts";
 import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
 
 // Operator CLI: `npm run ia -- <command>` (on EC2: `sudo ia <command>`).
@@ -216,12 +217,35 @@ switch (cmd) {
     break;
 
   case "restrictions":
+    // by: agent (restrict_client; the support desk may lift it on appeal) or canary (proof: only you can)
     table(
       db
-        .prepare("SELECT substr(client, 1, 12) AS client, datetime(until/1000,'unixepoch') AS until, reason, job_id FROM restrictions WHERE until > ? ORDER BY until DESC")
+        .prepare("SELECT substr(client, 1, 12) AS client, datetime(until/1000,'unixepoch') AS until, by, reason, job_id FROM restrictions WHERE until > ? ORDER BY until DESC")
         .all(Date.now()) as Record<string, unknown>[],
     );
     break;
+
+  case "tickets": {
+    // ia tickets [n]   the support desk (src/support.ts): what each visitor wrote, how the agent filed it, what came of it
+    const clip = (v: string | null, n: number) => (v && v.length > n ? v.slice(0, n - 1) + "…" : (v ?? ""));
+    table(
+      ticketList(db, Number(args[0] ?? 20)).map((t) => ({
+        at: new Date(t.at).toISOString(),
+        job: t.job_id.slice(0, 12),
+        visitor: t.visitor,
+        player: t.player ?? "",
+        appeal: t.appeal ? "yes" : "",
+        category: t.category,
+        about: t.about ?? "",
+        outcome: t.outcome,
+        wrote: clip(t.message, 60),
+        replied: clip(t.reply, 60),
+        summary: clip(t.summary, 60),
+      })),
+    );
+    console.log("full text of one: ia job <job>");
+    break;
+  }
 
   case "decoys": {
     // ia decoys [n]   the latest decoys (src/decoy.ts): who got one, the canaries in it, which came back
@@ -315,6 +339,7 @@ switch (cmd) {
   migrate                  apply pending site/migrations now
   escalations              tickets the agent handed to humans
   restrictions             visitors the agent temporarily blocked
+  tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals
   decoys [n]               decoys served, their canary tokens, which ones came back
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing

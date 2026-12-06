@@ -27,7 +27,9 @@
   // Per-route overrides. Keys are the "match" strings of routes in app.json.
   "routes": {
     // Judging an answer is one comparison: no advisor, so it is as quick as it can be.
-    "POST /api/quiz/answer": { "advisor_model": null }
+    "POST /api/quiz/answer": { "advisor_model": null },
+    // The support desk: appeals and social engineering land here, so a little more care.
+    "POST /api/support": { "effort": "medium" }
     // "POST /api/register": { "effort": "medium" }
   },
 

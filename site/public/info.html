@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=14">
+<link rel="stylesheet" href="/info.css?v=15">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=14" defer></script>
+<script src="/info.js?v=15" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -29,7 +29,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, and contextualizes usage analytics and server logs before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), and contextualizes usage analytics, server logs and complaints before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -93,6 +93,17 @@ deploy/hosted.sh</code></pre>
       <ol class="ops" id="decoy-log"></ol>
     </figure>
     <p class="note" id="decoy-note"></p>
+  </section>
+
+  <section class="support" id="support" aria-labelledby="support-h" hidden>
+    <div class="sec-h"><h2 class="label" id="support-h">Support desk</h2><span class="sub">the last 24 hours</span></div>
+    <p class="support-lede">Complaints are context too. Every ticket to this site's support desk is answered by an agent that sees the platform's evidence about whoever wrote it, and a visitor the site has blocked can still write: an appeal, which the agent can grant when the block doesn't hold up. What anyone writes stays with the desk. How the agent filed it travels, as counts: the ops agent reads complaints per category beside its metrics, reports about a player reach whoever judges that player's next answer, and abusive tickets flag their sender.</p>
+    <dl class="stats" id="support-stats"></dl>
+    <figure>
+      <figcaption><span class="cap">Filed as</span><span class="sub">by the agent that answered</span></figcaption>
+      <ol class="cats" id="support-cats"></ol>
+    </figure>
+    <p class="note" id="support-note"></p>
   </section>
 
   <nav class="ranges" aria-label="Time range">

@@ -7,6 +7,7 @@ import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { newId } from "./queue.ts";
 import { StoreError, type Txn } from "./store.ts";
+import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
 import type { Trace } from "./trace.ts";
 import { LEVELS, readAssessment, readHold, writeHold } from "./threat.ts";
 import { ALL_DIMENSIONS, PUBLIC_DIMENSIONS, type TrafficStore } from "./traffic.ts";
@@ -27,6 +28,7 @@ export interface ToolContext {
   trace?: Trace;
   traffic?: TrafficStore | null; // the page-view log, when it is on
   sealed?: SealedMap; // values this request's agent may store but not read
+  desk?: DeskRun; // a support desk run (src/support.ts): what its tools asked for, applied when it answers
 }
 
 export interface ToolDef {
@@ -144,7 +146,11 @@ const escalate: ToolDef = {
     subject: z.string().max(200),
     body: z.string().max(4000),
   },
-  run: async (a, c) => ({ ticket: await fileEscalation(c.db, c.cfg, c.app.name, { severity: a.severity, subject: a.subject, body: a.body, job_id: c.job.id }) }),
+  run: async (a, c) => {
+    const ticket = await fileEscalation(c.db, c.cfg, c.app.name, { severity: a.severity, subject: a.subject, body: a.body, job_id: c.job.id });
+    if (c.desk) c.desk.escalated = true;
+    return { ticket };
+  },
 };
 
 // A ticket for a human: stored, and posted to IA_SUPPORT_WEBHOOK_URL when one is set. The
@@ -213,14 +219,60 @@ const restrictClient: ToolDef = {
   run: async (a, c) => {
     if (c.job.kind !== "http" || !c.job.client) return { error: "no client to restrict" };
     const until = Date.now() + a.minutes * 60_000;
+    // A live block for a canary token (src/decoy.ts), rows from before the `by` column
+    // included, keeps its reason and kind: the support desk may lift what an agent decided,
+    // never what a canary proved. A block that had run out starts again from now.
+    const canary = `${canaryBlockSql("restrictions")} AND restrictions.until > excluded.created_at`;
     c.db
       .prepare(
-        `INSERT INTO restrictions (client, until, reason, job_id, created_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until), reason = excluded.reason, job_id = excluded.job_id`,
+        `INSERT INTO restrictions (client, until, reason, job_id, created_at, by) VALUES (?, ?, ?, ?, ?, 'agent')
+         ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until),
+           reason = CASE WHEN ${canary} THEN restrictions.reason ELSE excluded.reason END,
+           job_id = CASE WHEN ${canary} THEN restrictions.job_id ELSE excluded.job_id END,
+           by = CASE WHEN ${canary} THEN 'canary' ELSE excluded.by END,
+           created_at = CASE WHEN restrictions.until <= excluded.created_at THEN excluded.created_at ELSE restrictions.created_at END`,
       )
       .run(c.job.client, until, a.reason, c.job.id, Date.now());
     event(c.db, "warn", "client.restricted", { client: c.job.client.slice(0, 8), minutes: a.minutes, reason: a.reason, job: c.job.id, route: c.job.route });
     return { ok: true, until: new Date(until).toISOString() };
+  },
+};
+
+// ---------- the support desk (src/support.ts) ----------
+// Offered when the app has a desk route; they work only in a run answering one. Both are
+// scoped to whoever wrote the ticket (job.client): nothing a ticket says can point them at
+// somebody else.
+
+const deskOnly = (c: ToolContext) => (c.job.kind === "http" && c.desk && isDeskRoute(c.app, c.job.route) ? null : { error: "only on the support desk route" });
+
+const triageTicket: ToolDef = {
+  name: "triage_ticket",
+  description: `Support desk only: file this ticket under one category, once. Categories and counts (never the text) are how complaints reach the rest of the site: the ops agent sees them per category, the agent judging a player's requests sees how many other players reported them, and a visitor whose tickets you file as abuse is treated as one whose traffic looks wrong. Categories: ${CATEGORIES.join(", ")}. about_user: for a report, the id of the player it is about. summary: one factual line for the site's owner's ticket list (the writer can see it too, among the steps of their own request).`,
+  shape: {
+    category: z.enum(CATEGORIES),
+    about_user: z.string().max(64).regex(/^[A-Za-z0-9_.@-]+$/).optional().describe("A report's subject: that player's user id"),
+    summary: z.string().min(3).max(200).describe("One factual line for the site's owner (the writer sees it too)"),
+  },
+  run: async (a, c) => {
+    const no = deskOnly(c);
+    if (no) return no;
+    c.desk!.triage = { category: a.category, about_user: a.about_user ? a.about_user.toLowerCase() : null, summary: a.summary.replace(/\s+/g, " ").trim() };
+    return { ok: true, category: a.category };
+  },
+};
+
+const liftRestriction: ToolDef = {
+  name: "lift_restriction",
+  description:
+    "Support desk only: lift the block on the visitor who wrote THIS ticket, when their appeal holds up against the evidence in <support_context>. It takes effect when you answer with a status below 500. The platform refuses a block for a stolen secret, a second lift for the same visitor within a day, and a visitor who isn't blocked; the error says which.",
+  shape: { reason: z.string().min(10).max(300).describe("Why the block doesn't hold up, in a sentence") },
+  run: async (a, c) => {
+    const no = deskOnly(c);
+    if (no) return no;
+    const l = liftable(c.db, c.job.client);
+    if (!l.ok) return { error: `can't lift: ${l.why}` };
+    c.desk!.lift = a.reason;
+    return { ok: true, note: "lifted as soon as you answer (status below 500)" };
   },
 };
 
@@ -262,9 +314,19 @@ const recentErrors: ToolDef = {
     const jobs = c.db
       .prepare("SELECT id, route, error, attempts, finished_at FROM jobs WHERE state = 'failed' ORDER BY finished_at DESC LIMIT ?")
       .all(limit);
-    const events = c.db
+    // Visitor-facing agents' words stay out: the reason a request agent gave for blocking a
+    // visitor was written while reading that visitor's request, so it could carry their text.
+    const events = (c.db
       .prepare("SELECT at, level, kind, data FROM events WHERE level != 'info' ORDER BY id DESC LIMIT ?")
-      .all(limit);
+      .all(limit) as { at: number; level: string; kind: string; data: string }[]).map((e) => {
+      if (e.kind !== "client.restricted" && e.kind !== "client.unrestricted") return e;
+      try {
+        const { reason: _r, was: _w, ...rest } = JSON.parse(e.data) as Record<string, unknown>;
+        return { ...e, data: JSON.stringify(rest) };
+      } catch {
+        return { ...e, data: "{}" };
+      }
+    });
     return { jobs, events };
   },
 };
@@ -363,6 +425,7 @@ export function toolsFor(kind: "http" | "ops", cfg: Config, app: AppConfig): Too
     return [metricsTool, recentErrors, setKnobTool, raiseAlert, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
   }
   const t = [dbQuery, dbGet, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
+  if (deskOn(app)) t.push(triageTicket, liftRestriction); // one process per profile: every route has them, the desk's runs can use them
   if (cfg.traffic) t.push(trafficPublic);
   if (app.egress.length) t.push(httpFetch); // only offered when the app allows a host
   if (cfg.handlersEnabled) t.push(proposeHandler);
