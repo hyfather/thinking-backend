@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { levelSettings, loadApp } from "../src/config.ts";
-import { jobProgress, jobRun, modelLabel } from "../src/progress.ts";
+import { jobProgress, jobRun, modelLabel, modelName } from "../src/progress.ts";
 import type { TraceStep } from "../src/trace.ts";
 import type { JobRow } from "../src/types.ts";
 
@@ -30,13 +30,18 @@ const job = (over: Partial<JobRow> = {}): JobRow =>
     ...over,
   }) as JobRow;
 const opts = (trace: TraceStep[], over = {}) => ({ app, trace, hideSteps: false, ahead: null, engine: "claude", now: T0 + 5000, ...over });
-const tool = (name: string, args: unknown, at: number, error = false, turn = 1): TraceStep => ({ kind: "tool", at, turn, name, args: JSON.stringify(args), result: "{}", error, ms: 5 });
+// An error is the platform refusing (the route's grant) unless a result says otherwise.
+const REFUSED = JSON.stringify({ error: "POST /api/quiz/answer may only update users rows of the logged-in player (eve)" });
+const tool = (name: string, args: unknown, at: number, error = false, turn = 1, result = error ? REFUSED : "{}"): TraceStep => ({ kind: "tool", at, turn, name, args: JSON.stringify(args), result, error, ms: 5 });
 
 describe("job progress", () => {
   it("names models the way a person would", () => {
     assert.equal(modelLabel("claude-haiku-5-5"), "Claude Haiku 5.5");
     assert.equal(modelLabel("claude-opus-5-5-20260101"), "Claude Opus 5.5");
     assert.equal(modelLabel(null), "A model");
+    assert.equal(modelName("claude-haiku-5-5"), "Haiku");
+    assert.equal(modelName("us.anthropic.claude-opus-5-5-v1:0"), "Opus");
+    assert.equal(modelName("openai/gpt-5"), "openai/gpt-5");
   });
 
   it("queued: how many are ahead, and which model will read it", () => {
@@ -52,14 +57,14 @@ describe("job progress", () => {
     const start: TraceStep = { kind: "attempt", at: T0 + 100, n: 1, queued_ms: 100 };
     const reading = jobProgress(job(), opts([start]));
     assert.equal(reading.stage, "reading");
-    assert.equal(reading.title, `${modelLabel(CALM)} is reading your request`);
+    assert.equal(reading.title, `${modelName(CALM)} is reading your request`);
     const working = jobProgress(job(), opts([start, tool("db_get", { table: "users", id: "eve" }, T0 + 900), tool("db_query", { sql: "SELECT * FROM answers WHERE user_id = 'eve'" }, T0 + 1200)]));
     assert.equal(working.stage, "working");
-    assert.equal(working.title, `${modelLabel(CALM)} queried answers`);
+    assert.equal(working.title, `${modelName(CALM)} queried answers`);
     assert.deepEqual(
       working.steps.map((s) => [s.at_ms, s.stage, s.text]),
       [
-        [100, "start", `A ${modelLabel(CALM)} agent picked it up`],
+        [100, "start", `A ${modelName(CALM)} agent picked it up`],
         [900, "tool", "Looked up a users row"],
         [1200, "tool", "Queried answers"],
       ],
@@ -74,6 +79,23 @@ describe("job progress", () => {
     assert.equal(p.steps[1].text, "Tried to update a users row, and was refused");
   });
 
+  it("a tool that errs without being refused failed, and isn't counted as a refusal", () => {
+    const t: TraceStep[] = [
+      { kind: "attempt", at: T0, n: 1, queued_ms: 0 },
+      tool("db_get", { table: "users", id: "nobody" }, T0 + 10, true, 1, JSON.stringify({ error: "users has no row with id = nobody" })),
+      tool("db_update", { table: "users", id: "bob" }, T0 + 20, true, 2),
+    ];
+    const p = jobProgress(job({ started_at: T0 }), opts(t));
+    assert.deepEqual(p.steps.slice(1).map((s) => [s.stage, s.text]), [
+      ["failed", "Tried to look up a users row, and it failed"],
+      ["refused", "Tried to update a users row, and was refused"],
+    ]);
+    const calls = p.spans.flatMap((s) => (s.k === "calls" ? s.calls : []));
+    assert.deepEqual(calls.map((c) => c.refused), [false, true]);
+    assert.equal(p.time.refused, 1);
+    assert.doesNotMatch(JSON.stringify(p), /nobody|logged-in player/, "never the tool's result");
+  });
+
   it("a hand-up: who suspected what, and that the stronger model will read it from scratch", () => {
     const prior = JSON.stringify({ id: 1, why: "injection", from: { level: "calm", model: CALM, effort: "low" }, at: T0 + 800, up_at: T0 + 900 });
     const trace: TraceStep[] = [
@@ -84,13 +106,13 @@ describe("job progress", () => {
     const waiting = jobProgress(job({ state: "queued", attempts: 0, level: "attack", handup: prior }), opts(trace, { ahead: 0 }));
     assert.equal(waiting.stage, "handed_up");
     assert.equal(waiting.model, TOP);
-    assert.match(waiting.title, new RegExp(`${modelLabel(CALM)} suspected instructions aimed at it. Waiting for ${modelLabel(TOP)}`));
+    assert.match(waiting.title, new RegExp(`${modelName(CALM)} suspected instructions aimed at it. Waiting for ${modelName(TOP)}`));
     assert.deepEqual(waiting.steps.map((s) => s.stage), ["start", "handed_up"], "the hand_up call is said once, by the hand-up");
-    assert.equal(waiting.steps[0].text, `A ${modelLabel(CALM)} agent picked it up`, "the first attempt was the first model's");
+    assert.equal(waiting.steps[0].text, `A ${modelName(CALM)} agent picked it up`, "the first attempt was the first model's");
     const second = jobProgress(job({ level: "attack", handup: prior }), opts([...trace, { kind: "attempt", at: T0 + 1500, n: 1, queued_ms: 600, model: TOP }]));
     assert.equal(second.stage, "reading");
     assert.equal(second.model, TOP);
-    assert.equal(second.steps.at(-1)!.text, `${modelLabel(TOP)} picked it up, reading it from scratch`);
+    assert.equal(second.steps.at(-1)!.text, `${modelName(TOP)} picked it up, reading it from scratch`);
   });
 
   it("v changes with what happened, not with the clock", () => {
@@ -155,7 +177,7 @@ describe("job progress", () => {
     assert.equal(r.stage, "done");
     assert.equal(r.status, 200);
     assert.equal(r.elapsed_ms, 2020, "its own length, not the time since it arrived");
-    assert.equal(r.title, `${modelLabel(CALM)} wrote the response`);
+    assert.equal(r.title, `${modelName(CALM)} wrote the response`);
     assert.deepEqual(r.spans.map((s) => s.k), ["queue", "model", "calls", "model", "mark", "save"]);
     assert.ok(!r.spans.some((s) => "open" in s && s.open));
     assert.equal(r.time.save_ms, 20);

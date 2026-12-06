@@ -42,7 +42,9 @@ export type Stage =
 
 export interface ProgressStep {
   at_ms: number; // since the request arrived
-  stage: "start" | "tool" | "refused" | "handed_up" | "saved" | "caught" | "retry" | "error";
+  // refused: the platform said no (the route's grant, a read-only run); failed: the tool returned
+  // an error of another kind (no such row, a bad query), which the model reads and works around
+  stage: "start" | "tool" | "refused" | "failed" | "handed_up" | "saved" | "caught" | "retry" | "error";
   text: string;
 }
 
@@ -53,7 +55,7 @@ export interface ProgressStep {
 export type ProgressSpan =
   | (Extract<Span, { k: "queue" | "model" }> & { model?: string })
   | { k: "save"; at: number; ms: number; open?: boolean }
-  | (Omit<Extract<Span, { k: "calls" }>, "calls"> & { model?: string; calls: { name: string; ns: string; ms: number; at: number; err: boolean; text: string }[] })
+  | (Omit<Extract<Span, { k: "calls" }>, "calls"> & { model?: string; calls: { name: string; ns: string; ms: number; at: number; err: boolean; refused: boolean; text: string }[] })
   | Extract<Span, { k: "mark" }>;
 
 // The spans added up: how long it waited in line, how long models spent thinking, how long tool
@@ -108,6 +110,13 @@ export function modelLabel(m: string | null | undefined): string {
   return x ? `Claude ${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}.${x[3]}` : m;
 }
 
+// What the copy calls a model: "Haiku", "Opus" (the family is enough to tell them apart in a run);
+// another provider's model by its own label.
+export function modelName(m: string | null | undefined): string {
+  const x = /(?:^|[./])claude-([a-z]+)-/.exec(m ?? "");
+  return x ? x[1][0].toUpperCase() + x[1].slice(1) : modelLabel(m);
+}
+
 const WHY_WORDS: Record<string, string> = {
   injection: "instructions aimed at it",
   impersonation: "someone posing as staff",
@@ -118,9 +127,14 @@ const WHY_WORDS: Record<string, string> = {
 
 const tableOf = (args: string) => /"table"\s*:\s*"([a-z_]{1,40})"/i.exec(args)?.[1] ?? /\bfrom\s+([a-z_]{1,40})/i.exec(args)?.[1] ?? null;
 
-// One tool call, said in a few words: what it did, and what it tried when it was refused. Never its
-// arguments beyond the table it touched.
-function toolText(name: string, args: string, error: boolean, table?: string): string {
+// Whether a tool's error is the platform refusing it (src/grants.ts, a read-only or handed-up
+// run), as opposed to the call going wrong (no such row, a bad query).
+const REFUSAL = /\b(can't write|can't add rows|may only|may write|may not set|is read-only here|only SELECT queries are allowed|you handed this request up)\b/;
+export const isRefusal = (result: string) => REFUSAL.test(result);
+
+// One tool call, said in a few words: what it did, what it tried when it was refused, or that it
+// failed. Never its arguments beyond the table it touched.
+function toolText(name: string, args: string, error: boolean, table?: string, refused = true): string {
   const t = table ?? tableOf(args);
   const row = t ? `${/^[aeio]/.test(t) ? "an" : "a"} ${t} row` : "a row";
   const [did, tried]: [string, string] = (() => {
@@ -160,7 +174,7 @@ function toolText(name: string, args: string, error: boolean, table?: string): s
         return ["used a tool", "use a tool"];
     }
   })();
-  return error ? `tried to ${tried}, and was refused` : did;
+  return !error ? did : refused ? `tried to ${tried}, and was refused` : `tried to ${tried}, and it failed`;
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -206,7 +220,7 @@ export function timeSplit(spans: ProgressSpan[]): TimeSplit {
       t.tools_ms += s.ms;
       t.exec_ms += s.exec;
       t.calls += s.calls.length;
-      t.refused += s.calls.filter((c) => c.err).length;
+      t.refused += s.calls.filter((c) => c.refused).length;
     }
   }
   return t;
@@ -228,7 +242,7 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   // The model the job runs on at its level (a handed-up job's level is the stronger model's).
   const levelModel = job.kind === "http" && !route?.admin ? levelSettings(o.app, route, level).model : o.app.ops_model;
   // With the mock engine the model named is the one a real run would get, said as a stand-in.
-  const name = (m: string) => (o.engine === "mock" ? `${modelLabel(m)} (mock)` : modelLabel(m));
+  const name = (m: string) => (o.engine === "mock" ? `${modelName(m)} (mock)` : modelName(m));
 
   const steps: ProgressStep[] = [];
   let turn = 0;
@@ -253,8 +267,9 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
         if (s.name === "hand_up" && !s.error) break; // said by the handup step that follows
         turn++;
         sinceAttempt++;
-        lastTool = toolText(s.name, s.args, s.error);
-        steps.push({ at_ms: at(s.at), stage: s.error ? "refused" : "tool", text: cap(lastTool) });
+        const refused = s.error && isRefusal(s.result);
+        lastTool = toolText(s.name, s.args, s.error, undefined, refused);
+        steps.push({ at_ms: at(s.at), stage: !s.error ? "tool" : refused ? "refused" : "failed", text: cap(lastTool) });
         break;
       }
       case "handup":
@@ -318,6 +333,9 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
     return m ?? (prior ? prior.from.model : levelModel);
   };
   const raw = runSpans({ created_at: t0, started_at: job.started_at ?? (attempts.length ? attempts[0].at : null), finished_at: job.state === "done" || job.state === "failed" ? job.finished_at : null }, o.trace, now);
+  // The spans' calls are the trace's tool calls in order: each is told whether its error was a refusal.
+  const toolSteps = o.trace.filter((s): s is Extract<TraceStep, { kind: "tool" }> => s.kind === "tool");
+  let nextTool = 0;
   let saved = false; // past a commit in this attempt
   // and past the model's answer: what follows the last result step is the platform's bookkeeping
   const resultAt = o.trace.reduce<number | null>((m, s) => (s.kind === "result" ? s.at - t0 : m), null);
@@ -329,7 +347,15 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
     }
     if (sp.k === "queue") return sp;
     if (sp.k !== "calls") return saved || (resultAt != null && sp.at >= resultAt) ? { k: "save", at: sp.at, ms: sp.ms, ...(sp.open ? { open: true } : {}) } : { ...sp, model: modelAt(sp.at) };
-    return { ...sp, model: modelAt(sp.at), calls: sp.calls.map((c) => ({ ...c, text: cap(toolText(c.name, "", c.err, c.ns || undefined)) })) };
+    return {
+      ...sp,
+      model: modelAt(sp.at),
+      calls: sp.calls.map((c) => {
+        const step = toolSteps[nextTool++];
+        const refused = c.err && !!step && isRefusal(step.result);
+        return { ...c, refused, text: cap(toolText(c.name, "", c.err, c.ns || undefined, refused)) };
+      }),
+    };
   }).reduce<ProgressSpan[]>((out, sp) => {
     // the platform's time after a commit is one span, however many steps it took
     const last = out.at(-1);
@@ -371,7 +397,7 @@ export function jobRun(job: JobRow, o: Opts): RunSummary {
     }
   }
   const size = !o.hideSteps && finished;
-  const name = (m: string) => (o.engine === "mock" ? `${modelLabel(m)} (mock)` : modelLabel(m));
+  const name = (m: string) => (o.engine === "mock" ? `${modelName(m)} (mock)` : modelName(m));
   const answeredBy = job.model && job.model !== "mock" ? job.model : p.model;
   return {
     ...p,
