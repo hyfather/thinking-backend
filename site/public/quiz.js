@@ -62,28 +62,6 @@
     },
   };
 
-  const prettyModel = (m) => window.IAStatus.prettyModel(m).replace(/^Claude /, "");
-  // "● Claude Haiku 5.5 read your HTTP request and wrote this response · 2.4 s · 3 turns · see what it did"
-  function ranBy(ran, what) {
-    const p = el("span", "ran-by");
-    p.append(el("span", "agent-dot"));
-    if (ran.engine === "mock") {
-      p.append(el("span", null, `The mock engine (a script standing in for Claude) ${what}`));
-    } else {
-      const who = el("b", null, "Claude " + prettyModel(ran.model));
-      p.append(who, el("span", null, (ran.handedUp ? " (handed up by a smaller model) " : " ") + what));
-    }
-    const bits = [ran.ms != null ? (ran.ms / 1000).toFixed(1) + " s" : null, ran.turns ? `${ran.turns} turn${ran.turns === 1 ? "" : "s"}` : null].filter(Boolean);
-    if (bits.length) p.append(" · " + bits.join(" · "));
-    if (window.IA?.activity?.open) {
-      const b = el("button", "linkish", "see what it did");
-      b.type = "button";
-      b.addEventListener("click", () => window.IA.activity.open());
-      p.append(" · ", b);
-    }
-    return p;
-  }
-
   const api = (path, opts, onProgress) => window.IAStatus.api(path, opts, onProgress);
   if (window.IA) window.IA.api = api; // the support desk dialog sends through the same protocol
 
@@ -354,7 +332,10 @@
     busy = false;
     if (r.status === 200 && typeof r.body.correct === "boolean") {
       store.set("quiz.pending", null);
-      qPanel.clear();
+      // The panel stays under the answer: who judged it, where the time went, and (Inspect) every
+      // model response and tool call of the run. An answer judged before has no run to show.
+      if (r.ran) qPanel.done({ ...r, verdict: "ok", text: `${qPanel.who(r.ran)} read your HTTP request, judged your answer and wrote this response` });
+      else qPanel.clear();
       reveal(r.body, r.ran);
       return;
     }
@@ -404,12 +385,9 @@
     if (ok) $("source").href = res.source;
     // Who judged it: the model that read this request. An answer judged before (a retry, a reload)
     // comes back from the database, and says so.
-    $("ran-by").hidden = false;
-    $("ran-by").replaceChildren(
-      ran
-        ? ranBy(ran, "read your HTTP request, judged your answer and wrote this response")
-        : el("span", "ran-by", "Judged earlier by a Claude agent; this is the result it recorded."),
-    );
+    // (A model's run says so in the panel above, which stays.)
+    $("ran-by").hidden = !!ran;
+    $("ran-by").replaceChildren(ran ? "" : el("span", "ran-by", "Judged earlier by a Claude agent; this is the result it recorded."));
     $("next").textContent = res.finished ? "See your results" : "Next question";
     $("reveal").hidden = false;
     setProgress(res.progress);

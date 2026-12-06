@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type AppConfig, levelSettings, matchRoute } from "./config.ts";
 import { parsePrior } from "./duress.ts";
+import { runSpans, type Span } from "./spans.ts";
 import type { TraceStep } from "./trace.ts";
 import type { JobRow, NormalizedRequest } from "./types.ts";
 
@@ -21,6 +22,15 @@ import type { JobRow, NormalizedRequest } from "./types.ts";
 // copier's (src/traps.ts) shows nothing past "working" at all, so a copier can't tell its runs
 // apart by their steps. Whoever polls a job that isn't theirs (it joined someone's identical read)
 // gets the stage and the model, never the steps.
+//
+// `spans` says where the time went so far (src/spans.ts): in line, the model thinking (from the
+// last tool result to its next call or its answer), bursts of tool calls, and marks such as a
+// hand-up or the commit, each tool call with its name, the table it touched and how long it ran.
+// The page draws them as a timeline that keeps growing while the run goes on. Without the steps
+// (someone else's job, a decoy, a copier's run) the spans are only in line and one model run.
+//
+// Once the job has answered, jobRun says the same about the whole run, with its size: turns,
+// tokens and what it cost (GET /_ia/jobs/<id>/run, for the visitor whose job it was).
 
 export type Stage =
   | "queued" // waiting for a free agent
@@ -36,6 +46,30 @@ export interface ProgressStep {
   text: string;
 }
 
+// A span as the page gets it: a model span names the model that was thinking, a tool call says in
+// words what it did.
+// After the commit, the time left is the platform's (the app's own checks, the bookkeeping), not a
+// model's: that span is `save`.
+export type ProgressSpan =
+  | (Extract<Span, { k: "queue" | "model" }> & { model?: string })
+  | { k: "save"; at: number; ms: number; open?: boolean }
+  | (Omit<Extract<Span, { k: "calls" }>, "calls"> & { model?: string; calls: { name: string; ns: string; ms: number; at: number; err: boolean; text: string }[] })
+  | Extract<Span, { k: "mark" }>;
+
+// The spans added up: how long it waited in line, how long models spent thinking, how long tool
+// calls took (and how much of that the tools themselves ran), in how many model responses and
+// tool calls.
+export interface TimeSplit {
+  queue_ms: number;
+  model_ms: number;
+  save_ms: number;
+  tools_ms: number;
+  exec_ms: number;
+  responses: number;
+  calls: number;
+  refused: number;
+}
+
 export interface Progress {
   v: string;
   stage: Stage;
@@ -46,6 +80,22 @@ export interface Progress {
   turn: number; // tool calls so far
   elapsed_ms: number;
   steps: ProgressStep[];
+  spans: ProgressSpan[];
+  time: TimeSplit;
+}
+
+// A finished run, for the page to keep under the answer.
+export interface RunSummary extends Omit<Progress, "stage"> {
+  stage: Stage | "done" | "failed";
+  status: number | null;
+  handed_up: boolean;
+  warm: boolean | null;
+  run_ms: number | null; // picked up to answered
+  turns: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cost_usd: number | null;
 }
 
 const MAX_STEPS = 12;
@@ -70,9 +120,9 @@ const tableOf = (args: string) => /"table"\s*:\s*"([a-z_]{1,40})"/i.exec(args)?.
 
 // One tool call, said in a few words: what it did, and what it tried when it was refused. Never its
 // arguments beyond the table it touched.
-function toolText(name: string, args: string, error: boolean): string {
-  const t = tableOf(args);
-  const row = t ? `a ${t} row` : "a row";
+function toolText(name: string, args: string, error: boolean, table?: string): string {
+  const t = table ?? tableOf(args);
+  const row = t ? `${/^[aeio]/.test(t) ? "an" : "a"} ${t} row` : "a row";
   const [did, tried]: [string, string] = (() => {
     switch (name) {
       case "db_query":
@@ -123,6 +173,43 @@ interface Opts {
   ahead: number | null;
   engine: string; // "claude", or "mock" (a script standing in for the model)
   now?: number;
+  maxSteps?: number; // the steps kept (the latest); a finished run's summary keeps more
+}
+
+// Without the steps, the spans say only that it waited and that a model ran: the waits stay, every
+// model response and tool burst between two waits becomes one model span, and of the marks only a
+// hand-up, a retry or a failure stays (the steps say those too).
+function coarse(spans: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const s of spans) {
+    if (s.k === "queue") out.push(s);
+    else if (s.k === "mark") {
+      if (/^(handed up|attempt|retried|failed)/.test(s.what)) out.push(s);
+    } else {
+      const last = out.at(-1);
+      if (last?.k === "model") {
+        last.ms = s.at + s.ms - last.at;
+        if (s.k === "model" && s.open) last.open = true;
+      } else out.push({ k: "model", at: s.at, ms: s.ms, ...(s.k === "model" && s.open ? { open: true } : {}) });
+    }
+  }
+  return out;
+}
+
+export function timeSplit(spans: ProgressSpan[]): TimeSplit {
+  const t: TimeSplit = { queue_ms: 0, model_ms: 0, save_ms: 0, tools_ms: 0, exec_ms: 0, responses: 0, calls: 0, refused: 0 };
+  for (const s of spans) {
+    if (s.k === "queue") t.queue_ms += s.ms;
+    else if (s.k === "save") t.save_ms += s.ms;
+    else if (s.k === "model") (t.model_ms += s.ms), t.responses++;
+    else if (s.k === "calls") {
+      t.tools_ms += s.ms;
+      t.exec_ms += s.exec;
+      t.calls += s.calls.length;
+      t.refused += s.calls.filter((c) => c.err).length;
+    }
+  }
+  return t;
 }
 
 export function jobProgress(job: JobRow, o: Opts): Progress {
@@ -222,6 +309,37 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
     title = `${name(runningModel)} ${lastTool}`;
   }
 
+  // Where the time went. Each model span and tool burst is the model's whose attempt it falls in:
+  // the first model's until a hand-up, the stronger one's after.
+  const attempts = o.trace.filter((s): s is Extract<TraceStep, { kind: "attempt" }> => s.kind === "attempt");
+  const modelAt = (rel: number) => {
+    let m: string | null = null;
+    for (const a of attempts) if (a.at - t0 <= rel + 1) m = a.model ?? m;
+    return m ?? (prior ? prior.from.model : levelModel);
+  };
+  const raw = runSpans({ created_at: t0, started_at: job.started_at ?? (attempts.length ? attempts[0].at : null), finished_at: job.state === "done" || job.state === "failed" ? job.finished_at : null }, o.trace, now);
+  let saved = false; // past a commit in this attempt
+  // and past the model's answer: what follows the last result step is the platform's bookkeeping
+  const resultAt = o.trace.reduce<number | null>((m, s) => (s.kind === "result" ? s.at - t0 : m), null);
+  const spans: ProgressSpan[] = (o.hideSteps ? coarse(raw) : raw).map((sp): ProgressSpan => {
+    if (sp.k === "mark") {
+      if (/^saved /.test(sp.what)) saved = true;
+      else if (/^(handed up|attempt)/.test(sp.what)) saved = false;
+      return sp;
+    }
+    if (sp.k === "queue") return sp;
+    if (sp.k !== "calls") return saved || (resultAt != null && sp.at >= resultAt) ? { k: "save", at: sp.at, ms: sp.ms, ...(sp.open ? { open: true } : {}) } : { ...sp, model: modelAt(sp.at) };
+    return { ...sp, model: modelAt(sp.at), calls: sp.calls.map((c) => ({ ...c, text: cap(toolText(c.name, "", c.err, c.ns || undefined)) })) };
+  }).reduce<ProgressSpan[]>((out, sp) => {
+    // the platform's time after a commit is one span, however many steps it took
+    const last = out.at(-1);
+    if (sp.k === "save" && last?.k === "save") {
+      last.ms = sp.at + sp.ms - last.at;
+      if (sp.open) last.open = true;
+    } else out.push(sp);
+    return out;
+  }, []);
+
   const shown = o.hideSteps ? steps.filter((s) => s.stage === "start" || s.stage === "retry" || s.stage === "handed_up" || s.stage === "error") : steps;
   const out = {
     stage,
@@ -230,8 +348,47 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
     engine: o.engine,
     ahead: job.state === "queued" ? o.ahead : null,
     turn: o.hideSteps ? 0 : turn,
-    steps: shown.slice(-MAX_STEPS),
+    steps: shown.slice(-(o.maxSteps ?? MAX_STEPS)),
   };
-  const v = createHash("sha256").update(JSON.stringify(out)).digest("hex").slice(0, 12);
-  return { v, ...out, elapsed_ms: Math.max(0, now - t0) };
+  // `v` moves with what happened, not with the clock: an open span's length is left out of it.
+  const fixed = spans.map((sp) => (sp.k !== "mark" && "open" in sp && sp.open ? { ...sp, ms: 0 } : sp));
+  const v = createHash("sha256").update(JSON.stringify({ ...out, spans: fixed })).digest("hex").slice(0, 12);
+  return { v, ...out, elapsed_ms: Math.max(0, now - t0), spans, time: timeSplit(spans) };
+}
+
+// A finished job, as the page keeps it under the answer: the whole run's spans and steps, who
+// answered, and (when its steps are the visitor's to see) its size and cost. A job still going
+// says what jobProgress says.
+export function jobRun(job: JobRow, o: Opts): RunSummary {
+  const finished = job.state === "done" || job.state === "failed";
+  const p = jobProgress(job, { ...o, maxSteps: o.maxSteps ?? 60 });
+  let status: number | null = job.status ?? null;
+  if (status == null && job.response) {
+    try {
+      status = (JSON.parse(job.response) as { status?: number }).status ?? null;
+    } catch {
+      /* none */
+    }
+  }
+  const size = !o.hideSteps && finished;
+  const name = (m: string) => (o.engine === "mock" ? `${modelLabel(m)} (mock)` : modelLabel(m));
+  const answeredBy = job.model && job.model !== "mock" ? job.model : p.model;
+  return {
+    ...p,
+    stage: finished ? (job.state as "done" | "failed") : p.stage,
+    title: finished ? (job.state === "done" ? `${name(answeredBy ?? "")} wrote the response` : "The run failed") : p.title,
+    model: finished ? answeredBy : p.model,
+    turn: p.turn,
+    status: finished ? status : null,
+    handed_up: !!job.handup,
+    warm: size && job.warm != null ? !!job.warm : null,
+    // a finished run's length is its own, not the time since it arrived
+    elapsed_ms: finished && job.finished_at ? Math.max(0, job.finished_at - job.created_at) : p.elapsed_ms,
+    run_ms: job.started_at && job.finished_at ? Math.max(0, job.finished_at - job.started_at) : null,
+    turns: size ? job.turns : null,
+    input_tokens: size ? job.input_tokens : null,
+    output_tokens: size ? job.output_tokens : null,
+    cache_read_tokens: size ? job.cache_read_tokens : null,
+    cost_usd: size ? job.cost_usd : null,
+  };
 }

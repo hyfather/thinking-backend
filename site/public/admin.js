@@ -183,7 +183,7 @@
     }
     const ok = r.status === 200 && r.body.ok !== false;
     const text = r.status === 0 ? "No answer from the backend. Nothing was changed, as far as this page can tell; check the slots above." : (r.body.message ?? r.body.error ?? `The backend answered ${r.status}.`);
-    panel.done({ status: r.status, ran: r.ran, via: r.via, verdict: ok ? "ok" : "no", text: ok ? "Done" : "Not changed" });
+    panel.done({ status: r.status, ran: r.ran, via: r.via, job: r.job, verdict: ok ? "ok" : "no", text: ok ? "Done" : "Not changed" });
     $("answer").textContent = text;
     $("answer").classList.toggle("no", !ok);
     $("answer").hidden = false;
