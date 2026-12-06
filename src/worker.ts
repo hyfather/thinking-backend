@@ -751,8 +751,16 @@ export async function openTraffic(cfg: Config): Promise<TrafficStore | null> {
   }
 }
 
+// Claude is the engine: every request that needs judgement is read whole by a Claude model, which
+// writes the response. The mock engine is a script for tests and for trying the stack without a
+// key, and says so loudly, as does every answer it gives (x-ia-engine: mock).
 export function makeEngine(cfg: Config): Engine {
-  return cfg.engine === "mock" ? new MockEngine() : new ClaudeEngine(cfg);
+  if (cfg.engine !== "mock" && cfg.engine !== "claude") log.warn("engine.unknown", { engine: cfg.engine, using: "claude" });
+  if (cfg.engine === "mock") {
+    log.warn("engine.mock", { note: "IA_ENGINE=mock: a script answers instead of Claude. Unset IA_ENGINE and set ANTHROPIC_API_KEY for the model." });
+    return new MockEngine();
+  }
+  return new ClaudeEngine(cfg);
 }
 
 // ---------- entrypoint ----------

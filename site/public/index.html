@@ -11,9 +11,9 @@
 <meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css?v=8">
-<link rel="stylesheet" href="/quiz.css?v=10">
+<link rel="stylesheet" href="/quiz.css?v=11">
 <script src="/activity.js?v=11" defer></script>
-<script src="/quiz.js?v=5" defer></script>
+<script src="/quiz.js?v=6" defer></script>
 <script src="/desk.js?v=2" defer></script>
 <script src="/alert.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
@@ -47,6 +47,8 @@
           <a role="menuitem" class="menu-link" href="/challenge">Fool the model</a>
           <a role="menuitem" class="menu-link" href="/copy">Copy the quiz</a>
           <a role="menuitem" class="menu-link" href="/arena">Send your agent</a>
+          <button type="button" role="menuitem" id="pw-menu" hidden>Show my password</button>
+          <p class="menu-note mono" id="pw-menu-text" hidden></p>
           <button type="button" role="menuitem" id="desk-open-menu">Write to support</button>
           <button type="button" role="menuitem" id="logout">Log out</button>
         </div>
@@ -69,27 +71,48 @@
     <section id="v-auth" hidden>
       <p class="kicker">A 56-question illustrated packet</p>
       <h1 class="title">Too<br>Online<span class="brand-dot">.</span></h1>
-      <p class="deck">Silicon Valley trivia. Five rounds, four choices each, one try per question. An AI agent judges every answer. Looking it up is spiritually disqualifying.</p>
+      <p class="deck">Silicon Valley trivia. Five rounds, four choices each, one try per question. A Claude agent judges every answer. Looking it up is spiritually disqualifying.</p>
 
       <div class="tabs" role="tablist" aria-label="Account">
-        <button type="button" role="tab" id="tab-register" aria-selected="true" aria-controls="f-auth">Register</button>
+        <button type="button" role="tab" id="tab-register" aria-selected="true" aria-controls="f-auth">New player</button>
         <button type="button" role="tab" id="tab-login" aria-selected="false" aria-controls="f-auth">Log in</button>
+      </div>
+      <!-- a browser that has played here before: one click back in (site/public/quiz.js, remembered) -->
+      <div class="welcome-back" id="welcome-back" hidden>
+        <p>Welcome back, <b id="wb-name"></b>.</p>
+        <div class="actions">
+          <button type="button" class="primary" id="wb-go">Continue as <span id="wb-name2"></span></button>
+          <button type="button" class="linkish" id="wb-other">Someone else</button>
+        </div>
       </div>
       <form id="f-auth" class="auth" novalidate>
         <fieldset id="auth-fs">
-          <label class="field">
-            <span>Username</span>
-            <input id="username" name="username" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" required aria-describedby="username-err">
+          <div class="field">
+            <label for="username">Username <span class="small" id="username-note">picked for you; change it if you like</span></label>
+            <span class="with-btn">
+              <input id="username" name="username" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" required aria-describedby="username-err">
+              <button type="button" class="ghost" id="username-dice" title="Suggest another name" aria-label="Suggest another name">New name</button>
+            </span>
             <span class="err" id="username-err"></span>
-          </label>
-          <label class="field">
-            <span>Password</span>
-            <input id="password" name="password" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="password-err">
+          </div>
+          <!-- registering: no password to think up. One is generated and kept in this browser;
+               the player can see it, copy it, or set their own. -->
+          <div class="genpass" id="genpass">
+            <p class="muted small"><span aria-hidden="true">🔑</span> No password needed: we generate a strong one and remember it in this browser.
+              <button type="button" class="linkish" id="pw-show" aria-expanded="false" aria-controls="pw-wrap">Show or change it</button></p>
+          </div>
+          <div class="field" id="pw-wrap">
+            <label for="password">Password</label>
+            <span class="with-btn">
+              <input id="password" name="password" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="password-err">
+              <button type="button" class="ghost" id="pw-gen" title="Generate a strong password">Generate</button>
+              <button type="button" class="ghost" id="pw-copy" title="Copy the password">Copy</button>
+            </span>
             <span class="err" id="password-err"></span>
-          </label>
+          </div>
           <div class="actions">
-            <button type="submit" class="primary" id="auth-submit">Register and start</button>
-            <span class="hint" id="auth-hint">3 to 20 letters, numbers or underscores. Your name shows on the leaderboard.</span>
+            <button type="submit" class="primary" id="auth-submit">Start playing</button>
+            <span class="hint" id="auth-hint">Your name shows on the leaderboard. A Claude agent reads your sign-up request and creates the account.</span>
           </div>
         </fieldset>
         <div class="status" id="auth-status" role="status" aria-live="polite"></div>
@@ -108,6 +131,7 @@
         <p class="verdict" id="verdict"></p>
         <p class="explain" id="explain"></p>
         <p class="source"><a id="source" target="_blank" rel="noopener noreferrer">Source</a></p>
+        <div id="ran-by" hidden></div>
         <button type="button" class="primary" id="next">Next question</button>
       </div>
       <div class="progress" aria-label="Progress">

@@ -77,8 +77,9 @@ workflow that runs from your fork:
 1. Fork the repository (the button takes you there) and enable Actions on the fork.
 2. Under Settings → Secrets and variables → Actions, add `MODAL_TOKEN_ID` and
    `MODAL_TOKEN_SECRET` (from modal.com/settings → API Tokens) and `IA_ORIGIN_SECRET`, a
-   long random string of your own (`openssl rand -hex 32`). Add `ANTHROPIC_API_KEY` too, or
-   leave it out and a scripted stand-in answers instead of the model.
+   long random string of your own (`openssl rand -hex 32`), and `ANTHROPIC_API_KEY`: Claude
+   reads every request that needs the model. Without the key the deploy stops, unless you tick
+   **mock** when you run it (a scripted stand-in answers instead of the model).
 3. Actions → **Deploy to Modal** → Run workflow. Its summary shows the backend's URL.
 
 **2. Deploy to Vercel.** Click the button and paste the two values it asks for:
@@ -596,6 +597,23 @@ public in this repository. Image attributions are served at `/credits`.
 - Logging in is a check and no write, so `bff.js` does it and sets a signed, stateless cookie
   (`IA_SESSION_SECRET`, or derived from `IA_CLIENT_SALT`). On later requests the gateway
   verifies the cookie and gives the agent `request.user`.
+- Signing up asks for nothing to think up. The page suggests a name (`QuietOtter47`) and
+  generates a password (16 characters, about 93 bits), keeps both in the browser's
+  `localStorage`, and offers one click back in on the next visit ("Continue as …"). The player
+  can open the password field to see, copy or change it, and finds it again under their name in
+  the menu to play on another device. The server side is unchanged: it is a password like any
+  other, hashed by `bff.js` and never seen by the model.
+
+### Saying who answered
+
+Every response a model wrote carries headers naming who: `x-ia-engine` (`claude`, or `mock` for
+the scripted stand-in), `x-ia-model`, `x-ia-ms` (the run's time) and `x-ia-turns`, and
+`x-ia-handed-up: 1` when a smaller model handed the request up to a stronger one. The quiz page
+shows them under each answer ("Claude Haiku 5.5 read your HTTP request, judged your answer and
+wrote this response · 2.4 s · 3 turns · see what it did"), and while a request waits it says
+what is happening, with a running clock: queued for an agent, then Claude reading the request.
+A response the app's own code answered (a lookup, a repeat of an answer already judged) has
+none of them.
 
 ## Running agents as a backend
 
