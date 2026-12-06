@@ -259,7 +259,7 @@ writing it, and a careful attacker can still spot one: ask the same thing from a
 address and compare, or look up their own run on `/info`. The public run list is honest, so
 a decoy shows there as a 200 on a path that otherwise answers 404; keep `/info` private on a
 real deployment. An attacker who knows the rules can also dodge a canary, by sending it in
-the URL with a cross-site browser's headers. Decoys have been checked on the mock engine,
+the URL with a cross-site browser's headers (or `Sec-Fetch-Site: none`), or in a Referer. Decoys have been checked on the mock engine,
 not yet against a real attacker.
 
 The support desk's replies are the model's words, and a model can be talked round: that is
@@ -620,9 +620,13 @@ they ask for under it may be a decoy.
   tool calls. The same goes for a decoy the platform refused.
 - A canary someone else's page could have made a visitor's browser send (in the URL or a
   form body, from a cross-site request) doesn't count: otherwise anyone holding one could
-  get innocent visitors blocked with an `<img>` tag. One in a header, a cookie or a JSON
-  body counts wherever it comes from. Sending the same canary again, under a new user agent
-  or not, is still one canary to the alert level.
+  get innocent visitors blocked with an `<img>` tag. A link opened from an email or a chat
+  app counts as cross-site for this, and the Referer and Origin headers never count: a
+  visitor sent to `/?q=<canary>` carries it back in their own page's Referer, and a site named
+  after a canary is in the Origin of everything it makes a browser send. One in any other
+  header, a cookie or a JSON body counts wherever it comes from. Sending the same canary
+  again, under a new user agent or not, is still one canary to the alert level, and a send
+  the platform failed to record (a busy database) is tried again on the next one.
 
 What makes a good decoy for this app is in `site/APP.md`: secrets as placeholders, invented
 players, an answer key picked at random. Not one with every answer wrong: anything built

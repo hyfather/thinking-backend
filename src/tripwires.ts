@@ -158,18 +158,24 @@ export function checkTripwires(v: unknown, p: string[]): void {
   });
 }
 
-// The checks the worker can't run with the schema it has: a table that doesn't exist, SQL that
-// doesn't compile or writes. Logged at load; a check that can't run is skipped, never fatal.
-// `compile` prepares SQL read-only (src/store.ts) and returns an error or null.
-export function tripwireProblems(app: AppConfig, hasTable: (t: string) => boolean, compile: (sql: string) => string | null): string[] {
-  const out: string[] = [];
+// The checks that can run with the schema there is, and what is wrong with the rest: a table
+// that doesn't exist, SQL that doesn't compile, or SQL that would write (`compile` prepares it
+// under a read-only authorizer, src/store.ts, and returns an error or null). Worked out when
+// the app loads: only the runnable ones go into a commit, the others are logged and skipped.
+export function runnableTripwires(app: AppConfig, hasTable: (t: string) => boolean, compile: (sql: string) => string | null): { checks: TripwireConfig[]; problems: string[] } {
+  const checks: TripwireConfig[] = [];
+  const problems: string[] = [];
   for (const t of app.tripwires ?? []) {
-    if (!hasTable(t.on)) out.push(`tripwire "${t.id}": no table "${t.on}" it could check`);
+    const mine: string[] = [];
+    if (!hasTable(t.on)) mine.push(`tripwire "${t.id}": no table "${t.on}" it could check`);
     const e = compile(t.sql);
-    if (e) out.push(`tripwire "${t.id}": ${e}`);
+    if (e) mine.push(`tripwire "${t.id}": ${e}`);
+    if (mine.length) problems.push(...mine);
+    else checks.push(t);
   }
-  return out;
+  return { checks, problems };
 }
+export const tripwireProblems = (app: AppConfig, hasTable: (t: string) => boolean, compile: (sql: string) => string | null): string[] => runnableTripwires(app, hasTable, compile).problems;
 
 // ---------------------------------------------------------------- one commit (src/store.ts)
 

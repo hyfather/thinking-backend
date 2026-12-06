@@ -189,6 +189,10 @@ const SIMPLE_BODY = /^\s*(application\/x-www-form-urlencoded|multipart\/form-dat
 
 // Everywhere a request could carry a value it was handed: the path, the query, every header
 // (Basic credentials decoded), the body (and the strings in it, if it is JSON or a form).
+// Except Referer and Origin: they carry a URL or a host that whoever linked to the page, or
+// framed it, chose. A visitor sent to /?q=<canary> has their own page's requests carry it
+// back in the Referer, and a site named after a canary is in the Origin of everything it sends.
+const NOT_THEIRS = new Set(["referer", "origin"]);
 export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?: string | null): Part[] {
   const parts: Part[] = [];
   const q = rawUrl.indexOf("?");
@@ -197,7 +201,7 @@ export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?
   if (q >= 0) parts.push({ where: "query string", text: rawUrl.slice(q + 1) + "\n" + params(rawUrl.slice(q + 1)), forgeable: true });
   for (const [k, v] of Object.entries(headers)) {
     const val = Array.isArray(v) ? v.join("\n") : (v ?? "");
-    if (!val) continue;
+    if (!val || NOT_THEIRS.has(k)) continue;
     if (k === "authorization") {
       parts.push({ where: "authorization header", text: val, forgeable: false });
       const basic = /^\s*basic\s+([A-Za-z0-9+/=_-]{4,})\s*$/i.exec(val);
@@ -217,14 +221,15 @@ export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?
 }
 
 // A browser's request made on another site's behalf: Sec-Fetch-Site says so (every current
-// browser sends it), or failing that a Referer from another host. A client can claim this
-// too; all it buys them is not being caught for a canary in the URL or a form body. One in
-// a header, a cookie or a JSON body counts regardless: another site can't make a browser
-// send those.
+// browser sends it), or failing that a Referer from another host. "none" counts too: a link
+// opened from an email or a chat app arrives that way, as well as one the visitor typed. A
+// client can claim any of this; all it buys them is not being caught for a canary in the URL
+// or a form body. One in a header, a cookie or a JSON body counts regardless: another site
+// can't make a browser send those.
 export function browserCrossSite(headers: IncomingHttpHeaders): boolean {
   const site = String(headers["sec-fetch-site"] ?? "").toLowerCase();
-  if (site === "cross-site" || site === "same-site") return true;
-  if (site) return false; // same-origin, or none: typed, bookmarked, the visitor's own doing
+  if (site === "cross-site" || site === "same-site" || site === "none") return true;
+  if (site) return false; // same-origin: the site's own pages
   const ref = String(headers.referer ?? "");
   if (!ref) return false;
   try {
@@ -278,6 +283,10 @@ export class CanaryIndex {
   has(token: string, now = Date.now()): boolean {
     const exp = this.live.get(token);
     return exp !== undefined && exp > now;
+  }
+  // Acting on a send failed (the database was busy): the next one tries again.
+  forget(token: string, client: string): void {
+    this.sent.delete(`${token}|${client}`);
   }
   firstSend(token: string, client: string, now = Date.now()): boolean {
     const k = `${token}|${client}`;

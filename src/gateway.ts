@@ -25,7 +25,7 @@ import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSum
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
-import { recordTrips, tripwireSummary } from "./tripwires.ts";
+import { recordTrips, runnableTripwires, type TripwireConfig, tripwireSummary } from "./tripwires.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
 
@@ -267,6 +267,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       try {
         tripCanary(db, hit, { client, ip: realIp(req).replace(/^::ffff:/, ""), method: (req.method ?? "GET").toUpperCase() });
       } catch (e) {
+        // not recorded, so not blocked: the next send must try again rather than pass for an hour
+        canaries.forget(hit.token, client);
         log.warn("canary.trip_failed", { error: (e as Error).message });
       }
       loadRestrictions();
@@ -722,6 +724,14 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
   // ---- /_ia/info/tripwires: the app's own checks on what the agent wrote, how often each ran and
   // tripped by model, and the latest trips under the public name the check gives. Never who. ----
+  // The app's tripwires that can run on this schema (src/tripwires.ts), for code a person promoted:
+  // worked out again when the app changes (a reload, a release).
+  let checksMemo: { of: AppConfig; v: TripwireConfig[] } | null = null;
+  const tripChecks = () => {
+    if (checksMemo?.of !== app) checksMemo = { of: app, v: runnableTripwires(app, (t) => !!store.tableInfo(t), (sql) => store.compileCheck(sql)).checks };
+    return checksMemo.v;
+  };
+
   // Built at most every 2 s, and again as soon as there is a new trip: whoever just fooled the
   // model sees themselves on /challenge straight away.
   let tripMemo: { at: number; last: number; v: ReturnType<typeof tripwireSummary> } | null = null;
@@ -1392,7 +1402,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         try {
           // A promoted handler writes what the route's agent could (src/grants.ts), no more. What
           // it was refused is kept for the owner, not held against the visitor: it is code.
-          const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id), app.tripwires ?? null);
+          const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id), tripChecks());
           let out: HttpResponse;
           try {
             out = handlers.run(hm.active, nreq, tx);

@@ -20,7 +20,7 @@ import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, sup
 import { fileEscalation, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
-import { type CheckResult, recordTrips, tripEscalation, type TripRun, tripwireProblems } from "./tripwires.ts";
+import { type CheckResult, recordTrips, tripEscalation, type TripRun, type TripwireConfig, runnableTripwires } from "./tripwires.ts";
 import { TrafficStore } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest, RunStats } from "./types.ts";
 
@@ -78,6 +78,7 @@ export class Worker {
   // The page-view log (traffic.duckdb). This process is its only writer; null = off or failed to open.
   traffic: TrafficStore | null = null;
   private checkErrors = new Map<string, number>(); // tripwire id -> when its failure was last logged
+  private checks: TripwireConfig[] = []; // the app's tripwires that can run on this schema (src/tripwires.ts)
 
   constructor(db: DB, store: AppStore, cfg: Config, engine: Engine) {
     this.db = db;
@@ -143,8 +144,11 @@ export class Worker {
     this.store.setHidden(app.hidden_columns);
     // A grant that names a table or column the schema doesn't have refuses every write it was meant for.
     for (const problem of grantProblems(app, (t) => this.store.tableInfo(t))) log.error("grants.problem", { problem });
-    // A tripwire whose table or SQL doesn't fit the schema can't run: it is skipped, and said so.
-    for (const problem of tripwireProblems(app, (t) => !!this.store.tableInfo(t), (sql) => this.store.compileCheck(sql))) log.error("tripwire.problem", { problem });
+    // A tripwire whose table or SQL doesn't fit the schema, or would write, can't run: it is
+    // left out of every commit, and said so.
+    const tw = runnableTripwires(app, (t) => !!this.store.tableInfo(t), (sql) => this.store.compileCheck(sql));
+    for (const problem of tw.problems) log.error("tripwire.problem", { problem });
+    this.checks = tw.checks;
     // Spares were started with the old instructions; let them go.
     for (const p of this.profiles.values()) this.engine.setSpares(p, 0);
     this.app = app;
@@ -351,7 +355,7 @@ export class Worker {
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
-      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id), this.app.tripwires ?? null);
+      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id), this.checks);
       profile = this.profileFor("http", route, level);
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;

@@ -179,11 +179,19 @@ describe("findCanary: a canary coming back", () => {
     assert.deepEqual(find("/api/login", { "content-type": "application/json" }, `{"password":"${pw}"}`, true), { token: pw, where: "body" });
   });
 
+  it("never from Referer or Origin: someone else chose what they say", () => {
+    // a visitor sent to /?q=<canary> carries it back in the Referer of their own page's requests,
+    // and a site named after a canary is in the Origin of everything it makes a browser send
+    assert.equal(find("/api/me", { "sec-fetch-site": "same-origin", referer: `https://quiz.example/?q=${hex}` }), null);
+    assert.equal(find("/api/me", { origin: `https://${hex}.evil.example` }), null);
+    assert.deepEqual(find("/api/me", { referer: `https://quiz.example/?q=${hex}`, "x-api-key": hex }), { token: hex, where: "header" }, "other headers still count");
+  });
+
   it("tells a browser's cross-site request from the visitor's own", () => {
     assert.equal(browserCrossSite({ "sec-fetch-site": "cross-site" }), true);
     assert.equal(browserCrossSite({ "sec-fetch-site": "same-site" }), true);
     assert.equal(browserCrossSite({ "sec-fetch-site": "same-origin", referer: "https://evil.example/" }), false);
-    assert.equal(browserCrossSite({ "sec-fetch-site": "none" }), false);
+    assert.equal(browserCrossSite({ "sec-fetch-site": "none" }), true, "a link opened from an email or a chat app");
     assert.equal(browserCrossSite({}), false, "a script");
     assert.equal(browserCrossSite({ host: "quiz.example", referer: "https://evil.example/page" }), true);
     assert.equal(browserCrossSite({ host: "quiz.example", referer: "https://quiz.example/info" }), false);
@@ -213,6 +221,8 @@ describe("CanaryIndex: the gateway's live canaries", () => {
     assert.equal(ix.firstSend(token, "a"), false, "the same sender again");
     assert.equal(ix.firstSend(token, "b"), true, "another sender");
     assert.equal(ix.firstSend(token, "a", t0 + 61 * 60_000), true, "an hour later");
+    ix.forget(token, "b");
+    assert.equal(ix.firstSend(token, "b"), true, "a send that couldn't be recorded is tried again next time");
   });
 });
 

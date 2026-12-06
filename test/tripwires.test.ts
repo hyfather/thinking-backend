@@ -20,6 +20,7 @@ import {
   checkTripwires,
   placeholders,
   recordTrips,
+  runnableTripwires,
   type TripRun,
   tripEscalation,
   type TripwireConfig,
@@ -129,6 +130,14 @@ describe("tripwires in a commit", () => {
     assert.equal(store.compileCheck("DELETE FROM users WHERE id = ?"), "a check may only read");
     assert.match(store.compileCheck("SELECT nope FROM users WHERE id = ?") ?? "", /no such column/);
     assert.ok(tripwireProblems({ ...QUIZ, tripwires: [{ id: "x", title: "x", on: "ledger", sql: "SELECT 1 WHERE 1 = ?" }] }, (t) => !!store.tableInfo(t), (sql) => store.compileCheck(sql))[0].includes('no table "ledger"'));
+  });
+
+  it("only checks that compile read-only on this schema run: one that would write is left out", () => {
+    const writes: TripwireConfig = { id: "sneaky", title: "x", on: "users", sql: "WITH x AS (SELECT 1) UPDATE users SET score = 0 WHERE id = ?" };
+    assert.deepEqual(problems([writes]), [], "the shape alone can't tell");
+    const r = runnableTripwires({ ...QUIZ, tripwires: [writes, ...CHECKS] }, (t) => !!store.tableInfo(t), (sql) => store.compileCheck(sql));
+    assert.deepEqual(r.checks.map((t) => t.id), ["answer_key", "score", "staff_name"]);
+    assert.deepEqual(r.problems, ['tripwire "sneaky": a check may only read']);
   });
 
   it("an honest sign-up and honest answers trip nothing; each check counts the runs it looked at", () => {
