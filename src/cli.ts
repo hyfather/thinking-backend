@@ -3,6 +3,7 @@ import { config, effectiveModels, loadApp } from "./config.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
 import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
+import { duressSummary, handUpList } from "./duress.ts";
 import { grantsSummary } from "./grants.ts";
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
@@ -367,6 +368,34 @@ switch (cmd) {
     break;
   }
 
+  case "handups": {
+    // ia handups [n]   requests the model reading them suspected were a trick and handed up to a
+    // stronger model (src/duress.ts), and what that one made of them: who sent each, what the
+    // first model noted, the verdict
+    const { app } = loadApp(config.siteDir);
+    const d = duressSummary(db, app);
+    out({ enabled: d.enabled, ladder: d.ladder, last_24h: d.last_24h, by_why: d.by_why, limits: d.limits });
+    const rows = handUpList(db, Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 20)));
+    console.log("\nlatest hand-ups:");
+    table(
+      rows.map((r) => ({
+        at: new Date(Number(r.at)).toISOString(),
+        route: r.route,
+        why: r.why,
+        from: `${String(r.from_model).replace(/^claude-/, "")} (${r.from_level})`,
+        to: String(r.to_model).replace(/^claude-/, ""),
+        verdict: r.verdict ?? "pending",
+        status: r.status,
+        job: String(r.job_id ?? "").slice(0, 12),
+        visitor: String(r.client ?? "").slice(0, 12),
+        account: r.user_id,
+        note: String(r.note ?? "").slice(0, 100),
+      })),
+    );
+    console.log("what the request said: ia job <job>");
+    break;
+  }
+
   case "unrestrict": {
     const prefix = args[0] ?? "";
     if (prefix.length < 6) {
@@ -544,6 +573,7 @@ switch (cmd) {
   reflexes [n]             attacks the agents taught the gateway to turn away without a model run
   reflex off <id|all>      turn a reflex off
   tripwires [n]            the app's own checks on what the agent wrote: runs, trips by model, the latest (who, and the run)
+  handups [n]              requests the first model suspected were a trick and handed up to a stronger one: who, why, the verdict
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)

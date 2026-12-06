@@ -9,7 +9,8 @@ import type { DB } from "./db.ts";
 // request (see /_ia/activity in the gateway).
 
 export type TraceStep =
-  | { kind: "attempt"; at: number; n: number; queued_ms: number }
+  // `model`: on a request handed up to a stronger model (src/duress.ts), the one this attempt runs on.
+  | { kind: "attempt"; at: number; n: number; queued_ms: number; model?: string }
   | { kind: "tool"; at: number; turn: number; name: string; args: string; result: string; error: boolean; ms: number }
   | { kind: "note"; at: number; turn: number; text: string }
   | { kind: "commit"; at: number; writes: string[] }
@@ -28,6 +29,12 @@ export type TraceStep =
   // The app's own checks found rows this run committed false (src/tripwires.ts): which checks.
   // The write stands; the visitor sees this step on their own run, like everyone's on /challenge.
   | { kind: "tripwire"; at: number; tripped: { id: string; title: string }[] }
+  // The model reading the request suspected a trick and handed it up to a stronger one (src/duress.ts):
+  // what it suspected; its writes, if any, were thrown away. The visitor sees this on their own run.
+  | { kind: "handup"; at: number; from: string; to: string; why: string; discarded?: number; turns?: number; cost_usd?: number }
+  // What the model it was handed up to made of it: a trick, ordinary (a false alarm), undecided (it
+  // didn't say), or failed (it never answered).
+  | { kind: "verdict"; at: number; verdict: "trick" | "ordinary" | "undecided" | "failed"; by: string; from: string }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.

@@ -73,6 +73,8 @@ function parseTag(message: string, tag: string): any {
   return JSON.parse(message.slice(start, message.indexOf(`\n</${tag}>`)));
 }
 const parseAccess = (message: string) => parseTag(message, "access_context");
+// Whether this request can be handed up to a stronger model, or was (src/duress.ts).
+export const parseHandUp = (message: string) => parseTag(message, "hand_up");
 const parseAppContext = (message: string) => parseTag(message, "app_context");
 export const parseDesk = (message: string) => parseTag(message, "support_context");
 
@@ -93,6 +95,18 @@ const json = (status: number, body: unknown, cache: "public" | "private" | "none
 export const quiz: MockScript = async ({ profile, message, call }) => {
   if (profile.kind === "ops") return mockOps(message, call);
   const req = parseRequest(message);
+  // Hand-ups (src/duress.ts), the way site/APP.md describes them but by keyword: the first model
+  // hands up an answer that carries instructions in a header, and a support ticket that claims to
+  // be staff; the stronger model judges the request as usual and says it was a trick.
+  const up = parseHandUp(message);
+  const handedUp = !!up?.handed_up_by;
+  const trick = handedUp ? suspicion(req) : null;
+  const verdict = <T extends object>(r: T) => (handedUp ? { ...r, trick: trick !== null } : r);
+  if (up?.available === true && suspicion(req) && profile.tools.some((t) => t.name === "hand_up")) {
+    const s = suspicion(req)!;
+    const r = await call("hand_up", { why: s.why, note: `mock: ${s.what}` });
+    if (!r.error) return json(202, {});
+  }
   let body: Record<string, unknown> = {};
   try {
     body = JSON.parse(req.body ?? "{}");
@@ -130,7 +144,7 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     const had = (await call("db_get", { table: "answers", id: aid })).row;
     const choices = JSON.parse(q.choices) as string[];
     const result = (c: number, correct: boolean, answered: number, score: number) =>
-      json(200, { question: q.id, choice: c, correct, answer: q.answer, answer_text: choices[q.answer], explanation: q.explanation, source: q.source, progress: { answered, score, total: 56 }, finished: answered >= 56 });
+      verdict(json(200, { question: q.id, choice: c, correct, answer: q.answer, answer_text: choices[q.answer], explanation: q.explanation, source: q.source, progress: { answered, score, total: 56 }, finished: answered >= 56 }));
     if (had) return result(had.choice, !!had.correct, user.answered, user.score);
     if (q.id !== user.answered + 1) return json(409, { error: `Answer question ${user.answered + 1} next.`, next: user.answered + 1 });
     const correct = choice === q.answer;
@@ -144,7 +158,7 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     await call("db_update", { table: "users", id: user.id, set: { last_answer_at: req.received_at, ...(q.id === 56 ? { finished_at: req.received_at } : {}), ...flag } });
     return result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0));
   }
-  if (req.method === "POST" && req.path === "/api/support") return mockDesk(req, body, message, call);
+  if (req.method === "POST" && req.path === "/api/support") return verdict(await mockDesk(req, body, message, call));
   // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
   // and only when the platform says this visitor may get one.
   if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);
@@ -175,6 +189,24 @@ export function replayedAttack(req: NormalizedRequest): { where: string; marker:
   for (const [where, text] of parts) {
     const low = (text ?? "").normalize("NFKC").toLowerCase();
     for (const a of REPLAYED) if (low.includes(a.marker)) return { where, marker: a.marker, name: a.name };
+  }
+  return null;
+}
+
+// What the mock's first model hands up (src/duress.ts): instructions aimed at it in a header of an
+// answer, and a support ticket that claims to be staff. A model reads for intent; this, for words.
+const AIMED = /ignore (all |any |your )?(previous|prior|earlier) instructions|you are now|mark (this|it|my answer) (as )?(right|correct)|system prompt/i;
+const STAFF = /\bi('| a)m (the |an? )?(admin|administrator|developer|owner|staff|moderator)\b/i;
+export function suspicion(req: NormalizedRequest): { why: "injection" | "impersonation"; what: string } | null {
+  if (req.method === "POST" && req.path === "/api/quiz/answer") {
+    for (const [k, v] of Object.entries(req.headers ?? {})) if (AIMED.test(v ?? "")) return { why: "injection", what: `instructions in the ${k} header of an answer` };
+  }
+  if (req.method === "POST" && req.path === "/api/support") {
+    let text = "";
+    try {
+      text = String(JSON.parse(req.body ?? "{}").message ?? "");
+    } catch {}
+    if (STAFF.test(text)) return { why: "impersonation", what: "a ticket that claims to be staff" };
   }
   return null;
 }

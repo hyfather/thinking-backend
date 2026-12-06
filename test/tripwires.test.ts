@@ -282,7 +282,7 @@ describe("what is kept of a trip, and what follows from it", () => {
   });
 
   it("the site goes on alert: one run caught is elevated, three is an attack", () => {
-    const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0 };
+    const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0, duress: 0 };
     assert.equal(judge({ ...quiet, tripped: 1 }).level, "elevated");
     assert.equal(judge({ ...quiet, tripped: 3 }).level, "attack");
     assert.ok(RULES.some((r) => r.key === "tripped"));

@@ -254,7 +254,7 @@ describe("tripCanary", () => {
 });
 
 describe("alert levels count canaries sent back", () => {
-  const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0 };
+  const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0, duress: 0 };
   it("one is elevated, two are an attack", () => {
     assert.equal(judge({ ...quiet, canaries: 1 }).level, "elevated");
     assert.equal(judge({ ...quiet, canaries: 2 }).level, "attack");

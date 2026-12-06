@@ -24,6 +24,10 @@
 .rung .effort { display: block; margin-top: 3px; font-size: 13px; }
 .rung .you { position: absolute; top: 12px; right: 12px; font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lvl); }
 
+/* the first reader: the model that reads every request, and the one it hands a trick up to */
+.challenge .first { font-size: 16px; max-width: 68ch; margin-bottom: 14px; }
+.challenge .first b { font-weight: 600; }
+
 /* what counts: each tripwire with its score, by model */
 .goals { border-top: 1px solid var(--border); }
 .goal { padding: 16px 0; border-bottom: 1px solid var(--grid); }

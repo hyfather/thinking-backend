@@ -252,7 +252,7 @@ export function loadApp(siteDir = config.siteDir, modelsFile?: string): { app: A
   return { app, instructions };
 }
 
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 export function validateApp(app: AppConfig): string[] {
   const p: string[] = [];

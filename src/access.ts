@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DB } from "./db.ts";
+import { type DuressSignals, duressSignals } from "./duress.ts";
 import { type SupportSignals, supportSignals } from "./support.ts";
 import { type TripwireSignals, tripwireSignals } from "./tripwires.ts";
 
@@ -72,6 +73,9 @@ export interface AccessContext {
   // False results the app's own checks caught (src/tripwires.ts) from this visitor's requests or
   // in their account's favour; absent when there are none.
   tripwires?: TripwireSignals;
+  // Requests from this visitor or this account that a stronger model judged a trick, after the
+  // model reading them handed them up (src/duress.ts); absent when there are none.
+  duress?: DuressSignals;
 }
 
 export class AccessTracker {
@@ -295,6 +299,7 @@ export class AccessTracker {
     const recent = opts.site === false ? [] : this.site.filter((e) => e.t >= siteCut);
     const support = supportSignals(db, client, opts.user, now);
     const tripwires = tripwireSignals(db, client, opts.user, now);
+    const duress = duressSignals(db, client, opts.user, now);
     return {
       window_min: WINDOW_MS / 60_000,
       client: summary,
@@ -309,6 +314,7 @@ export class AccessTracker {
       restricted_until: restrictedUntil ? new Date(restrictedUntil).toISOString() : null,
       ...(support ? { support } : {}),
       ...(tripwires ? { tripwires } : {}),
+      ...(duress ? { duress } : {}),
     };
   }
 }
