@@ -274,6 +274,9 @@ function migrate(db: DB): void {
   addColumn(db, "jobs", "decoy", "INTEGER");
   // The address it came from, as the budget counts it (src/budget.ts addrKey), and its jobs in flight.
   addColumn(db, "jobs", "addr", "TEXT NOT NULL DEFAULT ''");
+  // Writes the run's route doesn't allow, refused by the platform (src/grants.ts): a sign the
+  // visitor's request was trying to talk the agent into something.
+  addColumn(db, "jobs", "refused", "INTEGER");
   db.exec("CREATE INDEX IF NOT EXISTS jobs_addr ON jobs(addr, state)");
   // Who made each request, for the Activity panel (own requests; everyone's for the owner).
   addColumn(db, "activity", "ip", "TEXT");

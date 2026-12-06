@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkWrites, type Writes } from "./grants.ts";
 import { LEVELS } from "./threat.ts";
 
 // Every setting comes from the environment (systemd loads /etc/intelligent-app/env).
@@ -136,6 +137,9 @@ export interface RouteConfig {
   // The app's support desk (src/support.ts): tickets the agent answers with the platform's
   // evidence about who wrote them, a blocked visitor's appeal included.
   support?: boolean;
+  // What the agent answering this route may write: tables, columns, how many rows, and whose
+  // (src/grants.ts). Absent: nothing, once any route says what it writes.
+  writes?: Writes;
   advisor_model?: string | null; // from site/models.json
   fallback_model?: string | null;
 }
@@ -266,6 +270,9 @@ export function validateApp(app: AppConfig): string[] {
       // A desk route answers whoever writes, blocked visitors included: one exact path, a write.
       if (r.support === true && !/^(POST|PUT) \/[^*\s]*$/.test(r.match ?? "")) p.push(`routes[${i}].support: only on one exact POST or PUT path, like "POST /api/support"`);
       if (r.support === true && r.decoys === true) p.push(`routes[${i}]: a support route can't also allow decoys`);
+      checkWrites(r.writes, `routes[${i}].writes`, p);
+      // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
+      if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);
     });
   if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");
   if (app.hidden_columns !== undefined && !(Array.isArray(app.hidden_columns) && app.hidden_columns.every((c) => /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(c)))) {

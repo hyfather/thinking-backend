@@ -54,8 +54,9 @@ export interface AccessContext {
     traps?: string[]; // paths robots.txt asks visitors to stay out of (src/decoy.ts robotsTraps)
   } | null; // null: no traffic seen from this visitor in the window
   same_ip: { other_clients: number; requests: number; last_min: number } | null;
-  // decoyed: answered with a decoy (src/decoy.ts), not counted as ok
-  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number; decoyed: number }[];
+  // decoyed: answered with a decoy (src/decoy.ts), not counted as ok. refused_writes (when
+  // any): writes the agent tried for them that their route's grant doesn't allow (src/grants.ts)
+  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number; decoyed: number; refused_writes?: number }[];
   recent_rejections: string[];
   site: { requests_last_min: number; clients_last_min: number; rate_limited_last_min: number };
   restricted_until: string | null;
@@ -235,11 +236,11 @@ export class AccessTracker {
     // What the agent itself decided for this visitor lately.
     const jobs = db
       .prepare(
-        `SELECT route, state, response FROM jobs
+        `SELECT route, state, response, refused FROM jobs
          WHERE client = ? AND kind = 'http' AND created_at > ? AND state IN ('done','failed')
          ORDER BY created_at DESC LIMIT 100`,
       )
-      .all(client, now - 3_600_000) as { route: string; state: string; response: string | null }[];
+      .all(client, now - 3_600_000) as { route: string; state: string; response: string | null; refused: number | null }[];
     const byRoute = new Map<string, AccessContext["recent_agent_decisions"][number]>();
     const reasons: string[] = [];
     for (const j of jobs) {
@@ -254,6 +255,7 @@ export class AccessTracker {
         decoy = res?.decoy === true;
         if (status >= 400 && status < 500 && !decoy) err = String(JSON.parse(res.body)?.error ?? "");
       } catch {}
+      if (j.refused) r.refused_writes = (r.refused_writes ?? 0) + j.refused;
       if (decoy) r.decoyed++;
       else if (j.state === "failed" || status >= 500) r.failed++;
       else if (status === 202) r.held++;

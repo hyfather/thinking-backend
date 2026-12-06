@@ -48,13 +48,17 @@ export interface BffContext {
   };
   // Hand the request to the agent with a different body and/or with sealed values:
   // things the agent may store in one named column but cannot read (a password hash).
-  forward(opts: { body?: unknown; sealed?: SealedMap }): Forward;
+  // `context`: facts this code worked out with access the agent doesn't have (how many
+  // accounts came from the visitor's address, say), shown to the agent as <app_context>,
+  // apart from what the visitor sent. Never a secret: the model reads it.
+  forward(opts: { body?: unknown; sealed?: SealedMap; context?: Record<string, unknown> }): Forward;
 }
 
 export interface Forward {
   forward: true;
   body?: string;
   sealed?: SealedMap;
+  context?: Record<string, unknown>;
 }
 export interface BffCaller {
   ip: string;
@@ -157,7 +161,12 @@ export class Bff {
         sessionCookie: (user) => sessionCookie(user, caller.secret, caller.secure),
         clearCookie: clearSessionCookie,
       },
-      forward: (opts) => ({ forward: true, ...(opts.body !== undefined ? { body: typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body) } : {}), sealed: opts.sealed }),
+      forward: (opts) => ({
+        forward: true,
+        ...(opts.body !== undefined ? { body: typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body) } : {}),
+        sealed: opts.sealed,
+        ...(opts.context && typeof opts.context === "object" && !Array.isArray(opts.context) ? { context: opts.context } : {}),
+      }),
     };
     const out = await route.fn(ctx);
     if (out === undefined || out === null) return null;

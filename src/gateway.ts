@@ -14,6 +14,7 @@ import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
 import { effectiveModels } from "./config.ts";
+import { grantsSummary, guardFor } from "./grants.ts";
 import { HandlerTable } from "./handlers.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
@@ -617,6 +618,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return decoyMemo.v;
   }
 
+  // ---- /_ia/info/grants: what the agent on each route may write, and what it was refused. Routes and counts, never who. ----
+  let grantsMemo: { at: number; v: ReturnType<typeof grantsSummary> } | null = null;
+  function grantsInfo() {
+    if (!grantsMemo || Date.now() - grantsMemo.at > 2000) grantsMemo = { at: Date.now(), v: grantsSummary(db, app, (t) => store.tableInfo(t)) };
+    return grantsMemo.v;
+  }
+
   // ---- /_ia/info/support: the support desk's tickets by category and what came of them. Counts, never who or what. ----
   let supportMemo: { at: number; v: ReturnType<typeof supportSummary> } | null = null;
   function supportInfo() {
@@ -657,6 +665,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
     else if (p === "/_ia/info/budget") json(budgetInfo(), 3);
     else if (p === "/_ia/info/support") json(supportInfo(), 3);
+    else if (p === "/_ia/info/grants") json(grantsInfo(), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -1176,6 +1185,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       body: redactBody(body),
     };
     let sealed: Forward["sealed"];
+    let appContext: Forward["context"]; // what site/bff.js worked out for the agent: <app_context>
     const route = matchRoute(app, method, url.pathname);
     const knobs = knobsNow();
     const ck = method === "GET" || head ? cacheKey(method, url.pathname, query) : null;
@@ -1218,6 +1228,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         if (ran && "forward" in ran) {
           if (ran.body !== undefined) nreq.body = redactBody(ran.body);
           sealed = ran.sealed;
+          appContext = ran.context;
         } else if (ran) {
           // Unsynced edge: a 1 s micro-cache instead of no-store, so nginx's cache lock
           // collapses concurrent reads of a URL instead of serializing them.
@@ -1257,7 +1268,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (hm.active) {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const tx = store.txn();
+          // A promoted handler writes what the route's agent could (src/grants.ts), no more.
+          const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id));
           const out = handlers.run(hm.active, nreq, tx);
           if (out.status < 500 && tx.commit()) continue; // write conflict: run again on fresh state
           if (ck && out.cache === "public") {
@@ -1334,6 +1346,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         access: { ...access, alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) },
         // On the support desk: the platform's evidence about whoever wrote the ticket (src/support.ts).
         ...(route?.support ? { desk: deskEvidence(db, client) } : {}),
+        ...(appContext ? { app_context: appContext } : {}),
       },
       coalesceKey,
       idemKey,
@@ -1365,7 +1378,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
     if (hm.shadow && !reused) {
       try {
-        shadows.set(id, { handlerId: hm.shadow.id, out: handlers.run(hm.shadow, nreq, store.txn()), at: Date.now() });
+        shadows.set(id, { handlerId: hm.shadow.id, out: handlers.run(hm.shadow, nreq, store.txn(false, false, guardFor(app, route, nreq.user?.id))), at: Date.now() });
       } catch (e) {
         shadows.set(id, { handlerId: hm.shadow.id, out: { error: (e as Error).message }, at: Date.now() });
       }

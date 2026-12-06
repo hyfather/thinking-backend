@@ -9,6 +9,7 @@ import { decoysOn, finishDecoy, wantsDecoy } from "./decoy.ts";
 import { ClaudeEngine, EngineError } from "./engine/claude.ts";
 import { MockEngine } from "./engine/mock.ts";
 import type { Engine, Profile } from "./engine/types.ts";
+import { grantProblems, guardFor, recordRefusals, writesFor } from "./grants.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
@@ -90,6 +91,8 @@ export class Worker {
   private loadConfig(): void {
     const { app, instructions } = loadApp(this.cfg.siteDir);
     this.store.setHidden(app.hidden_columns);
+    // A grant that names a table or column the schema doesn't have refuses every write it was meant for.
+    for (const problem of grantProblems(app, (t) => this.store.tableInfo(t))) log.error("grants.problem", { problem });
     // Spares were started with the old instructions; let them go.
     for (const p of this.profiles.values()) this.engine.setSpares(p, 0);
     this.app = app;
@@ -267,7 +270,8 @@ export class Worker {
     const t0 = Date.now();
     const timer = setTimeout(() => abort.abort(), this.cfg.jobTimeoutMs);
     const knobs = this.knobs();
-    const tx = this.store.txn(job.kind === "ops");
+    // The ops agent reads; a request writes what its route's grant allows (src/grants.ts), below.
+    let tx = this.store.txn(true);
     let route: RouteConfig | null = null;
     let profile: Profile;
     let message: string;
@@ -279,11 +283,12 @@ export class Worker {
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
-      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence };
-      const { access: a, desk: d, ...request } = parsed;
+      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence; app_context?: unknown };
+      const { access: a, desk: d, app_context: appContext, ...request } = parsed;
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
+      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id));
       profile = this.profileFor("http", route, level);
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
@@ -294,7 +299,8 @@ export class Worker {
         desk = d;
         deskRun = {};
       }
-      message = httpUserMessage(req, access, sealed, desk);
+      const writes = writesFor(this.app, route);
+      message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), appContext);
     } else {
       profile = this.profileFor("ops", null);
       let trigger = "schedule";
@@ -425,6 +431,9 @@ export class Worker {
       log.error("job.failed", { job: job.id, route: job.route, error: err.message, ms: Date.now() - t0 });
     } finally {
       clearTimeout(timer);
+      // Writes outside the route's grant, whatever became of the run: they count against the
+      // visitor whose request led to them (src/grants.ts).
+      if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals);
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
       if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
     }

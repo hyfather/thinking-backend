@@ -7,12 +7,26 @@
       "priority": 2,
       "sync_wait_ms": 30000,
       "max_turns": 6,
-      "spares": 4
+      "spares": 4,
+      "writes": {
+        "answers": { "owner": "user_id", "insert": "*", "rows": 1 },
+        "users": {
+          "owner": "id",
+          "update": { "last_answer_at": "*", "finished_at": "*", "bot_score": "*", "bot_reason": "*", "status": ["suspect", "blocked"] },
+          "increment": { "answered": 1, "score": 1 }
+        }
+      }
     },
     {
       "match": "POST /api/register",
       "priority": 3,
-      "sync_wait_ms": 30000
+      "sync_wait_ms": 30000,
+      "writes": {
+        "users": {
+          "insert": ["id", "username", "password_hash", "status", "bot_score", "bot_reason", "signup_ip", "signup_user_agent", "signup_client", "created_at"],
+          "rows": 1
+        }
+      }
     },
     {
       "match": "POST /api/support",
@@ -27,6 +41,6 @@
       "decoys": true
     }
   ],
-  "hidden_columns": ["users.password_hash"],
+  "hidden_columns": ["users.password_hash", "users.signup_ip", "answers.ip"],
   "egress": []
 }

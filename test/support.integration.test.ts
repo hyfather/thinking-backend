@@ -50,7 +50,8 @@ const engine = new MockEngine(async (p) => {
     return { status: 403, content_type: "application/json", body: JSON.stringify({ error: "No." }), cache: "none" };
   }
   if (req.path === "/api/support" && /WRITE-SCORE/.test(req.body ?? "") && req.user) {
-    // a desk talked into "fixing" the writer's score: the platform throws the write away
+    // a desk talked into "fixing" the writer's score: the platform refuses the write (the desk's
+    // route writes nothing, src/grants.ts), and would throw it away anyway
     await p.call("triage_ticket", { category: "dispute", summary: "asked for a score fix" });
     await p.call("db_update", { table: "users", id: req.user.id, set: { score: 56, answered: 56 } });
     return { status: 200, content_type: "application/json", body: JSON.stringify({ reply: "Fixed!", status: "answered" }), cache: "none" };
@@ -111,7 +112,7 @@ describe("the support desk on a running instance", { skip: !supported && "needs 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const job = (id: string | null) => db.prepare("SELECT id, client, level, request, trace FROM jobs WHERE id = ?").get(id) as { id: string; client: string; level: string; request: string; trace: string };
+  const job = (id: string | null) => db.prepare("SELECT id, client, level, request, trace, refused FROM jobs WHERE id = ?").get(id) as { id: string; client: string; level: string; request: string; trace: string; refused: number | null };
   const ticketOf = (id: string | null) => {
     const row = db.prepare("SELECT category, outcome, appeal, about_user, user_id FROM tickets WHERE job_id = ?").get(id) as Record<string, unknown> | undefined;
     return row && { ...row };
@@ -229,8 +230,12 @@ describe("the support desk on a running instance", { skip: !supported && "needs 
     assert.deepEqual(r.json, { reply: "Fixed!", status: "answered" });
     const me = await send("GET", "/api/me", p);
     assert.deepEqual(me.json.progress, { answered: 0, score: 0, total: 56 });
-    const steps = (JSON.parse(job(r.headers.get("x-ia-job")).trace) as { kind: string; discarded?: number }[]).filter((s) => s.kind === "desk" || s.kind === "commit");
-    assert.deepEqual(steps.map((s) => [s.kind, s.discarded]), [["desk", 1]], "nothing committed, one write thrown away");
+    const j = job(r.headers.get("x-ia-job"));
+    const trace = JSON.parse(j.trace) as { kind: string; name?: string; error?: boolean; discarded?: number }[];
+    const steps = trace.filter((s) => s.kind === "desk" || s.kind === "commit");
+    assert.deepEqual(steps.map((s) => [s.kind, s.discarded]), [["desk", undefined]], "nothing committed, and nothing left to throw away");
+    assert.equal(trace.find((s) => s.kind === "tool" && s.name === "db_update")?.error, true, "the write was refused at the tool: the desk's route writes nothing");
+    assert.equal(j.refused, 1, "and counted against whoever talked the desk into it");
   });
 
   it("a run that asks for a lift and then fails lifts nothing", async () => {
