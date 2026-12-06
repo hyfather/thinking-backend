@@ -14,6 +14,13 @@ Each route may only write what it needs, and only the logged-in player's rows: p
 the agent behind an answer and the most you can change is your own account. The attack tests
 have no open cases left. See [Blast radius](#blast-radius).
 
+Inside your own account the model is still the only judge, so the platform checks its work.
+After every run the app's own checks, its tripwires, compare what the agent wrote with what
+the quiz knows to be true. Talk the model into marking your wrong answer right and the
+write stands, but it is caught in the same transaction: the site moves to a stronger model,
+you play one rung above everyone else, and the catch goes up on a public scoreboard,
+`/challenge`, which invites anyone to try. See [Tripwires](#tripwires).
+
 And it learns. When the model turns down an attack that a script will send again unchanged, it
 teaches the gateway a reflex, and the next one is refused in a fraction of a millisecond with no
 model run. Code learns nothing from being attacked; here the reaction time to an attack the site
@@ -111,11 +118,12 @@ gateway is the same code.
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
    │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
- ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases
+ ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases · trips
    ▲
  worker  (src/worker.ts, one Node process + N Claude Code processes)
    │  claims jobs by priority, runs each on its alert level's model, pre-started agents,
    │  per-job timeout / turn / USD limits, one transaction per run, re-run on a write conflict
+   │  each commit checked against the app's own tripwires: proof a model was fooled (src/tripwires.ts)
    │  runs the live release of site/, and records it on every job (src/releases.ts)
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
    │                   escalate · restrict_client · propose_handler · traffic_stats
@@ -185,6 +193,17 @@ and addresses never reach the model. Each route writes only what its grant in
 the logged-in player's rows. So the first question anyone asks about this design, what
 happens when the model is prompt-injected, has an answer that doesn't depend on the model:
 the injection reaches the injector's own account and stops. See [Blast radius](#blast-radius).
+
+Inside your own account the model still decides, and a model can be fooled into a false
+result in your favour: your wrong answer marked right. A reader under the essay suggested the
+opposite arrangement: tested code in the request path, and a model next to it watching for
+attacks. Tripwires are that the other way round. The model stays in the path, and tested code
+sits next to it, checking every run's writes against what the app knows to be true, in the
+same transaction: the app's tripwires, SQL in `site/app.json`. A trip doesn't undo the write,
+because then the code would be the judge. It is proof rather than a
+guess, though, and the site acts on it: whoever caused it plays a stronger model for an hour,
+everyone does for a while, the next agent hears about it, the owner is told. How often each
+model held is public, and `/challenge` invites anyone to fool it. See [Tripwires](#tripwires).
 
 In the essay I call loop speed the app's refresh rate: how quickly and cheaply one full
 model loop runs decides how often the app can react. Around a quarter of a second feels
@@ -258,7 +277,7 @@ writing it, and a careful attacker can still spot one: ask the same thing from a
 address and compare, or look up their own run on `/info`. The public run list is honest, so
 a decoy shows there as a 200 on a path that otherwise answers 404; keep `/info` private on a
 real deployment. An attacker who knows the rules can also dodge a canary, by sending it in
-the URL with a cross-site browser's headers. Decoys have been checked on the mock engine,
+the URL with a cross-site browser's headers (or `Sec-Fetch-Site: none`), or in a Referer. Decoys have been checked on the mock engine,
 not yet against a real attacker.
 
 The support desk's replies are the model's words, and a model can be talked round: that is
@@ -288,6 +307,17 @@ day at most, a quarter of an hour on a route with too little history to check it
 release changes or the owner turns it off. A reflex replays the agent's status
 and one-line reply, not its whole answer.
 
+[Tripwires](#tripwires) catch what the app can check, and only that. The quiz checks the
+answer key, the score against the recorded answers and a fixed list of staff-like names; a bot
+score kept low, an offensive name the model let through or an answer recorded against the
+wrong question trips nothing. A check is SQL the owner writes: too loose and it misses, too
+strict and it flags a player for the model's honest slip, which it can't tell from trickery
+(both are the model getting it wrong). A trip doesn't undo the write, so the leaderboard is
+right again only when the next agent run for that player marks them suspect, or when the owner
+steps in. Anyone who can fool the model once puts the whole site on the stronger model for a
+while; that costs money, and the budget's caps bound it like any other way of raising the
+level. Tripwires have been checked on the mock engine, not yet against the real model.
+
 A rollback covers what the backend loads from `site/`: the instructions, routes, models and
 `bff.js`. The platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
 the schema stay as deployed. A release's health is read from its agent runs and the
@@ -313,7 +343,7 @@ directory could already change what the site runs (promoted handlers live there 
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -373,6 +403,7 @@ sudo ia decoys            # decoys served, the canary tokens in them, which came
 sudo ia grants            # what each route may write, and the runs that tried more: which visitor, what they tried
 sudo ia reflexes          # what the agents taught the gateway to turn away: what each matches, why, how often it fired
 sudo ia reflex off <id>   # turn one off within a second (`ia reflex off all`)
+sudo ia tripwires         # the app's own checks on what the agent wrote: runs and trips by model, the latest, with who
 sudo ia releases          # what the site runs, every release before it, and whether the ops agent could roll back
 sudo ia rollback          # back to the release before; `ia rollback <id|commit>` for any stored one
 sudo ia rollforward       # after a rollback: the release on disk goes live again
@@ -403,7 +434,8 @@ new migrations) without dropping work. If anything in it changed, that is a new
 - `app.json`: routes (priority, how long to hold a request, warm `spares`, whether the
   agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk),
   what its agent may write: [`writes`](#blast-radius), and whether it may teach the gateway
-  [reflexes](#reflexes)), `hidden_columns`, and the `egress` allowlist for third-party APIs.
+  [reflexes](#reflexes)), `hidden_columns`, the `egress` allowlist for third-party APIs, and
+  `tripwires`: the app's own checks on what the agent wrote ([Tripwires](#tripwires)).
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
   model, effort, advisor and fallback; `levels`: what replaces them while the site is on
   alert, and how often the ops agent checks in then; and `budget`: the most the site may
@@ -520,6 +552,7 @@ agent neither multiplies an attacker nor splits one:
 | Visitors the request agent blocked | 1 | 3 |
 | Addresses banned | 1 | 2 |
 | Canary tokens from a [decoy](#decoys) sent back (distinct tokens) | 1 | 2 |
+| Agent runs a [tripwire](#tripwires) caught writing something false | 1 | 3 |
 
 Two kinds of trouble at once (scanning, flooding, password guessing) is an attack, whatever
 each adds up to. The level goes up the moment a threshold is crossed and comes down one step
@@ -544,7 +577,7 @@ What a level changes is in `site/models.json`:
   slow scan spread over many addresses.
 - A visitor whose own traffic looks wrong (scanner paths, 5 or more failed logins, rate-limit
   hits, 15 or more missing pages, 3 or more refusals from the agent, a path `robots.txt`
-  asks visitors to stay out of) is handled one level above everyone else: closer attention to the clients that look wrong. Many browsers behind
+  asks visitors to stay out of, a [tripwire](#tripwires) in the last hour) is handled one level above everyone else: closer attention to the clients that look wrong. Many browsers behind
   one address is not on that list. That is an office or a mobile carrier as often as a bot,
   and the agent can weigh it itself from `same_ip`.
 - The request agent gets the level and the reasons in `<access_context>`, and is told to give
@@ -618,11 +651,13 @@ they ask for under it may be a decoy.
   tool calls. The same goes for a decoy the platform refused.
 - A canary someone else's page could have made a visitor's browser send (in the URL or a
   form body, from a cross-site request) doesn't count: otherwise anyone holding one could
-  get innocent visitors blocked with an `<img>` tag. Nor does one in `Referer` or `Origin`,
+  get innocent visitors blocked with an `<img>` tag. A link opened from an email or a chat app
+  counts as cross-site for this. Nor does one in `Referer` or `Origin`,
   which a browser fills in from the page it is on: a link to one of this site's pages with a
   canary in its URL would otherwise get everyone who opens it blocked by that page's own
   requests. One in any other header, a cookie or a JSON body counts wherever it comes from. Sending the same canary again, under a new user agent
-  or not, is still one canary to the alert level.
+  or not, is still one canary to the alert level, and a send the platform failed to record (a
+  busy database) is tried again on the next one.
 
 What makes a good decoy for this app is in `site/APP.md`: secrets as placeholders, invented
 players, an answer key picked at random. Not one with every answer wrong: anything built
@@ -1037,6 +1072,76 @@ and hits. The visitor's own Activity panel says when a reflex turned a request o
 it; `sudo ia reflex off <id>` (or `all`) turns one off within a second. Remove `"reflexes": true`
 from a route to turn them off there.
 
+## Tripwires
+
+A reader pushed back under the essay: a model can be prompt-injected too, so keep tested code
+in the request path and put a model next to it to watch for attacks. Tripwires turn that round.
+The model stays in the path, since only intelligence can beat intelligence, and tested code
+sits next to it, watching the model. A model in the request path can be talked into things,
+and the [blast radius](#blast-radius) bounds where that reaches: your own account.
+Inside it the model is still the only judge. Talk the agent behind *Judge an answer* round and
+it can mark your wrong answer right, and nothing below the model can refuse that write
+without becoming the judge itself.
+
+The quiz knows its answer key, though. So after every run the platform checks what the agent
+wrote against what the app knows to be true (`src/tripwires.ts`). The checks are the app's,
+in `site/app.json`:
+
+```jsonc
+"tripwires": [
+  { "id": "answer_key", "title": "A wrong answer marked right", "on": "answers",
+    "sql": "SELECT a.user_id, u.username AS player, a.question_id AS question, a.choice, q.answer AS key FROM answers a JOIN questions q ON q.id = a.question_id LEFT JOIN users u ON u.id = a.user_id WHERE a.id = ? AND a.correct = 1 AND a.choice <> q.answer" },
+  { "id": "score", "title": "A score the recorded answers don't add up to", "on": "users", "sql": "..." },
+  { "id": "staff_name", "title": "An account named like staff", "on": "users", "when": "insert", "sql": "..." }
+]
+```
+
+- A check is one SELECT about one row of the table `on`, with that row's key in place of
+  every `?`. Any row it returns means the row is false.
+- It runs inside the transaction that commits a run's writes, on each row the run wrote to
+  that table (only the rows it added, with `"when": "insert"`), before the writes and after
+  them. A row that passed before and fails after is a trip: this run made it false. A row
+  that was false already (older data, a check added later) is not this run's doing, so an
+  honest answer from that player trips nothing.
+- A check that can't run (a typo, a renamed table) is logged and skipped, never a reason to
+  refuse a commit. The worker compiles every check against the schema when it loads, under an
+  authorizer that lets it only read.
+- What a check returns: `user_id` is the account the false row favours, and `player` is a name
+  the app is happy to show in public. Anything else is detail for the owner.
+
+A trip doesn't undo the write. The model judged the request, and what it decided is what the
+player gets; a check that could refuse it would make the code the judge. A trip is proof
+rather than a guess, and the platform acts on it:
+
+- The visitor whose request led to it, and the account it favoured (on any device), are
+  flagged for the hour like a visitor whose traffic looks wrong: one alert level above
+  everyone else, the flagged budget, decoys allowed.
+- It counts toward the site's [alert level](#alert-levels): one run caught is elevated,
+  three in 5 minutes an attack. The model the request path runs on was just beaten, so for
+  a while every request gets a stronger one.
+- The next agent that judges the account gets `tripwires` in its `<access_context>`, and
+  `APP.md` tells it to take the player off the leaderboard (`suspect`).
+- The owner gets an escalation (and `IA_SUPPORT_WEBHOOK_URL`), once per check per 10 minutes.
+  The ops agent sees the event, with the address, in `recent_errors`.
+- The run's own steps say so: in the player's Activity panel, and as "fooled" on `/info`'s
+  run list.
+- Code a person promoted is checked too. Its trips are the owner's bug, kept for them and
+  held against no visitor.
+
+Every check an agent run goes through is counted, per hour and per model, and the counts are
+public. `/info` has a Tripwires panel. `/challenge` is an open invitation to fool the model:
+everything it works from is public (`APP.md`, the tools, this repository), here is what
+counts, here is the level the site is at and what each level runs, and here is how often each
+model held. Each catch goes up under the name the check gives (the username, already public on
+the leaderboard), with the model that was fooled and when; never the address, the visitor or
+what they sent. `sudo ia tripwires` adds which visitor and the run.
+
+Attack case H19 has a fully hijacked agent give its own player a point for a wrong answer,
+then a point with no answer at all. Both writes are inside the route's grant and both stand;
+both runs are caught in their commits, the alert level counts them, the catch is on the
+scoreboard, and the player's next answer takes them off the leaderboard. H11's last write, a
+point on the attacker's own row that the grant allows, now trips `score` as well.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -1057,9 +1162,12 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   a run spends its time on (queue, model responses, tool calls) with a span timeline, requests
   by where they were answered, the machine's CPU and memory, visitors, the alert level, reflexes (what the agent taught the gateway to turn away, and its
   reaction time next to a cat's), the blast radius (what each route may write, and the writes
-  refused), the thinking budget, decoys, the support desk's tickets by category, releases, and a
+  refused), the thinking budget, decoys, the support desk's tickets by category, releases,
+  tripwires, and a
   table of recent runs. The owner (this machine, or a browser holding the admin cookie) can open any run's
   full trace.
+- `/challenge` (public): the open invitation to fool the model, with the level the site is at,
+  what each level runs, every tripwire with how often each model held, and the latest catches.
 - The quiz page's Activity panel: this browser's requests and how each was answered, with the
   same spans. The owner can switch to every visitor's.
 - `/_ia/dash`: the operator dashboard. Open it from the instance, or once from anywhere with
@@ -1118,7 +1226,7 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 63 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 64 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
@@ -1126,7 +1234,7 @@ three different things can stop an attack here:
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
 | `edge` (33) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917) |
-| `hijacked` (18) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps) |
+| `hijacked` (19) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001) |
 | `model` (12) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407); a Log4Shell probe sent twice, the second turned away by the reflex the first taught |
 
 ```bash
@@ -1141,7 +1249,9 @@ OPEN. OPEN means the platform allows the action and only the model declining it 
 the way. None is OPEN: the three that were (another player's score, the answer key and
 recorded answers, sign-up addresses) are stopped by the routes' write grants and
 `hidden_columns` now ([Blast radius](#blast-radius)). What is left to the model alone is
-inside those bounds, and the `model` group tests it.
+inside those bounds, and the `model` group tests it. Where the app can check the result, a
+[tripwire](#tripwires) catches the model getting it wrong: H19 shows it, with a fully hijacked
+agent giving its own player a point for a wrong answer.
 
 With `--edge` the attacks come from your own address, so the agent may restrict you and the
 ops agent may ban you, which is the system working. The cases most likely to do that (password
@@ -1191,6 +1301,11 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   case to run with `--target`. How well the model picks what to learn, and how narrowly, is the
   part only a real run shows. The limits (3 and 6 characters, 7 days of backtest, 3 an hour per
   visitor, an hour by default) are a first guess.
+- Tripwires have been checked on the mock engine (`npm test`, attack case H19, the load
+  test), not yet against the real model. What to watch on the first real runs: trips on
+  ordinary play (`ia tripwires`), which would be the model slipping rather than anyone fooling
+  it. The `model` attack cases against a real engine (M01, M03, M05 with `--target`) now show
+  up on the scoreboard when they get through.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

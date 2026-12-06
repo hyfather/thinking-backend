@@ -10,7 +10,9 @@
 // /_ia/info/support (the support desk's tickets by category, and appeals: counts only) and
 // /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason) and
 // /_ia/info/grants (what the agent on each route may write, and the writes it was refused) and
-// /_ia/info/reflexes (attacks the agent turned down once, turned away by the gateway the next time).
+// /_ia/info/reflexes (attacks the agent turned down once, turned away by the gateway the next time) and
+// /_ia/info/tripwires (the app's own checks on what the agent wrote: how often each ran and
+// tripped, by model, and the latest trips under the public name the check gives).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -78,7 +80,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { reflexes: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { reflexes: null, trip: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -102,6 +104,7 @@
     restricted: "Blocked by the agent",
     banned: "Addresses banned",
     canaries: "Canaries sent back",
+    tripped: "Models fooled (tripwires)",
   };
   const shortModel = (m) => (m ? m.replace(/^claude-/, "") : "none");
   const cadence = (s) => (!s ? "no ops agent" : s % 60 ? `ops check every ${s} s` : s === 60 ? "ops check every minute" : `ops check every ${s / 60} min`);
@@ -331,6 +334,57 @@
     const l = x.limits;
     $("reflex-note").textContent = `A reflex only refuses. It is learned only from a request the model turned down (4xx) without changing anything, on routes the app allows (${x.routes.join(", ")}, set in site/app.json), never the support desk. It must match the request that taught it and none answered normally on its route in the last ${l.backtest_days} days, and it can't be about something every browser sends. At most ${l.per_route} live per route, ${l.per_visitor_hour} learned from one visitor in an hour; each lasts ${l.max_minutes / 60} hours at most (${l.thin_minutes} minutes on a route with too little history to check it against), and stops when the site's release changes. A visitor whose requests match ${l.flag_hits} gets a stronger model and a smaller budget for a while; their other requests still reach the model, and may get a decoy.`;
     reveal("reflexes");
+  }
+
+  // ---------------------------------------------------------------- tripwires
+  // The app's own checks on what the agent wrote (src/tripwires.ts): what each catches, how
+  // often it ran and how often a model was fooled, by model; the latest trips under the name
+  // the check says may be shown. Never the visitor, the address or what they sent.
+  const modelName = (m) => (m ? m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2") : "");
+  const ratio = (t, c) => (c ? `${compact(t)} in ${compact(c)}` : "not run yet");
+  function renderTrip() {
+    const t = state.trip;
+    if (!t || !t.enabled) return;
+    $("trip").hidden = false;
+    const all = t.tripwires.reduce((a, x) => ({ checked: a.checked + x.checked, tripped: a.tripped + x.tripped, c24: a.c24 + x.checked_24h, t24: a.t24 + x.tripped_24h }), { checked: 0, tripped: 0, c24: 0, t24: 0 });
+    const stats = $("trip-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Checks", compact(all.checked), t.since ? `on agent runs since ${new Date(t.since).toLocaleDateString()}` : "on agent runs so far"),
+      stat("Fooled", compact(all.tripped), all.tripped ? "false results caught" : "the model has held every time"),
+      stat("Last 24 hours", `${compact(all.t24)} of ${compact(all.c24)}`, "checks that caught a false result"),
+    );
+    const table = $("trip-table");
+    table.textContent = "";
+    const head = el("tr");
+    head.append(el("th", null, "Catches"), el("th", "num", "Checked"), el("th", "num", "Fooled"), el("th", null, "By model"));
+    const body = el("tbody");
+    for (const x of t.tripwires) {
+      const tr = el("tr");
+      const what = el("td", "what", x.title);
+      what.append(el("span", "m", `${x.id} · on ${x.on}`));
+      const models = el("td", "models");
+      if (!x.models.length) models.append("–");
+      for (const m of x.models) models.append(el("span", null, `${modelName(m.model)} ${m.tripped}/${compact(m.checked)}`));
+      tr.append(what, el("td", "num", compact(x.checked)), el("td", "num" + (x.tripped ? " hit" : ""), compact(x.tripped)), models);
+      body.append(tr);
+    }
+    const thead = el("thead");
+    thead.append(head);
+    table.append(thead, body);
+    const log = $("trip-log");
+    log.textContent = "";
+    if (!t.recent.length) log.append(el("li", "empty-note", "Nobody has fooled the model yet."));
+    for (const r of t.recent) {
+      const li = el("li", "t-crit");
+      const text = el("span");
+      text.append(el("span", "who", r.player ?? "A player"), ` got "${r.title.toLowerCase()}" past `, el("span", "m", modelName(r.model)), r.level !== "calm" ? ` (site ${LEVEL_NAME[r.level]?.toLowerCase() ?? r.level})` : "");
+      li.append(el("span", "dot"), el("span", "when", ago(r.at)), text);
+      li.title = new Date(r.at).toLocaleString();
+      log.append(li);
+    }
+    $("trip-note").textContent = `Checks are SQL in site/app.json, run before and after each run's writes: a row a run made false is a trip, one that was false already isn't. A trip counts toward the alert level (one is elevated, three an attack), and the visitor and the account it favoured are flagged for ${t.flag_minutes} minutes: one level above everyone else, the smaller budget, decoys allowed. A name shows only if the check says it may: here, the player's username.`;
+    reveal("trip");
   }
 
   // ---------------------------------------------------------------- decoys
@@ -1089,6 +1143,12 @@
         tag.title = "Answered with a decoy: a made-up response with canary tokens in it. Only the site's owner sees this.";
         what.append(tag);
       }
+      if (it.tripped) {
+        // public: a tripwire found what this run wrote false (src/tripwires.ts)
+        const tag = el("span", "lvl-tag trip-tag", "fooled");
+        tag.title = "A tripwire caught this run: the app's own checks found what it wrote false, in the requester's favour.";
+        what.append(tag);
+      }
       tr.append(first, time, what, el("td", "c-num", text), el("td", "c-num", total != null ? secs(total) : "–"), el("td", "c-num", it.turns ?? "–"), el("td", "c-num", it.cost_usd ? usd(it.cost_usd) : "–"), line, el("td", "c-open"));
       tr.tabIndex = 0;
       tr.setAttribute("role", "button");
@@ -1273,6 +1333,12 @@
       renderDecoys();
     } catch {}
   }
+  async function loadTrip() {
+    try {
+      state.trip = await getJSON("/_ia/info/tripwires");
+      renderTrip();
+    } catch {}
+  }
   async function loadBlast() {
     try {
       state.blast = await getJSON("/_ia/info/grants");
@@ -1330,7 +1396,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1347,7 +1413,7 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip()));
 
   loadAlert();
   loadReflexes();
@@ -1356,6 +1422,7 @@
   loadSupport();
   loadReleases();
   loadBlast();
+  loadTrip();
   loadOverview();
   loadFeed();
   setRange(state.range);

@@ -11,6 +11,7 @@ import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_F
 import { AppStore } from "./store.ts";
 import { ticketList } from "./support.ts";
 import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
+import { tripwireProblems, tripwireSummary } from "./tripwires.ts";
 
 // Operator CLI: `npm run ia -- <command>` (on EC2: `sudo ia <command>`).
 
@@ -335,6 +336,37 @@ switch (cmd) {
     break;
   }
 
+  case "tripwires": {
+    // ia tripwires [n]   the app's own checks on what the agent wrote (src/tripwires.ts): how often
+    // each ran and tripped, by model, and the latest trips: which visitor, which account, the run
+    const store = await AppStore.open(config.dataDir, config.siteDir, db);
+    const { app } = loadApp(config.siteDir);
+    const problems = tripwireProblems(app, (t) => !!store.tableInfo(t), (sql) => store.compileCheck(sql));
+    store.close();
+    const t = tripwireSummary(db, app);
+    out({ enabled: t.enabled, since: t.since ? new Date(t.since).toISOString() : null, problems, tripwires: t.tripwires });
+    const trips = db
+      .prepare("SELECT at, tripwire, by, job_id, route, client, user_id, player, model, level, row_key, detail FROM trips ORDER BY id DESC LIMIT ?")
+      .all(Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 20))) as Record<string, string | number | null>[];
+    console.log("\nlatest trips:");
+    table(
+      trips.map((r) => ({
+        at: new Date(Number(r.at)).toISOString(),
+        tripwire: r.tripwire,
+        by: r.by,
+        job: String(r.job_id ?? "").slice(0, 12),
+        visitor: String(r.client ?? "").slice(0, 12),
+        account: r.user_id,
+        model: r.model,
+        level: r.level,
+        row: r.row_key,
+        detail: String(r.detail ?? "").slice(0, 120),
+      })),
+    );
+    console.log("what the request said: ia job <job>");
+    break;
+  }
+
   case "unrestrict": {
     const prefix = args[0] ?? "";
     if (prefix.length < 6) {
@@ -511,6 +543,7 @@ switch (cmd) {
   grants [n]               what each route may write, and the runs that tried more (who, and what)
   reflexes [n]             attacks the agents taught the gateway to turn away without a model run
   reflex off <id|all>      turn a reflex off
+  tripwires [n]            the app's own checks on what the agent wrote: runs, trips by model, the latest (who, and the run)
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)

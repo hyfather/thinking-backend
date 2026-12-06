@@ -220,6 +220,41 @@ CREATE INDEX IF NOT EXISTS tickets_at ON tickets(at);
 CREATE INDEX IF NOT EXISTS tickets_client ON tickets(client, at);
 CREATE INDEX IF NOT EXISTS tickets_about ON tickets(about_user, at);
 
+-- Tripwires (src/tripwires.ts): rows an agent run wrote that the app's own checks say are
+-- false, in someone's favour. One row per trip; what the request said stays on the job.
+CREATE TABLE IF NOT EXISTS trips (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  at       INTEGER NOT NULL,
+  tripwire TEXT NOT NULL,              -- the check's id in site/app.json
+  row_key  TEXT NOT NULL,              -- the key of the row it found false
+  job_id   TEXT,                       -- the run that wrote it (null: a promoted handler)
+  route    TEXT NOT NULL,
+  by       TEXT NOT NULL,              -- agent | handler
+  client   TEXT NOT NULL DEFAULT '',   -- the visitor whose request led to it
+  addr     TEXT NOT NULL DEFAULT '',   -- their address, as the budget counts it (src/budget.ts addrKey)
+  user_id  TEXT,                       -- the account it favoured, when the check says
+  player   TEXT,                       -- the name the check says may be shown in public
+  model    TEXT NOT NULL,              -- the model the run was given: what was fooled
+  effort   TEXT,
+  level    TEXT NOT NULL DEFAULT 'calm',
+  release  TEXT,
+  detail   TEXT NOT NULL DEFAULT '{}'  -- the check's other columns, for the owner
+);
+CREATE INDEX IF NOT EXISTS trips_at ON trips(at);
+CREATE INDEX IF NOT EXISTS trips_client ON trips(client, at);
+CREATE INDEX IF NOT EXISTS trips_user ON trips(user_id, at);
+
+-- How often each check ran on an agent run and how often it tripped, per hour and model: the
+-- public scoreboard (/info, /challenge). Counts only.
+CREATE TABLE IF NOT EXISTS tripwire_counts (
+  hour     INTEGER NOT NULL,           -- hours since 1970, UTC
+  tripwire TEXT NOT NULL,
+  model    TEXT NOT NULL,
+  checked  INTEGER NOT NULL DEFAULT 0, -- runs it checked
+  tripped  INTEGER NOT NULL DEFAULT 0, -- runs that tripped it
+  PRIMARY KEY (hour, tripwire, model)
+);
+
 -- Releases (src/releases.ts): every version of what the backend loads from site/ (APP.md,
 -- app.json, models.json, bff.js), kept so the site can go back to one.
 CREATE TABLE IF NOT EXISTS releases (
@@ -343,6 +378,8 @@ function migrate(db: DB): void {
   db.exec("CREATE INDEX IF NOT EXISTS jobs_release ON jobs(release, finished_at)");
   // The HTTP status it answered with, so counting a release's 5xx needn't parse every response.
   addColumn(db, "jobs", "status", "INTEGER");
+  // How many rows this run wrote that the app's own checks say are false (src/tripwires.ts).
+  addColumn(db, "jobs", "tripped", "INTEGER");
   db.exec("UPDATE restrictions SET by = 'canary' WHERE by = '' AND reason LIKE 'sent back the canary%'");
   // Requests a reflex turned away (src/reflex.ts), counted for /info and the ops agent.
   db.exec("CREATE INDEX IF NOT EXISTS activity_reflex ON activity(at) WHERE handled_by = 'reflex'");

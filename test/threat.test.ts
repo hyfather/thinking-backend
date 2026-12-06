@@ -29,7 +29,7 @@ import {
   writeHold,
 } from "../src/threat.ts";
 
-const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0 };
+const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0 };
 const sig = (s: Partial<Signals>): Signals => ({ ...quiet, ...s });
 
 describe("judge: signals to a level", () => {

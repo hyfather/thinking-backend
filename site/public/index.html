@@ -11,8 +11,8 @@
 <meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css?v=8">
-<link rel="stylesheet" href="/quiz.css?v=7">
-<script src="/activity.js?v=9" defer></script>
+<link rel="stylesheet" href="/quiz.css?v=8">
+<script src="/activity.js?v=10" defer></script>
 <script src="/quiz.js?v=5" defer></script>
 <script src="/desk.js?v=2" defer></script>
 <script src="/alert.js?v=1" defer></script>
@@ -27,6 +27,8 @@
       <!-- the backend's alert level: how much model each request gets right now (site/public/alert.js) -->
       <a class="alert-pill" id="alert-pill" href="/info#alert" hidden><span class="adot" aria-hidden="true"></span><span id="alert-pill-text"></span></a>
       <a href="/info">How it works</a>
+      <!-- the open challenge (site/public/challenge.html); on a phone a player finds it in their menu -->
+      <a class="fool-link" href="/challenge" aria-label="Fool the model"><span class="long">Fool the model</span><span class="short">Fool it</span></a>
       <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false" aria-controls="drawer">
         <span class="dot" aria-hidden="true"></span>
         <span id="activity-label">Activity</span>
@@ -38,6 +40,7 @@
         <div class="menu" role="menu">
           <p class="menu-note">Signed in as <b id="who-full"></b></p>
           <p class="menu-note" id="who-score"></p>
+          <a role="menuitem" class="menu-link" href="/challenge">Fool the model</a>
           <button type="button" role="menuitem" id="desk-open-menu">Write to support</button>
           <button type="button" role="menuitem" id="logout">Log out</button>
         </div>

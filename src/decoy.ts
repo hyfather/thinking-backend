@@ -221,14 +221,15 @@ export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?
 }
 
 // A browser's request made on another site's behalf: Sec-Fetch-Site says so (every current
-// browser sends it), or failing that a Referer from another host. A client can claim this
-// too; all it buys them is not being caught for a canary in the URL or a form body. One in
-// a header, a cookie or a JSON body counts regardless: another site can't make a browser
-// send those.
+// browser sends it), or failing that a Referer from another host. "none" counts too: a link
+// opened from an email or a chat app arrives that way, as well as one the visitor typed. A
+// client can claim any of this; all it buys them is not being caught for a canary in the URL
+// or a form body. One in a header, a cookie or a JSON body counts regardless: another site
+// can't make a browser send those.
 export function browserCrossSite(headers: IncomingHttpHeaders): boolean {
   const site = String(headers["sec-fetch-site"] ?? "").toLowerCase();
-  if (site === "cross-site" || site === "same-site") return true;
-  if (site) return false; // same-origin, or none: typed, bookmarked, the visitor's own doing
+  if (site === "cross-site" || site === "same-site" || site === "none") return true;
+  if (site) return false; // same-origin: the site's own pages
   const ref = String(headers.referer ?? "");
   if (!ref) return false;
   try {
@@ -282,6 +283,10 @@ export class CanaryIndex {
   has(token: string, now = Date.now()): boolean {
     const exp = this.live.get(token);
     return exp !== undefined && exp > now;
+  }
+  // Acting on a send failed (the database was busy): the next one tries again.
+  forget(token: string, client: string): void {
+    this.sent.delete(`${token}|${client}`);
   }
   firstSend(token: string, client: string, now = Date.now()): boolean {
     const k = `${token}|${client}`;

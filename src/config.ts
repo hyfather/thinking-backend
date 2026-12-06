@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkWrites, type Writes } from "./grants.ts";
 import { LEVELS } from "./threat.ts";
+import { checkTripwires, type TripwireConfig } from "./tripwires.ts";
 
 // Every setting comes from the environment (systemd loads /etc/intelligent-app/env).
 // The app's own behaviour (instructions, routes, egress allowlist) lives in site/.
@@ -165,6 +166,10 @@ export interface AppConfig {
   // "table.column" the agent can write but never read back (password hashes). Its
   // queries see NULL there; the app's own frontend-server code sees the real value.
   hidden_columns?: string[];
+  // The app's own checks on what the agent wrote (src/tripwires.ts): SQL that finds a row
+  // false, run before and after each run's writes. A trip doesn't undo the write; it flags the
+  // visitor, raises the alert level and tells the owner. Absent: none.
+  tripwires?: TripwireConfig[];
   // From site/models.json: what changes when the site is on alert (src/threat.ts).
   levels?: Partial<Record<"elevated" | "attack", LevelBlock>>;
   // From site/models.json: how much model time defending the app is worth (src/budget.ts).
@@ -282,6 +287,7 @@ export function validateApp(app: AppConfig): string[] {
       // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
       if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);
     });
+  checkTripwires(app.tripwires, p);
   if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");
   if (app.hidden_columns !== undefined && !(Array.isArray(app.hidden_columns) && app.hidden_columns.every((c) => /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(c)))) {
     p.push('hidden_columns: an array of "table.column"');

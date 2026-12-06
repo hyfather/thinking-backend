@@ -65,6 +65,7 @@ export interface JobRow {
   overreach: number | null; // of those, the ones held against the visitor: following the app's instructions can't explain them
   release: string | null; // the release it ran on (src/releases.ts); null before it ran, or from before releases
   status: number | null; // the HTTP status it answered with, once finished
+  tripped: number | null; // rows it wrote that the app's own checks say are false (src/tripwires.ts)
 }
 
 export interface RunStats {

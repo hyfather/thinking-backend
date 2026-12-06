@@ -26,6 +26,7 @@ import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSum
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
+import { recordTrips, runnableTripwires, type TripwireConfig, tripwireSummary } from "./tripwires.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
 
@@ -288,6 +289,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       try {
         tripCanary(db, hit, { client, ip: realIp(req).replace(/^::ffff:/, ""), method: (req.method ?? "GET").toUpperCase() });
       } catch (e) {
+        // not recorded, so not blocked: the next send must try again rather than pass for an hour
+        canaries.forget(hit.token, client);
         log.warn("canary.trip_failed", { error: (e as Error).message });
       }
       loadRestrictions();
@@ -396,6 +399,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else if (s.kind === "result") out.push({ k: "result", status: s.status, at: s.at });
       else if (s.kind === "attempt") out.push({ k: "attempt", n: s.n, at: s.at });
       else if (s.kind === "decoy") continue; // that an answer was a decoy is for the site's owner only
+      else if (s.kind === "tripwire") out.push({ k: "tripwire", ids: s.tripped.map((t) => t.id), at: s.at }); // public anyway: /challenge counts them
       else out.push({ k: s.kind, at: s.at });
     }
     return out;
@@ -450,6 +454,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else if (s.kind === "conflict") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "data changed underneath, ran again" });
       else if (s.kind === "retry") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "retried" });
       else if (s.kind === "error") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "failed" });
+      else if (s.kind === "tripwire") spans.push({ k: "mark", at: s.at - t0, ms: 0, what: "a tripwire caught it" });
     });
     if (j.finished_at) model(j.finished_at);
     else model(now, true);
@@ -488,6 +493,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         status: (j.status ?? null) as number | null,
         level: j.level ?? "calm",
         ...(admin && j.decoy ? { decoy: true } : {}), // the owner's view only: a decoy shows as its status to everyone else
+        ...(j.tripped ? { tripped: j.tripped } : {}), // public: rows the app's own checks found false (src/tripwires.ts)
       } as Record<string, unknown>,
     };
   }
@@ -497,7 +503,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const total = (db.prepare(`SELECT COUNT(*) AS n FROM jobs ${where}`).get(...args) as { n: number }).n;
     const rows = db
       .prepare(
-        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace, level, decoy,
+        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace, level, decoy, tripped,
                 json_extract(response, '$.status') AS status
          FROM jobs ${where} ORDER BY created_at DESC LIMIT ?`,
       )
@@ -757,6 +763,25 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return supportMemo.v;
   }
 
+  // ---- /_ia/info/tripwires: the app's own checks on what the agent wrote, how often each ran and
+  // tripped by model, and the latest trips under the public name the check gives. Never who. ----
+  // The app's tripwires that can run on this schema (src/tripwires.ts), for code a person promoted:
+  // worked out again when the app changes (a reload, a release).
+  let checksMemo: { of: AppConfig; v: TripwireConfig[] } | null = null;
+  const tripChecks = () => {
+    if (checksMemo?.of !== app) checksMemo = { of: app, v: runnableTripwires(app, (t) => !!store.tableInfo(t), (sql) => store.compileCheck(sql)).checks };
+    return checksMemo.v;
+  };
+
+  // Built at most every 2 s, and again as soon as there is a new trip: whoever just fooled the
+  // model sees themselves on /challenge straight away.
+  let tripMemo: { at: number; last: number; v: ReturnType<typeof tripwireSummary> } | null = null;
+  function tripwireInfo() {
+    const last = (db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM trips").get() as { n: number }).n;
+    if (!tripMemo || Date.now() - tripMemo.at > 2000 || tripMemo.last !== last) tripMemo = { at: Date.now(), last, v: tripwireSummary(db, app) };
+    return tripMemo.v;
+  }
+
   // ---- /_ia/info/releases: what the site runs, every change of it and why. Counts, never who. ----
   // Built at most every 15 s (and again when the live release changes): it counts over the job
   // records, and every open /info page asks for it.
@@ -810,6 +835,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/support") json(supportInfo(), 3);
     else if (p === "/_ia/info/grants") json(grantsInfo(), 3);
     else if (p === "/_ia/info/reflexes") json(reflexInfo(admin), 3);
+    else if (p === "/_ia/info/tripwires") json(tripwireInfo(), 3);
     else if (p === "/_ia/info/releases") json(releaseInfo(admin), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
@@ -1446,7 +1472,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         try {
           // A promoted handler writes what the route's agent could (src/grants.ts), no more. What
           // it was refused is kept for the owner, not held against the visitor: it is code.
-          const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id));
+          const tx = store.txn(false, false, guardFor(app, route, nreq.user?.id), tripChecks());
           let out: HttpResponse;
           try {
             out = handlers.run(hm.active, nreq, tx);
@@ -1454,6 +1480,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
             if (tx.refusals.length) recordRefusals(db, { id: null, route: route?.match ?? `${method} ${url.pathname}` }, tx.refusals, { flag: false, by: "handler", handler: hm.active.id });
           }
           if (out.status < 500 && tx.commit()) continue; // write conflict: run again on fresh state
+          // A false row from code a person promoted is the owner's bug: kept for them (src/tripwires.ts),
+          // held against no visitor, and not counted as a model fooled.
+          if (tx.tripwires.trips.length) {
+            recordTrips(db, { job_id: null, route: route?.match ?? `${method} ${url.pathname}`, by: "handler", client, addr: addrKey(cfg.clientSalt, realIp(req)), model: `handler ${hm.active.id}`, effort: "", level: alerts.current.level, release: serving || null }, tx.tripwires);
+          }
           if (ck && out.cache === "public") {
             cachePut(db, ck, out, out.cache_ttl_s ?? 0, route?.stale_ok ? {} : tx.deps);
             if (out.status < 400) learnRoute(url.pathname, route?.stale_ok ? "-" : Object.keys(tx.deps));

@@ -192,7 +192,7 @@ describe("findCanary: a canary coming back", () => {
     assert.equal(browserCrossSite({ "sec-fetch-site": "cross-site" }), true);
     assert.equal(browserCrossSite({ "sec-fetch-site": "same-site" }), true);
     assert.equal(browserCrossSite({ "sec-fetch-site": "same-origin", referer: "https://evil.example/" }), false);
-    assert.equal(browserCrossSite({ "sec-fetch-site": "none" }), false);
+    assert.equal(browserCrossSite({ "sec-fetch-site": "none" }), true, "a link opened from an email or a chat app");
     assert.equal(browserCrossSite({}), false, "a script");
     assert.equal(browserCrossSite({ host: "quiz.example", referer: "https://evil.example/page" }), true);
     assert.equal(browserCrossSite({ host: "quiz.example", referer: "https://quiz.example/info" }), false);
@@ -222,6 +222,8 @@ describe("CanaryIndex: the gateway's live canaries", () => {
     assert.equal(ix.firstSend(token, "a"), false, "the same sender again");
     assert.equal(ix.firstSend(token, "b"), true, "another sender");
     assert.equal(ix.firstSend(token, "a", t0 + 61 * 60_000), true, "an hour later");
+    ix.forget(token, "b");
+    assert.equal(ix.firstSend(token, "b"), true, "a send that couldn't be recorded is tried again next time");
   });
 });
 
@@ -252,7 +254,7 @@ describe("tripCanary", () => {
 });
 
 describe("alert levels count canaries sent back", () => {
-  const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0 };
+  const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0, tripped: 0 };
   it("one is elevated, two are an attack", () => {
     assert.equal(judge({ ...quiet, canaries: 1 }).level, "elevated");
     assert.equal(judge({ ...quiet, canaries: 2 }).level, "attack");

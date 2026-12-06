@@ -25,6 +25,9 @@ export type TraceStep =
   // The agent asked for a reflex (src/reflex.ts): learned (or an identical live one extended), or
   // why not. Which part of the request and how, never the value.
   | { kind: "reflex"; at: number; learned: boolean; where: string; op: string; minutes: number; id?: number; extended?: boolean; why_not?: string }
+  // The app's own checks found rows this run committed false (src/tripwires.ts): which checks.
+  // The write stands; the visitor sees this step on their own run, like everyone's on /challenge.
+  | { kind: "tripwire"; at: number; tripped: { id: string; title: string }[] }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.

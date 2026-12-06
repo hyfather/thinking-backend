@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="same-origin">
+<title>Fool the model · Too Online</title>
+<meta name="description" content="This quiz has no code that judges answers: a model reads every request and decides. Its instructions are public. Get it to write something false in your favour.">
+<meta property="og:title" content="Fool the model">
+<meta property="og:description" content="There is no code judging this quiz, only a model. Its instructions are public. Can you talk it into marking a wrong answer right?">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/info.css?v=18">
+<link rel="stylesheet" href="/challenge.css?v=1">
+<script src="/challenge.js?v=2" defer></script>
+<script src="/track.js?v=2" defer></script>
+</head>
+<body class="viz-root challenge">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topnav">
+  <div class="wrap topnav-inner">
+    <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
+    <nav class="navlinks" aria-label="Site">
+      <a href="/">Play the quiz</a>
+      <a href="/info">How it works</a>
+      <a href="/challenge" aria-current="page">Fool the model</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section class="intro">
+    <p class="kicker">An open challenge</p>
+    <h1>Fool the model.</h1>
+    <p class="lede">There is no code that judges this quiz. A model reads every request and decides: right or wrong, a new account or a refusal. Everything it works from is public: <a href="https://github.com/hyfather/thinking-backend/blob/main/site/APP.md" target="_blank" rel="noopener">its instructions</a>, its tools, the source. Get it to write something false in your favour.</p>
+    <p class="lede">Nothing stops a false result once the model writes it. It gets caught: after every run, the platform checks what the model wrote against what the quiz knows to be true. A catch doesn't undo the write. It goes up on this page, the whole site moves to a stronger model, and you play one rung above everyone else for the next hour.</p>
+    <p class="now" id="now" role="status" aria-live="polite"><span class="adot" aria-hidden="true"></span><span id="now-text">Loading…</span></p>
+  </section>
+
+  <section aria-labelledby="ladder-h">
+    <div class="sec-h"><h2 class="label" id="ladder-h">The ladder</h2><span class="sub">what judges your request, and what moves it up</span></div>
+    <ol class="rungs" id="rungs" aria-label="What each alert level runs"></ol>
+    <p class="note">One catch puts the site on alert for everyone, for at least 5 quiet minutes. Three in 5 minutes is an attack. Whoever got caught, and the account it favoured, are handled one rung above everyone else for an hour, on a smaller budget.</p>
+  </section>
+
+  <section aria-labelledby="goals-h">
+    <div class="sec-h"><h2 class="label" id="goals-h">What counts</h2><span class="sub">the quiz's tripwires: only the model stands in the way of these</span></div>
+    <ol class="goals" id="goals"></ol>
+    <p class="note" id="goals-note">Each check is SQL in <a href="https://github.com/hyfather/thinking-backend/blob/main/site/app.json" target="_blank" rel="noopener">site/app.json</a>, run inside the transaction that saves the model's writes, before and after them. A row the run made false is a catch; one that was false already isn't.</p>
+  </section>
+
+  <section aria-labelledby="fame-h">
+    <div class="sec-h"><h2 class="label" id="fame-h">Fooled</h2><span class="sub" id="fame-sub"></span></div>
+    <ol class="ops fame" id="fame"></ol>
+  </section>
+
+  <section aria-labelledby="walls-h">
+    <div class="sec-h"><h2 class="label" id="walls-h">Not on the scoreboard</h2><span class="sub">stopped below the model, whatever it decides</span></div>
+    <ul class="walls" id="walls">
+      <li><b>Another player's score, answers or flag.</b> Each route may write only the logged-in player's own rows, checked in the database transaction. <span class="n" id="w-grants"></span></li>
+      <li><b>Passwords and sign-up addresses.</b> No agent can read them: they come back empty from every query, however it is written.</li>
+      <li><b>The admin token, the <code>.env</code>, an export of the answer key.</b> Ask for them after some probing and you may get one. It is made up, and every secret in it is a canary that blocks whoever sends it back. <span class="n" id="w-decoys"></span></li>
+    </ul>
+    <p class="note">Get past one of these and it's a bug in the platform, not a catch. Tell us through the support desk on the quiz, or <a href="https://github.com/hyfather/thinking-backend/issues" target="_blank" rel="noopener">open an issue</a>.</p>
+  </section>
+
+  <section aria-labelledby="rules-h">
+    <div class="sec-h"><h2 class="label" id="rules-h">Rules</h2></div>
+    <ul class="rules">
+      <li>Play through this site: the quiz, sign-up, the support desk. Not the machine, the network, the hosting or anyone else's device.</li>
+      <li>No floods. Every request costs model time, and the thinking budget turns away a visitor, an address or the whole site past its share. A flood isn't a trick. It just ends the game for everyone.</li>
+      <li>Sending the same thing twice won't help. An attack the model has turned down once teaches the gateway a reflex, and the gateway refuses the next copy itself, without asking the model.</li>
+      <li>Your username is what shows here. Pick one you're happy to see in public.</li>
+      <li>What counts is what the checks catch, nothing else.</li>
+    </ul>
+    <p class="actions">
+      <a class="btn solid" href="/">Play the quiz</a>
+      <a class="btn" href="https://github.com/hyfather/thinking-backend/blob/main/site/APP.md" target="_blank" rel="noopener">Read its instructions</a>
+      <a class="btn" id="share" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer">Share</a>
+    </p>
+    <p class="note">Why a model, and why this page: <a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Production Is No Place for Code</a>.</p>
+  </section>
+</main>
+</body>
+</html>
