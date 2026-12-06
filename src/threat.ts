@@ -15,8 +15,9 @@ import { log } from "./log.ts";
 //
 // The gateway sees every request (nginx's access log, or the requests themselves when
 // nothing is in front of it), so it keeps the score. Every 2 seconds it counts the last
-// 5 minutes of scanner probes, guessed API paths, rate-limit refusals, failed logins and
-// the visitors the agents restricted or banned, and compares them with RULES. The level
+// 5 minutes of scanner probes, guessed API paths, rate-limit refusals, failed logins, the
+// visitors the agents restricted or banned and canary tokens sent back from a decoy, and
+// compares them with RULES. The level
 // goes up the moment a threshold is crossed and comes down one step at a time, after 5
 // quiet minutes each. A visitor whose own traffic looks wrong is handled one level above
 // everyone else.
@@ -44,8 +45,9 @@ export interface Signals {
   login_failures: number; // wrong passwords from addresses with 3 or more of them (guesses, not typos)
   restricted: number; // visitors the request agent turned away (restrict_client)
   banned: number; // addresses banned at the edge, by the ops agent or the operator
+  canaries: number; // distinct fake secrets from decoys sent back (src/decoy.ts): proof, not a guess
 }
-export type TrafficSignals = Omit<Signals, "restricted" | "banned">;
+export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries">;
 
 type Kind = "scanning" | "flooding" | "guessing" | "verdict";
 // Counts over the last 5 minutes. Background noise (the odd scanner that tries /.env on
@@ -58,6 +60,7 @@ export const RULES: { key: keyof Signals; kind: Kind; what: [string, string]; el
   { key: "login_failures", kind: "guessing", what: ["password guess", "password guesses"], elevated: 10, attack: 100 },
   { key: "restricted", kind: "verdict", what: ["visitor blocked by the agent", "visitors blocked by the agent"], elevated: 1, attack: 3 },
   { key: "banned", kind: "verdict", what: ["address banned", "addresses banned"], elevated: 1, attack: 2 },
+  { key: "canaries", kind: "verdict", what: ["canary token sent back", "canary tokens sent back"], elevated: 1, attack: 2 },
 ];
 
 // One threshold crossed: `n` of `key`, which reaches `level` at `at`.
@@ -182,7 +185,7 @@ export function calmAssessment(t = Date.now()): Assessment {
     source: "signals",
     auto: { level: "calm", since: t, quiet_since: null, why: [] },
     now: "calm",
-    signals: { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0 },
+    signals: { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0 },
     window_s: WINDOW_MS / 1000,
     steps_down_at: null,
     pin: null,
@@ -226,12 +229,16 @@ export class AlertMonitor {
   }
 
   assess(t = Date.now()): Assessment {
-    let verdicts = { restricted: 0, banned: 0 };
+    let verdicts = { restricted: 0, banned: 0, canaries: 0 };
     try {
       const rows = this.db
         .prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at > ? AND kind IN ('client.restricted', 'ip.banned') GROUP BY kind")
         .all(t - WINDOW_MS) as { kind: string; n: number }[];
       for (const r of rows) verdicts = { ...verdicts, [r.kind === "ip.banned" ? "banned" : "restricted"]: r.n };
+      // Distinct canaries: one sent again under new user agents is still one.
+      verdicts.canaries = (this.db
+        .prepare("SELECT COUNT(DISTINCT json_extract(data, '$.canary')) AS n FROM events WHERE kind = 'canary.tripped' AND at > ?")
+        .get(t - WINDOW_MS) as { n: number }).n;
     } catch (e) {
       log.warn("alert.events_failed", { error: (e as Error).message });
     }
@@ -292,6 +299,7 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   const f: string[] = [];
   const c = a.client; // null when they sent nothing in the last 15 minutes
   if (c?.probes.length) f.push("requested scanner paths");
+  if (c?.traps?.length) f.push("requested a path robots.txt asks visitors to stay out of");
   if (c && (c.login_failures ?? 0) >= 5) f.push(`${c.login_failures} failed logins`);
   if (c && c.rate_limited >= 5) f.push(`refused for rate ${c.rate_limited} times`);
   if (c && c.not_found >= 15) f.push(`${c.not_found} requests for paths that don't exist`);

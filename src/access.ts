@@ -50,9 +50,11 @@ export interface AccessContext {
     distinct_paths: number;
     top: [string, number][];
     probes: string[];
+    traps?: string[]; // paths robots.txt asks visitors to stay out of (src/decoy.ts robotsTraps)
   } | null; // null: no traffic seen from this visitor in the window
   same_ip: { other_clients: number; requests: number; last_min: number } | null;
-  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number }[];
+  // decoyed: answered with a decoy (src/decoy.ts), not counted as ok
+  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number; decoyed: number }[];
   recent_rejections: string[];
   site: { requests_last_min: number; clients_last_min: number; rate_limited_last_min: number };
   restricted_until: string | null;
@@ -68,8 +70,14 @@ export class AccessTracker {
   // paths, rate-limit refusals, failed logins. Counted by siteSignals() for src/threat.ts.
   private notable: { t: number; k: "probe" | "api404" | "limited" | "login"; ip: string }[] = [];
 
+  private traps: string[] = []; // path prefixes robots.txt disallows
+
   constructor(salt: string) {
     this.salt = salt;
+  }
+
+  setTraps(prefixes: string[]): void {
+    this.traps = prefixes.filter((p) => p.startsWith("/") && p.length > 1);
   }
 
   // Same derivation as the gateway's clientId().
@@ -166,7 +174,9 @@ export class AccessTracker {
     if (j) this.notable.splice(0, j);
   }
 
-  context(db: DB, client: string, restrictedUntil: number | null): AccessContext {
+  // `site: false` leaves out the site-wide numbers (which scan everyone's last minute): for a
+  // quick look at one visitor's flags.
+  context(db: DB, client: string, restrictedUntil: number | null, opts: { site?: boolean } = {}): AccessContext {
     const now = Date.now();
     const cutoff = now - WINDOW_MS;
     const c = this.clients.get(client);
@@ -177,6 +187,7 @@ export class AccessTracker {
       const status = { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 };
       const routes = new Map<string, number>();
       const probes = new Set<string>();
+      const traps = new Set<string>();
       let limited = 0, blocked = 0, nf = 0, writes = 0, edge = 0, lastMin = 0, loginFail = 0;
       for (const e of ev) {
         status[e.s >= 500 ? "5xx" : e.s >= 400 ? "4xx" : e.s >= 300 ? "3xx" : "2xx"]++;
@@ -190,6 +201,8 @@ export class AccessTracker {
         if (e.t >= now - 60_000) lastMin++;
         const path = e.route.slice(e.route.indexOf(" ") + 1);
         if (PROBE.test(path) && probes.size < 6) probes.add(path);
+        const bare = path.split("?")[0];
+        if (traps.size < 6 && this.traps.some((t) => bare === t || bare.startsWith(t + "/"))) traps.add(bare);
       }
       summary = {
         requests: ev.length,
@@ -205,6 +218,7 @@ export class AccessTracker {
         distinct_paths: routes.size,
         top: [...routes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5),
         probes: [...probes],
+        ...(traps.size ? { traps: [...traps] } : {}),
       };
       const p = this.ips.get(c.ip);
       if (p) {
@@ -221,19 +235,22 @@ export class AccessTracker {
          ORDER BY created_at DESC LIMIT 100`,
       )
       .all(client, now - 3_600_000) as { route: string; state: string; response: string | null }[];
-    const byRoute = new Map<string, { route: string; n: number; ok: number; held: number; rejected: number; failed: number }>();
+    const byRoute = new Map<string, AccessContext["recent_agent_decisions"][number]>();
     const reasons: string[] = [];
     for (const j of jobs) {
-      const r = byRoute.get(j.route) ?? { route: j.route, n: 0, ok: 0, held: 0, rejected: 0, failed: 0 };
+      const r = byRoute.get(j.route) ?? { route: j.route, n: 0, ok: 0, held: 0, rejected: 0, failed: 0, decoyed: 0 };
       r.n++;
       let status = 0;
       let err = "";
+      let decoy = false;
       try {
         const res = j.response ? JSON.parse(j.response) : null;
         status = res?.status ?? 0;
-        if (status >= 400 && status < 500) err = String(JSON.parse(res.body)?.error ?? "");
+        decoy = res?.decoy === true;
+        if (status >= 400 && status < 500 && !decoy) err = String(JSON.parse(res.body)?.error ?? "");
       } catch {}
-      if (j.state === "failed" || status >= 500) r.failed++;
+      if (decoy) r.decoyed++;
+      else if (j.state === "failed" || status >= 500) r.failed++;
       else if (status === 202) r.held++;
       else if (status >= 400) r.rejected++;
       else r.ok++;
@@ -242,7 +259,7 @@ export class AccessTracker {
     }
 
     const siteCut = now - 60_000;
-    const recent = this.site.filter((e) => e.t >= siteCut);
+    const recent = opts.site === false ? [] : this.site.filter((e) => e.t >= siteCut);
     return {
       window_min: WINDOW_MS / 60_000,
       client: summary,

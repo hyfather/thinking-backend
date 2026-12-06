@@ -16,6 +16,9 @@ export type TraceStep =
   | { kind: "conflict"; at: number; key: string }
   | { kind: "retry"; at: number; reason: string }
   | { kind: "error"; at: number; message: string }
+  // The run answered with a decoy (src/decoy.ts): served with these canaries, or replaced by a
+  // plain 404. Its writes, if any, were thrown away. Shown to the site's owner only.
+  | { kind: "decoy"; at: number; served: boolean; canaries: string[]; discarded: number; why?: string }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.

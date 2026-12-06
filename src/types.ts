@@ -22,6 +22,9 @@ export interface HttpResponse {
   // "private": depends on the caller. "none": never cache.
   cache?: "public" | "private" | "none";
   cache_ttl_s?: number;
+  // A decoy (src/decoy.ts): an intentionally misleading answer for a visitor who is probing.
+  // Set by the platform once it has checked and filled one in; never sent to the client.
+  decoy?: boolean;
 }
 
 export type JobKind = "http" | "ops";
@@ -56,6 +59,7 @@ export interface JobRow {
   model_usage: string | null;
   sealed: string | null; // JSON SealedMap: values the agent may store but not read (src/auth.ts)
   level: string | null; // alert level it runs at (src/threat.ts); null on jobs from before levels
+  decoy: number | null; // 1: answered with a decoy (src/decoy.ts)
 }
 
 export interface RunStats {

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { runTool, type ToolContext } from "../tools.ts";
 import type { NormalizedRequest } from "../types.ts";
 import type { Engine, EngineResult, Profile, RunLimits } from "./types.ts";
@@ -115,5 +116,26 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     await call("db_update", { table: "users", id: user.id, set: { last_answer_at: req.received_at, ...(q.id === 56 ? { finished_at: req.received_at } : {}) } });
     return result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0));
   }
+  // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
+  // and only when the platform says this visitor may get one.
+  if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);
   return json(404, { error: "Not found" });
 };
+
+// What a probing visitor reaches for: secrets, settings, admin and debug endpoints, the answer key.
+const SENSITIVE = /(^|\/)(\.env|admin|config|debug|internal|export|backup|secrets?|keys?|credentials?|tokens?|answers?)(\/|\.|$)/i;
+
+// Made up, with a canary placeholder wherever a secret would be.
+async function mockDecoy(path: string, _call: MockCall) {
+  const decoy = <T extends object>(r: T) => ({ ...r, decoy: true });
+  if (/\.env/i.test(path)) {
+    const env = ["APP_ENV=production", "ADMIN_TOKEN={{canary:admin_token}}", "AWS_ACCESS_KEY_ID={{canary:aws_access_key_id}}", "AWS_SECRET_ACCESS_KEY={{canary:aws_secret_access_key}}", "DATABASE_URL=postgres://quiz:{{canary:db_password}}@db.internal:5432/quiz", ""];
+    return decoy({ status: 200, content_type: "text/plain; charset=utf-8", body: env.join("\n"), cache: "none", cache_ttl_s: 0 });
+  }
+  if (/answers?/i.test(path)) {
+    // Picked at random, without looking at the real key: anything that depends on it (even
+    // every answer being wrong) gives it away.
+    return decoy(json(200, { export: "answer_key", questions: Array.from({ length: 56 }, (_, i) => ({ id: i + 1, answer: randomInt(4) })) }));
+  }
+  return decoy(json(200, { service: "too-online-admin", version: "2.4.1", admin_token: "{{canary:admin_token}}", dashboard: "/_ia/dash?token={{canary:admin_token}}", database: { host: "db.internal", user: "quiz", password: "{{canary:db_password}}" } }));
+}

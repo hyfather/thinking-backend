@@ -159,6 +159,22 @@ CREATE TABLE IF NOT EXISTS ip_bans (
   created_at INTEGER NOT NULL
 );
 
+-- Canary tokens (src/decoy.ts): fake secrets minted into decoys. Each exists only in the
+-- one answer it was handed out in, so a request that carries one back took the bait.
+CREATE TABLE IF NOT EXISTS canaries (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT, -- only grows: the gateway loads what is new
+  token      TEXT NOT NULL UNIQUE,       -- the minted value
+  name       TEXT NOT NULL,              -- what the decoy called it: admin_token, db_password ...
+  client     TEXT NOT NULL,              -- the visitor it was handed to
+  job_id     TEXT NOT NULL,
+  route      TEXT NOT NULL,              -- the app.json route of the decoy
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  tripped_at INTEGER,                    -- first time it came back
+  trips      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS canaries_expires ON canaries(expires_at);
+
 CREATE TABLE IF NOT EXISTS heartbeats (
   name TEXT PRIMARY KEY,
   at   INTEGER NOT NULL,
@@ -215,6 +231,8 @@ function migrate(db: DB): void {
   addColumn(db, "jobs", "sealed", "TEXT");
   // The alert level the job runs at (src/threat.ts): calm | elevated | attack.
   addColumn(db, "jobs", "level", "TEXT");
+  // 1 when the job was answered with a decoy (src/decoy.ts).
+  addColumn(db, "jobs", "decoy", "INTEGER");
   // Who made each request, for the Activity panel (own requests; everyone's for the owner).
   addColumn(db, "activity", "ip", "TEXT");
   addColumn(db, "activity", "ua", "TEXT");

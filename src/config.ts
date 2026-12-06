@@ -130,6 +130,9 @@ export interface RouteConfig {
   shared?: boolean; // response does not depend on who asks: coalesce identical requests across clients
   stale_ok?: boolean; // cache by TTL only, even if the state it read has changed since
   spares?: number; // warm processes for this route's own model/effort (the default profile always has some)
+  // The agent may answer a visitor whose own traffic looks wrong with a decoy: a made-up
+  // response with canary tokens in it (src/decoy.ts). Off unless a route says true.
+  decoys?: boolean;
   advisor_model?: string | null; // from site/models.json
   fallback_model?: string | null;
 }
@@ -214,6 +217,7 @@ export function validateApp(app: AppConfig): string[] {
       if (r.sync_wait_ms !== undefined && !(Number.isInteger(r.sync_wait_ms) && r.sync_wait_ms >= 0 && r.sync_wait_ms <= 60_000))
         p.push(`routes[${i}].sync_wait_ms: integer 0..60000`);
       if (r.spares !== undefined && !(Number.isInteger(r.spares) && r.spares >= 0 && r.spares <= 16)) p.push(`routes[${i}].spares: integer 0..16`);
+      if (r.decoys !== undefined && typeof r.decoys !== "boolean") p.push(`routes[${i}].decoys: true or false`);
     });
   if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");
   if (app.hidden_columns !== undefined && !(Array.isArray(app.hidden_columns) && app.hidden_columns.every((c) => /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(c)))) {

@@ -2,11 +2,13 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import type { AccessContext } from "./access.ts";
 import { readSession, redactBody } from "./auth.ts";
 import { Bff, type Forward } from "./bff.ts";
 import { cacheGet, cacheKey, cachePut } from "./cache.ts";
-import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute } from "./config.ts";
+import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
+import { browserCrossSite, CanaryIndex, type CanaryHit, decoyAllowed, decoySummary, findCanary, requestParts, robotsTraps, tripCanary } from "./decoy.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
@@ -16,7 +18,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { AppStore } from "./store.ts";
-import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, WINDOW_MS } from "./threat.ts";
+import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { preview, type TraceStep } from "./trace.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
@@ -72,6 +74,7 @@ const STATIC_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 export function createGateway({ db, store, cfg, app: initialApp, serveStatic = false }: GatewayDeps) {
@@ -116,12 +119,53 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       log.warn("restrictions.load_failed", { error: (e as Error).message });
     }
   };
+  // Canary tokens handed out in decoys (src/decoy.ts) and still live. The worker mints them;
+  // a request that brings one back is answered here, before anything else runs. Each load
+  // reads only the ones minted since the last.
+  const canaries = new CanaryIndex();
+  const loadCanaries = () => {
+    try {
+      canaries.load(db);
+    } catch (e) {
+      log.warn("canaries.load_failed", { error: (e as Error).message });
+    }
+  };
+  const isCanary = (token: string) => canaries.has(token);
   loadRestrictions();
-  const restrictTimer = setInterval(loadRestrictions, 1_000);
+  loadCanaries();
+  const restrictTimer = setInterval(() => (loadRestrictions(), loadCanaries()), 1_000);
+  const sweepTimer = setInterval(() => canaries.sweep(), 60_000);
+  // Paths robots.txt asks visitors to stay out of: going there anyway flags a visitor.
+  obs.access.setTraps(robotsTraps(cfg.siteDir));
   const restrictedUntil = (client: string) => {
     const u = restricted.get(client);
     return u && u > Date.now() ? u : null;
   };
+  const BLOCKED = "You've been temporarily blocked after unusual activity. Please try again later.";
+  // Someone sent back a canary: block them and whoever the decoy went to, and record it
+  // (tripCanary), once per canary and sender an hour; sending it again is the same event.
+  // Until when they are blocked; null if the token turned out not to be live after all.
+  function caught(req: http.IncomingMessage, client: string, hit: CanaryHit): number | null {
+    if (canaries.firstSend(hit.token, client)) {
+      try {
+        tripCanary(db, hit, { client, ip: realIp(req).replace(/^::ffff:/, ""), method: (req.method ?? "GET").toUpperCase() });
+      } catch (e) {
+        log.warn("canary.trip_failed", { error: (e as Error).message });
+      }
+      loadRestrictions();
+    }
+    return restrictedUntil(client);
+  }
+  // A request that brings back a live canary. Not counted from a browser's cross-site request
+  // when it is in the URL or a form body: another site can make a visitor's browser send those.
+  const canaryIn = (req: http.IncomingMessage, body?: string | null) =>
+    canaries.size ? findCanary(isCanary, requestParts(req.url ?? "/", req.headers, body), browserCrossSite(req.headers)) : null;
+
+  // To anyone but the owner, a run that answered with a decoy, or tried to, shows no more than
+  // an ordinary one: no decoy step, none of the model's notes, no tool calls (they could show
+  // what the agent read to write it).
+  const ownerView = (trace: TraceStep[], admin: boolean) =>
+    admin || !trace.some((s) => s.kind === "decoy") ? trace : trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
   function adminOk(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
@@ -198,6 +242,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else if (s.kind === "note") out.push({ k: "note", at: s.at });
       else if (s.kind === "result") out.push({ k: "result", status: s.status, at: s.at });
       else if (s.kind === "attempt") out.push({ k: "attempt", n: s.n, at: s.at });
+      else if (s.kind === "decoy") continue; // that an answer was a decoy is for the site's owner only
       else out.push({ k: s.kind, at: s.at });
     }
     return out;
@@ -241,7 +286,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         cursor = Math.max(cursor, s.at);
         return;
       }
-      if (s.kind === "note") return; // text the model wrote on the way: part of its response
+      if (s.kind === "note" || s.kind === "decoy") return; // text the model wrote on the way: part of its response
       burst = null;
       if (s.kind === "attempt") {
         if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
@@ -262,10 +307,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // run's detail when a row is opened (runDetail). `total` counts every run still on
   // record, however many are returned.
   const refOf = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 12); // never the job id: that is the capability to read the result
-  function runItem(j: JobRow & { status?: number | null }, now: number) {
+  function runItem(j: JobRow & { status?: number | null }, now: number, admin = false) {
     let trace: TraceStep[] = [];
     try {
-      trace = j.trace ? JSON.parse(j.trace) : [];
+      trace = ownerView(j.trace ? JSON.parse(j.trace) : [], admin);
     } catch {}
     let usage: Record<string, { cost_usd: number }> | null = null;
     try {
@@ -289,23 +334,24 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         attempts: j.attempts,
         status: (j.status ?? null) as number | null,
         level: j.level ?? "calm",
+        ...(admin && j.decoy ? { decoy: true } : {}), // the owner's view only: a decoy shows as its status to everyone else
       } as Record<string, unknown>,
     };
   }
-  function feed(kind: string, limit: number) {
+  function feed(kind: string, limit: number, admin = false) {
     const where = kind === "http" || kind === "ops" ? "WHERE kind = ?" : "";
     const args = where ? [kind] : [];
     const total = (db.prepare(`SELECT COUNT(*) AS n FROM jobs ${where}`).get(...args) as { n: number }).n;
     const rows = db
       .prepare(
-        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace, level,
+        `SELECT id, kind, route, state, created_at, started_at, finished_at, model, model_usage, turns, cost_usd, warm, attempts, trace, level, decoy,
                 json_extract(response, '$.status') AS status
          FROM jobs ${where} ORDER BY created_at DESC LIMIT ?`,
       )
       .all(...args, limit) as unknown as (JobRow & { status: number | null })[];
     const now = Date.now();
     const items = rows.map((j) => {
-      const { item, trace } = runItem(j, now);
+      const { item, trace } = runItem(j, now, admin);
       // just enough of the spans to draw the row's strip
       item.spans = runSpans(j, trace, now).filter((s) => s.k !== "mark").map((s) => ({ k: s.k, ms: s.ms }));
       return item;
@@ -320,7 +366,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (!j) return null;
     const now = Date.now();
     const res = j.response ? (JSON.parse(j.response) as HttpResponse) : null;
-    const { item, trace } = runItem({ ...j, status: res?.status ?? null }, now);
+    const { item, trace } = runItem({ ...j, status: res?.status ?? null }, now, admin);
     Object.assign(item, { started_at: j.started_at, finished_at: j.finished_at, input_tokens: j.input_tokens, output_tokens: j.output_tokens, cache_read_tokens: j.cache_read_tokens, steps: publicSteps(trace), spans: runSpans(j, trace, now) });
     if (admin) {
       let request: unknown = null;
@@ -520,6 +566,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     };
   }
 
+  // ---- /_ia/info/decoys: how many decoys, how many canaries came back. Counts, never who. ----
+  let decoyMemo: { at: number; v: ReturnType<typeof decoySummary> } | null = null;
+  function decoyInfo() {
+    if (!decoyMemo || Date.now() - decoyMemo.at > 2000) decoyMemo = { at: Date.now(), v: decoySummary(db, app) };
+    return decoyMemo.v;
+  }
+
   async function serveInfo(req: http.IncomingMessage, res: http.ServerResponse, url: URL, head: boolean): Promise<boolean> {
     const p = url.pathname;
     if (p in ASSET_FILES) {
@@ -542,7 +595,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const range = Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 300));
       const step = Number(url.searchParams.get("step")) || undefined;
       json({ range, ...obs.series(range, step) }, range <= 300 ? 1 : 5);
-    } else if (p === "/_ia/info/feed") json(feed(url.searchParams.get("kind") ?? "http", Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 200))), 2);
+    } else if (p === "/_ia/info/feed") json(feed(url.searchParams.get("kind") ?? "http", Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 200)), admin), 2);
     else if (p === "/_ia/info/run") {
       const run = runDetail(url.searchParams.get("ref") ?? "", admin);
       if (run) json({ run }, 2);
@@ -550,6 +603,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
     else if (p === "/_ia/info/overview") json(infoOverview(), 5);
     else if (p === "/_ia/info/alert") json(alertInfo(), 2);
+    else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -628,6 +682,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     edge.noteRoute(pathname, v);
   };
 
+  // On a route that allows decoys (src/decoy.ts) one URL can be a decoy for one visitor and a
+  // 404 for the next, and the edge can't tell them apart: an answer the agent gave there is
+  // never kept by the edge. The gateway's own cache, which a flagged visitor skips, still is.
+  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse => (route?.decoys && r.cache === "public" ? { ...r, cache: "private" } : r);
+
   // Long edge caching for a shareable GET answer, when the edge is in sync with our epochs.
   const edgeHeaders = (res: http.ServerResponse, method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
     edge.synced && (method === "GET" || method === "HEAD") && r.cache === "public" && !staleOk
@@ -655,6 +714,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // Writes are answered only after nginx has their new epochs (read-your-writes at the edge).
     if (finished.length) {
       loadRestrictions(); // a run may have restricted its visitor: enforce before answering
+      if (finished.some((j) => j.decoy)) loadCanaries(); // or handed out canaries in a decoy: live before the decoy is
       await edge.ensure();
     }
     for (const job of finished) {
@@ -749,7 +809,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   }
 
   // One session's requests, or (everyone = true, owner only) every visitor's.
-  function activity(session: string, before: number | null, limit: number, everyone = false) {
+  function activity(session: string, before: number | null, limit: number, everyone = false, admin = false) {
     const where = [everyone ? "" : "a.session = ?", before ? "a.id < ?" : ""].filter(Boolean).join(" AND ");
     const params = [...(everyone ? [] : [session]), ...(before ? [before] : []), limit + 1] as (string | number)[];
     const rows = db
@@ -757,7 +817,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         `SELECT a.*, j.state AS j_state, j.response AS j_response, j.error AS j_error, j.attempts AS j_attempts,
                 j.model AS j_model, j.warm AS j_warm, j.turns AS j_turns, j.cost_usd AS j_cost, j.trace AS j_trace,
                 j.created_at AS j_created, j.started_at AS j_started, j.finished_at AS j_finished, j.request AS j_request,
-                j.input_tokens AS j_in, j.output_tokens AS j_out, j.cache_read_tokens AS j_cache, j.model_usage AS j_usage, j.priority AS j_priority
+                j.input_tokens AS j_in, j.output_tokens AS j_out, j.cache_read_tokens AS j_cache, j.model_usage AS j_usage, j.priority AS j_priority,
+                j.decoy AS j_decoy
          FROM activity a LEFT JOIN jobs j ON j.id = a.job_id
          ${where ? "WHERE " + where : ""} ORDER BY a.id DESC LIMIT ?`,
       )
@@ -787,8 +848,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       } catch {
         /* ignore */
       }
+      // A decoy's own visitor sees it as an ordinary answer (ownerView). The owner sees all of it.
+      trace = ownerView(trace, admin);
       return {
         ...base,
+        ...(admin && a.j_decoy ? { decoy: true } : {}),
         state: a.j_state as string,
         status: res?.status ?? null,
         response: res ? preview(res.body, 2000) : null,
@@ -848,16 +912,22 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     res.end(head ? undefined : r.body);
   }
 
-  async function sendJob(res: http.ServerResponse, job: JobRow | null, head: boolean, path: string) {
+  async function sendJob(res: http.ServerResponse, job: JobRow | null, head: boolean, path: string, client: string) {
     if (!job) return send(res, errorResponse(404, "Unknown job"), head);
     if ((job.state === "done" || job.state === "failed") && job.response) {
-      const r = JSON.parse(job.response) as HttpResponse;
+      let r = JSON.parse(job.response) as HttpResponse;
+      // A decoy (src/decoy.ts) is for the visitor it was made for. Anyone else who reached
+      // this job (joined it, or holds its id) gets the answer for a path the app doesn't have.
+      if (r.decoy && client !== job.client) r = errorResponse(404, "Not found");
+      else if (r.decoy) loadCanaries();
       const req = job.kind === "http" ? (JSON.parse(job.request) as NormalizedRequest) : null;
       const method = req?.method ?? "GET";
       const wrote = method !== "GET" && method !== "HEAD" && job.state === "done" && r.status < 400;
       if (wrote) await edge.ensure();
       const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
-      const staleOk = req ? matchRoute(app, req.method, req.path)?.stale_ok : true;
+      const route = req ? matchRoute(app, req.method, req.path) : null;
+      const staleOk = req ? route?.stale_ok : true;
+      r = forEdge(route, r);
       return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }
     const poll = `/_ia/jobs/${job.id}`;
@@ -925,6 +995,16 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       }
     }
 
+    // A canary from a decoy (src/decoy.ts) sent to a platform path: a decoy's "admin token"
+    // tried on the dashboard, say. App requests are checked further down, body included. The
+    // one /_ia/ body, the page-view beacon, isn't: it carries the page's URL, and anyone's
+    // site can link to a page of ours with a canary in its URL.
+    if (url.pathname.startsWith("/_ia/")) {
+      const hit = canaryIn(req);
+      const until = hit ? caught(req, clientId(req), hit) : null;
+      if (until) return send(res, errorResponse(403, BLOCKED), head, { "retry-after": String(Math.ceil((until - Date.now()) / 1000)) });
+    }
+
     // ---- platform endpoints ----
     if (url.pathname === "/_ia/health") {
       const m = metrics(db, 60);
@@ -944,7 +1024,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const admin = isAdmin(req, url, res);
       if (url.searchParams.get("scope") === "all" && !admin) return send(res, errorResponse(403, "Only the site's owner can see everyone's activity."), head);
       const everyone = admin && url.searchParams.get("scope") === "all";
-      return send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ admin, ...activity(session, before, limit, everyone) }), cache: "none" }, head);
+      return send(res, { status: 200, content_type: "application/json", body: JSON.stringify({ admin, ...activity(session, before, limit, everyone, admin) }), cache: "none" }, head);
     }
     // Page-view beacon from site/public/track.js. Always 204: logging never gets in a visitor's way.
     if (url.pathname === "/_ia/t") {
@@ -976,7 +1056,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const jm = JOB_PATH.exec(url.pathname);
     if (jm) {
       const wait = Math.min(30, Math.max(0, Number(url.searchParams.get("wait") ?? 25))) * 1000;
-      return await sendJob(res, await waitFor(jm[1], wait), head, "agent");
+      return await sendJob(res, await waitFor(jm[1], wait), head, "agent", clientId(req));
     }
     if (url.pathname.startsWith("/_ia/")) return send(res, errorResponse(404, "Not found"), head);
     if (serveStatic && !url.pathname.startsWith("/api/") && (method === "GET" || head)) {
@@ -1044,10 +1124,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const session = sessionOf(req);
     const t0 = Date.now();
 
-    // Visitors the agent restricted are turned away before any work is done.
-    const blockedUntil = restrictedUntil(client);
+    // Visitors the agent restricted are turned away before any work is done, and so is anyone
+    // who brings back a canary token from a decoy (src/decoy.ts): they took the bait.
+    const hit = canaryIn(req, body);
+    const blockedUntil = (hit ? caught(req, client, hit) : null) ?? restrictedUntil(client);
     if (blockedUntil) {
-      const r = errorResponse(403, "You've been temporarily blocked after unusual activity. Please try again later.");
+      const r = errorResponse(403, BLOCKED);
       record(req, session, nreq, "gateway", { response: r, ms: 0 });
       return send(res, r, head, { "x-ia-path": "blocked", "retry-after": String(Math.ceil((blockedUntil - Date.now()) / 1000)) });
     }
@@ -1080,12 +1162,23 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       }
     }
 
+    // Decoys (src/decoy.ts): on a route that allows them, a visitor the platform has flagged
+    // may get a different answer from everyone else, so (until they have had this hour's
+    // decoys) they neither read the shared cache nor join anyone else's job. One visitor's
+    // flags, without the site-wide numbers: this runs before the cache.
+    const decoyable = (() => {
+      if (route?.decoys !== true) return false;
+      const mine: AccessContext = obs.access.context(db, client, null, { site: false });
+      return decoyAllowed(route, visitorFlags(mine), mine.recent_agent_decisions.reduce((n, d) => n + (d.decoyed ?? 0), 0));
+    })();
+
     // 1. response cache
-    if (ck) {
+    if (ck && !decoyable) {
       const hit = cacheGet(db, ck, (t) => store.epochs(t));
       if (hit) {
-        record(req, session, nreq, "cache", { response: hit.response, ms: Date.now() - t0 });
-        return send(res, hit.response, head, { "x-ia-path": "cache", age: String(hit.age_s), ...edgeHeaders(res, method, hit.response, route?.stale_ok) });
+        const out = forEdge(route, hit.response);
+        record(req, session, nreq, "cache", { response: out, ms: Date.now() - t0 });
+        return send(res, out, head, { "x-ia-path": "cache", age: String(hit.age_s), ...edgeHeaders(res, method, out, route?.stale_ok) });
       }
     }
 
@@ -1122,7 +1215,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (knobs.shed_load) return reject(503, "We're very busy. Please try again shortly.", "10");
     // Only join a job that started after the latest write, or a reader could get
     // an answer computed before a write it already saw acknowledged.
-    const coalesceKey = ck ? `${ck}:${route?.shared ? "*" : client}:${store.globalEpoch()}` : null;
+    const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable ? "*" : client}:${store.globalEpoch()}` : null;
     const idem = req.headers["idempotency-key"];
     const idemKey = typeof idem === "string" && idem.length <= 200 ? createHash("sha256").update(`${client}|${idem}`).digest("hex") : null;
 
@@ -1134,6 +1227,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // Recent access patterns from nginx + the agent's own record for this visitor: trusted
     // context for spotting abuse (src/access.ts), kept apart from the request. The alert
     // level it runs at is the site's, one higher if this visitor's own traffic looks wrong.
+    // On a route that allows decoys, the agent is told whether this visitor may get one.
     const access = obs.access.context(db, client, null);
     const alert = forRequest(alerts.current, access);
     const { id, reused } = enqueue(db, {
@@ -1141,7 +1235,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       priority: route?.priority ?? 5,
       client,
       route: route?.match ?? `${method} ${url.pathname}`,
-      request: { ...nreq, access: { ...access, alert: alert.context } },
+      request: { ...nreq, access: { ...access, alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) } },
       coalesceKey,
       idemKey,
       sealed,
@@ -1166,7 +1260,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     res.on("close", () => (closed = true));
     const job = await waitFor(id, waitMs);
     if (closed) return; // client left; the job still finishes and its result stays fetchable
-    await sendJob(res, job, head, reused ? "coalesced" : "agent");
+    await sendJob(res, job, head, reused ? "coalesced" : "agent", client);
   }
 
   const server = http.createServer((req, res) => {
@@ -1183,9 +1277,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
   return {
     server,
+    // Re-read restrictions and live canaries now instead of within the second (tests).
+    refresh() {
+      loadRestrictions();
+      canaries.reload(db);
+    },
     async reload() {
       const next = loadApp(cfg.siteDir).app; // validate first
       store.setHidden(next.hidden_columns);
+      obs.access.setTraps(robotsTraps(cfg.siteDir));
       await store.migrate(db);
       app = next;
       bffReady = bff.load();
@@ -1199,6 +1299,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       obs.stop();
       clearInterval(alertTimer);
       clearInterval(restrictTimer);
+      clearInterval(sweepTimer);
       clearInterval(poll);
       clearInterval(refresh);
       return new Promise<void>((r) => server.close(() => r()));

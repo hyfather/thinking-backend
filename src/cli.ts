@@ -182,6 +182,30 @@ switch (cmd) {
     );
     break;
 
+  case "decoys": {
+    // ia decoys [n]   the latest decoys (src/decoy.ts): who got one, the canaries in it, which came back
+    table(
+      (db
+        .prepare(
+          `SELECT j.finished_at AS at, substr(j.id, 1, 12) AS job, substr(j.client, 1, 12) AS visitor,
+             json_extract(j.request, '$.method') || ' ' || json_extract(j.request, '$.path') AS request,
+             (SELECT group_concat(c.name || CASE WHEN c.trips > 0 THEN ' (sent back ' || c.trips || 'x)' ELSE '' END, ', ')
+                FROM canaries c WHERE c.job_id = j.id) AS canaries
+           FROM jobs j WHERE j.decoy = 1 ORDER BY j.finished_at DESC LIMIT ?`,
+        )
+        .all(Number(args[0] ?? 20)) as Record<string, unknown>[]).map((r) => ({ ...r, at: new Date(Number(r.at)).toISOString() })),
+    );
+    const trips = db.prepare("SELECT at, data FROM events WHERE kind = 'canary.tripped' ORDER BY id DESC LIMIT 20").all() as { at: number; data: string }[];
+    console.log("\ncanaries sent back:");
+    table(
+      trips.map((t) => {
+        const d = JSON.parse(t.data);
+        return { at: new Date(t.at).toISOString(), canary: d.name, where: d.where, after_s: d.after_s, ip: d.ip, visitor: d.client, decoy_went_to: d.receiver, job: String(d.job ?? "").slice(0, 12) };
+      }),
+    );
+    break;
+  }
+
   case "unrestrict": {
     const prefix = args[0] ?? "";
     if (prefix.length < 6) {
@@ -249,6 +273,7 @@ switch (cmd) {
   migrate                  apply pending site/migrations now
   escalations              tickets the agent handed to humans
   restrictions             visitors the agent temporarily blocked
+  decoys [n]               decoys served, their canary tokens, which ones came back
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)
