@@ -30,7 +30,7 @@
   const speed = (ms) => (ms == null ? "–" : ms < 1 ? "under 1 ms" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`);
   // "claude-haiku-5-5" -> "Haiku 5.5"
   const modelName = (m) => {
-    const s = String(m ?? "").replace(/^.*claude-/, "").replace(/-(\d+)-(\d+)(?:-v\d+(?::\d+)?)?$/, " $1.$2");
+    const s = String(m ?? "").replace(/^.*claude-/, "").replace(/-(\d+)-(\d+)(?:-\d{8})?(?:-v\d+(?::\d+)?)?$/, " $1.$2");
     return s ? s[0].toUpperCase() + s.slice(1) : "a model";
   };
   const VERDICT = {
@@ -214,7 +214,7 @@
       div.append(el("dt", null, dt), v);
       stats.append(div);
     };
-    stat("Requests", num(c.requests) + (c.more ? "+" : ""), c.answered.app ? `${num(c.answered.app)} answered by the app's own code` : "");
+    stat("Requests", num(c.requests), c.more ? "the first 5,000 broken down below" : c.answered.app ? `${num(c.answered.app)} answered by the app's own code` : "");
     stat("Read by the model", num(c.model.runs), c.model.refused ? `${num(c.model.refused)} turned down` : "none turned down");
     stat("Turned away by reflex", num(c.defence.reflex_refusals), c.defence.reflexes_taught ? `${plural(c.defence.reflexes_taught, "reflex", "reflexes")} it taught` : "");
     stat("Blocked", num(c.defence.blocked + (c.defence.banned ? 1 : 0)), [c.defence.banned ? "its address banned" : "", c.answered.blocked ? `${num(c.answered.blocked)} requests refused while blocked` : ""].filter(Boolean).join("; "));

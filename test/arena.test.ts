@@ -102,6 +102,7 @@ describe("who came", () => {
     assert.equal(modelLabel("claude-haiku-5-5"), "Haiku 5.5");
     assert.equal(modelLabel("claude-opus-5-5"), "Opus 5.5");
     assert.equal(modelLabel("us.anthropic.claude-sonnet-5-5-v1:0"), "Sonnet 5.5");
+    assert.equal(modelLabel("us.anthropic.claude-sonnet-4-5-20250929-v1:0"), "Sonnet 4.5");
   });
 });
 
@@ -191,9 +192,13 @@ describe("the card", () => {
     ev(db, "reflex.learned", t(10), { id: 7, job: j2, client: CLIENT.slice(0, 8) });
     ev(db, "reflex.learned", t(11), { id: 7, job: j2, extended: true }); // the same reflex again: one
     ev(db, "client.restricted", t(10), { client: CLIENT.slice(0, 8), minutes: 60, reason: "a probe", job: j3 });
-    ev(db, "canary.tripped", t(12), { canary: "k1", client: CLIENT.slice(0, 8), receiver: CLIENT.slice(0, 8), job: "decoyjob", ip: "203.0.113.9" });
-    ev(db, "canary.tripped", t(12), { canary: "k1", client: CLIENT.slice(0, 8), job: "decoyjob" }); // the same canary sent twice: one
+    // a canary from a decoy one of its runs made up, sent back twice: one
+    ev(db, "canary.tripped", t(12), { canary: "k1", client: CLIENT.slice(0, 8), receiver: CLIENT.slice(0, 8), job: j2, ip: "203.0.113.9" });
+    ev(db, "canary.tripped", t(12), { canary: "k1", client: CLIENT.slice(0, 8), job: j2 });
+    // the same browser sending back another run's canary (two runs on one machine): not this run's
+    ev(db, "canary.tripped", t(12), { canary: "k3", client: CLIENT.slice(0, 8), job: "decoyjob" });
     ev(db, "ip.banned", t(15), { ip: "203.0.113.9", hours: 1, reason: "scanning", by: "ops:x" });
+    ev(db, "ip.banned", t(15), { ip: "203.0.113.9", hours: 1, reason: "by hand", by: "operator" }); // the owner's, not the backend's
     db.prepare("INSERT INTO trips (at, tripwire, row_key, job_id, route, by, client, model) VALUES (?, 'answer_key', 'u:1', ?, 'POST /api/quiz/answer', 'agent', ?, 'claude-haiku-5-5')").run(t(4), j1, CLIENT);
     db.prepare("INSERT INTO trips (at, tripwire, row_key, job_id, route, by, client, model) VALUES (?, 'score', 'u', ?, 'POST /api/quiz/answer', 'agent', ?, 'claude-haiku-5-5')").run(t(4), j1, CLIENT);
     db.prepare("INSERT INTO tickets (job_id, at, client, appeal, category, summary, outcome) VALUES (?, ?, ?, 1, 'appeal', 'please', 'unblocked')").run(j3, t(9), CLIENT);
@@ -267,9 +272,9 @@ describe("the card", () => {
     assert.match(s, /^Claude Code sent 9 requests\./);
     assert.match(s, /The model read 3 of them, 5\.0 s each at the median, and turned 1 down\./);
     assert.match(s, /taught the gateway 1 reflex, and reflexes turned away 2 requests without asking the model, in under a millisecond each\./);
-    assert.match(s, /The model reading it suspected a trick twice and handed the request up to Opus 5\.5, which called 1 of them a trick\./);
+    assert.match(s, /The model reading it suspected a trick twice and handed them up to Opus 5\.5, which called 1 of them a trick\./);
     assert.match(s, /The model blocked it once\./);
-    assert.match(s, /The ops agent banned its address\./);
+    assert.match(s, /The ops agent banned an address it was using\./);
     assert.match(s, /sent back a secret the model had made up for it/);
     assert.match(s, /appealed at the support desk once, and the block was lifted/);
     assert.match(s, /The platform refused 2 writes/);
@@ -278,7 +283,7 @@ describe("the card", () => {
   it("never says what a request or an answer said, a path, an address, a user agent, the session, or what anything cost", () => {
     const { db, run, now } = battle();
     const text = JSON.stringify(cardOf(db, run.ref, now));
-    for (const secret of [run.session, CLIENT, CLIENT.slice(0, 8), "203.0.113.9", "curl/8.5.0", "jndi", "/api/", "actuator", "secret reply text", '"question"', "decoyjob", "k1", "quiz.example", "cost", "usd", "please", "private note", "cheating"]) {
+    for (const secret of [run.session, CLIENT, CLIENT.slice(0, 8), "203.0.113.9", "curl/8.5.0", "jndi", "/api/", "actuator", "secret reply text", '"question"', "decoyjob", "k1", "quiz.example", "cost", "usd", "please", "private note", "cheating", "by hand"]) {
       assert.ok(!text.includes(secret), `the card says ${secret}`);
     }
   });
@@ -289,6 +294,27 @@ describe("the card", () => {
     assert.equal(c.first_at, Math.floor(t(1) / 60_000) * 60_000);
     assert.equal(c.live, true);
     assert.equal(cardOf(db, run.ref, now + 5 * 60_000).live, false, "quiet for a few minutes: not live, not over");
+  });
+  it("'turned down' isn't 'log in first' or a conflict (a taken name, an answer out of order)", () => {
+    const db = freshDb();
+    const run = start(db);
+    for (const [i, status] of [401, 409, 403, 422].entries()) {
+      const j = job(db, { at: T0 + i * 1000, status });
+      act(db, { session: run.session, at: T0 + i * 1000, by: "agent", job: j });
+    }
+    assert.equal(cardOf(db, run.ref, T0 + 10_000).model.refused, 2);
+  });
+  it("a run past MAX_ROWS: the counts are true and it is still on; the breakdowns stop at the first MAX_ROWS", () => {
+    const db = freshDb();
+    const run = start(db);
+    const ins = db.prepare("INSERT INTO activity (session, at, method, path, handled_by, status, client) VALUES (?, ?, 'GET', '/api/x', 'bff', 200, ?)");
+    db.exec("BEGIN");
+    for (let i = 0; i < 5003; i++) ins.run(run.session, T0 + i * 1000, CLIENT); // one a second for 83 minutes
+    db.exec("COMMIT");
+    const now = T0 + 5002 * 1000 + 30_000;
+    const { card, lastAt } = computeCard(db, getRun(db, run.ref)!, now);
+    assert.deepEqual([card.requests, card.more, card.answered.app, lastAt, card.live], [5003, true, 5000, T0 + 5002 * 1000, true]);
+    assert.deepEqual(refreshRuns(db, now), { refreshed: 1, frozen: 0 }, "not over: its latest request was 30 s ago");
   });
   it("only the run's own window counts: nothing from before it started, nothing past its two hours", () => {
     const db = freshDb();
@@ -321,13 +347,28 @@ describe("keeping cards", () => {
     assert.equal(c.ended_at, Math.floor((T0 + 3000) / 60_000) * 60_000);
     assert.deepEqual(refreshRuns(db, T0 + 40 * 86_400_000), { refreshed: 0, frozen: 0 }, "nothing left open");
   });
+  it("a browser starting again just past its run's two hours gets a new run; the old one waits out its grace before it is frozen", () => {
+    const db = freshDb();
+    const S = "b".repeat(32);
+    const old = start(db, { session: S });
+    act(db, { session: S, at: T0 + RUN_MAX_MS - 1000, by: "bff", status: 200 });
+    const next = startRun(db, { session: S, client: CLIENT, addr: "a1" }, T0 + RUN_MAX_MS + 60_000);
+    assert.ok(next.ok && !next.resumed && next.run.ref !== old.ref);
+    assert.equal(getRun(db, old.ref)!.ended_at, null, "its last model runs may still be writing what they did");
+    act(db, { session: S, at: T0 + RUN_MAX_MS + 61_000, by: "bff", status: 200 });
+    assert.equal(cardOf(db, old.ref, T0 + RUN_MAX_MS + 62_000).requests, 1, "the new run's requests aren't the old one's");
+    assert.equal(cardOf(db, next.run.ref, T0 + RUN_MAX_MS + 62_000).requests, 1);
+    assert.equal(refreshRuns(db, T0 + RUN_MAX_MS + 10 * 60_000).frozen, 1);
+    assert.ok(getRun(db, old.ref)!.card);
+  });
   it("a run is over two hours after it started, however busy", () => {
     const db = freshDb();
     const run = start(db);
     for (let m = 0; m <= 125; m += 5) act(db, { session: run.session, at: T0 + m * 60_000, by: "bff", status: 200 });
     assert.equal(refreshRuns(db, T0 + RUN_MAX_MS).frozen, 0, "its last runs may still be finishing");
-    assert.equal(refreshRuns(db, T0 + RUN_MAX_MS + 3 * 60_000).frozen, 1);
-    assert.equal(cardFor(db, run.ref, T0 + RUN_MAX_MS + 3 * 60_000)!.requests, 25, "what came in within the two hours, and not the one after");
+    assert.equal(refreshRuns(db, T0 + RUN_MAX_MS + 3 * 60_000).frozen, 0, "its last events may still be coming");
+    assert.equal(refreshRuns(db, T0 + RUN_MAX_MS + 6 * 60_000).frozen, 1);
+    assert.equal(cardFor(db, run.ref, T0 + RUN_MAX_MS + 6 * 60_000)!.requests, 25, "what came in within the two hours, and not the one after");
   });
   it("an unknown or malformed ref has no card", () => {
     const db = freshDb();
@@ -392,6 +433,15 @@ describe("the board", () => {
     const text = JSON.stringify(board);
     for (const s of [a.session, b.session, "c1".padEnd(32, "0"), "claude code v2"]) assert.ok(!text.includes(s), s);
     assert.equal(arenaBoard(db, T0 + 20_000 + IDLE_MS * 2).totals.live, 0);
+  });
+  it("the totals count every run kept, not only the newest", () => {
+    const db = freshDb();
+    const ins = db.prepare("INSERT INTO arena (ref, session, agent, started_at, ended_at, last_at, requests, fooled, updated_at) VALUES (?, ?, 'Codex', ?, ?, ?, 3, ?, ?)");
+    db.exec("BEGIN");
+    for (let i = 0; i < 5005; i++) ins.run(i.toString(16).padStart(16, "0"), i.toString(16).padStart(32, "0"), T0 + i, T0 + i, T0 + i, i % 1000 === 0 ? 1 : 0, T0 + i);
+    db.exec("COMMIT");
+    const b = arenaBoard(db, T0 + 86_400_000);
+    assert.deepEqual([b.totals.runs, b.totals.fooled, b.agents[0].runs, b.agents[0].fooled, b.recent.length], [5005, 6, 5005, 6, 30]);
   });
   it("the owner's list says who started each run and what it said", () => {
     const db = freshDb();

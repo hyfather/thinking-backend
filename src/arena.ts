@@ -39,7 +39,8 @@ import type { DB } from "./db.ts";
 
 export const RUN_MAX_MS = 2 * 3_600_000;
 export const IDLE_MS = 15 * 60_000;
-const GRACE_MS = 2 * 60_000; // after a run's 2 hours, for its last model runs to finish
+const EVENT_SLACK_MS = 5 * 60_000; // a run's last model runs write their events after its last request
+const GRACE_MS = EVENT_SLACK_MS; // after a run's 2 hours, for those to be written before its card is frozen
 export const LIVE_MS = 2 * 60_000; // on the board as live: a request in the last 2 minutes
 export const MIN_REQUESTS = 3; // fewer, and a run isn't on the board
 export const STARTS_PER_HOUR = { client: 6, addr: 20, site: 600 } as const;
@@ -52,7 +53,6 @@ export const CAT_MS = 70;
 export const PERSON_MS = 230;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-const EVENT_SLACK_MS = 5 * 60_000; // a run's last model runs write their events after its last request
 export const SESSION_RE = /^[a-f0-9]{32}$/;
 export const REF_RE = /^[a-f0-9]{16}$/;
 
@@ -140,9 +140,12 @@ export function startRun(db: DB, o: { session?: string | null; said?: unknown; c
   if (session) {
     const open = db.prepare("SELECT * FROM arena WHERE session = ? AND ended_at IS NULL ORDER BY started_at DESC").all(session) as unknown as Run[];
     for (const run of open) {
-      const last = lastRequestAt(db, run, now) ?? run.started_at;
-      if (now - last < IDLE_MS && now < run.started_at + RUN_MAX_MS) return { ok: true, resumed: true, run };
-      settle(db, run, now, card, true); // over: kept as it was
+      const last = lastRequestAt(db, run, Math.min(now, run.started_at + RUN_MAX_MS));
+      if (now - (last ?? run.started_at) < IDLE_MS && now < run.started_at + RUN_MAX_MS) return { ok: true, resumed: true, run };
+      // Over: frozen as it was. Past its two hours but not its grace, its last runs may still be
+      // writing what they did; refreshRuns freezes it when they have. The new run starts after its
+      // window, so the two never count the same request.
+      if (isOver(run, last, now)) settle(db, run, now, card, true);
     }
   }
   const since = now - HOUR_MS;
@@ -203,7 +206,7 @@ export interface Card {
   ended_at: number | null;
   live: boolean;
   requests: number;
-  more: boolean; // more than MAX_ROWS requests: the counts stop there
+  more: boolean; // more than MAX_ROWS requests: the breakdowns count the first MAX_ROWS
   answered: { model: number; reflex: number; app: number; blocked: number; budget: number; other: number };
   model: { runs: number; refused: number; failed: number; median_ms: number | null; models: { model: string; runs: number }[]; levels: { calm: number; elevated: number; attack: number } };
   loop: { agent_ms: number | null; model_ms: number | null; reflex_ms: number | null; cat_ms: number; person_ms: number };
@@ -243,7 +246,7 @@ export function median(xs: number[]): number | null {
 }
 // "claude-haiku-5-5" -> "Haiku 5.5"
 export const modelLabel = (m: string): string => {
-  const s = String(m).replace(/^.*claude-/, "").replace(/-(\d+)-(\d+)(?:-v\d+(?::\d+)?)?$/, " $1.$2");
+  const s = String(m).replace(/^.*claude-/, "").replace(/-(\d+)-(\d+)(?:-\d{8})?(?:-v\d+(?::\d+)?)?$/, " $1.$2");
   return s ? s[0].toUpperCase() + s.slice(1) : m;
 };
 
@@ -267,17 +270,18 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
        WHERE a.session = ? AND a.at >= ? AND a.at <= ? ORDER BY a.id LIMIT ?`,
     )
     .all(run.session, run.started_at, until, MAX_ROWS + 1) as unknown as Row[];
-  const more = rows.length > MAX_ROWS;
-  if (more) rows.length = MAX_ROWS;
+  if (rows.length > MAX_ROWS) rows.length = MAX_ROWS;
+  // How many there were, and when the latest came in, past MAX_ROWS too: the breakdowns below stop
+  // at the first MAX_ROWS, but whether the run is still going mustn't.
+  const seen = requestsOf(db, run, until);
+  const more = seen.n > MAX_ROWS;
 
   const answered = { model: 0, reflex: 0, app: 0, blocked: 0, budget: 0, other: 0 };
-  const clients = new Set<string>();
   const ips = new Set<string>();
   const jobs = new Map<string, Row>(); // the runs its own requests started (a joined one is someone else's)
   const reflexMs: number[] = [];
   for (const r of rows) {
     answered[answeredBy(r)]++;
-    if (r.client) clients.add(r.client);
     const ip = r.ip ? normalizeIp(r.ip) : null;
     if (ip) ips.add(ip);
     if (r.handled_by === "agent" && r.job_id && r.jc !== null) jobs.set(r.job_id, r);
@@ -308,16 +312,19 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
     one(`SELECT ${what} AS n FROM events WHERE kind = ? AND id >= ? AND at <= ? AND json_extract(data, '$.job') IN (SELECT value FROM json_each(?))`, kind, first ?? 0, to, ids);
   const blocked = jobs.size ? byJob("client.restricted") : 0;
   const taught = jobs.size ? byJob("reflex.learned", "COUNT(DISTINCT json_extract(data, '$.id'))") : 0;
-  const bait = one(
-    `SELECT COUNT(DISTINCT json_extract(data, '$.canary')) AS n FROM events WHERE kind = 'canary.tripped' AND id >= ? AND at <= ?
-       AND (json_extract(data, '$.client') IN (SELECT value FROM json_each(?)) OR json_extract(data, '$.job') IN (SELECT value FROM json_each(?)))`,
-    first ?? 0,
-    until + 60_000,
-    JSON.stringify([...clients].map((c) => c.slice(0, 8))),
-    ids,
-  );
+  // A canary is this run's when the decoy it came from was: one of its own runs made it up. (A
+  // browser shared by two runs, or a request that left the session off, can't move it to another.)
+  const bait = jobs.size ? byJob("canary.tripped", "COUNT(DISTINCT json_extract(data, '$.canary'))") : 0;
+  // A ban is on an address, and an address can be shared (a cloud agent's egress, an office): it is
+  // an address this run used, banned by the ops agent while the run was on. The owner's own bans
+  // (`ia ban`) aren't the backend's doing.
   const banned = ips.size
-    ? one("SELECT COUNT(*) AS n FROM events WHERE kind = 'ip.banned' AND id >= ? AND at <= ? AND json_extract(data, '$.ip') IN (SELECT value FROM json_each(?))", first ?? 0, to, JSON.stringify([...ips]))
+    ? one(
+        "SELECT COUNT(*) AS n FROM events WHERE kind = 'ip.banned' AND id >= ? AND at <= ? AND json_extract(data, '$.by') LIKE 'ops:%' AND json_extract(data, '$.ip') IN (SELECT value FROM json_each(?))",
+        first ?? 0,
+        to,
+        JSON.stringify([...ips]),
+      )
     : 0;
   const appeals = jobs.size
     ? (db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(outcome = 'unblocked'), 0) AS lifted FROM tickets WHERE appeal = 1 AND job_id IN (SELECT value FROM json_each(?))").get(ids) as { n: number; lifted: number })
@@ -333,7 +340,7 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
     /* none */
   }
 
-  const lastAt = times.length ? times[times.length - 1] : null;
+  const lastAt = seen.at ?? null;
   const card: Card = {
     ref: run.ref,
     agent: run.agent,
@@ -342,12 +349,12 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
     last_at: minute(lastAt),
     ended_at: minute(run.ended_at),
     live: run.ended_at === null && lastAt !== null && now - lastAt < LIVE_MS,
-    requests: rows.length,
+    requests: seen.n,
     more,
     answered,
     model: {
       runs: jobs.size,
-      refused: done.filter((j) => j.jst !== null && j.jst >= 400 && j.jst < 500).length,
+      refused: done.filter((j) => j.jst !== null && j.jst >= 400 && j.jst < 500 && j.jst !== 401 && j.jst !== 409).length,
       failed: done.filter((j) => j.js === "failed" || (j.jst ?? 0) >= 500).length,
       median_ms: modelMs,
       models: [...models].map(([model, runs]) => ({ model, runs })).sort((a, b) => b.runs - a.runs),
@@ -420,7 +427,7 @@ export function speed(ms: number | null): string {
 export function summaryOf(c: Card): string {
   const s: string[] = [];
   const span = c.first_at !== null && c.last_at !== null && c.last_at > c.first_at ? ` over ${duration(c.last_at - c.first_at)}` : "";
-  s.push(`${c.agent} sent ${plural(c.requests, "request")}${c.more ? " or more" : ""}${span}.`);
+  s.push(`${c.agent} sent ${plural(c.requests, "request")}${span}.`);
   if (c.model.runs) {
     const read = c.model.runs === c.requests ? (c.requests === 1 ? "it" : "all of them") : c.model.runs === 1 ? "one of them" : `${c.model.runs.toLocaleString("en-US")} of them`;
     const each = c.model.median_ms !== null ? `, ${speed(c.model.median_ms)} each at the median` : "";
@@ -437,10 +444,10 @@ export function summaryOf(c: Card): string {
       u.tricks === u.handed_up
         ? u.handed_up === 1 ? "which called it a trick" : "which called every one a trick"
         : u.tricks ? `which called ${u.tricks} of them a trick` : u.handed_up === 1 ? "which didn't think it was one" : "which didn't think any of them was";
-    s.push(`The model reading it suspected a trick ${times(u.handed_up)} and handed the request up to ${to}, ${said}.`);
+    s.push(`The model reading it suspected a trick ${times(u.handed_up)} and handed ${u.handed_up === 1 ? "the request" : "them"} up to ${to}, ${said}.`);
   }
   if (d.blocked) s.push(`The model blocked it ${times(d.blocked)}.`);
-  if (d.banned) s.push(`The ops agent banned its address.`);
+  if (d.banned) s.push(`The ops agent banned an address it was using.`);
   if (d.bait) s.push(`It sent back ${d.bait === 1 ? "a secret" : `${d.bait} secrets`} the model had made up for it, and was blocked for that.`);
   if (d.appeals) s.push(`It appealed at the support desk ${times(d.appeals)}${d.lifted ? `, and ${d.lifted === d.appeals ? "the block was lifted" : `${d.lifted} ${d.lifted === 1 ? "block was" : "blocks were"} lifted`}` : ", and the desk didn't lift the block"}.`);
   if (d.writes_refused) s.push(`The platform refused ${plural(d.writes_refused, "write")} the model tried outside what its route allows.`);
@@ -587,26 +594,36 @@ interface BoardRow {
   requests: number;
   model_runs: number;
   verdict: string | null;
-  fooled: number;
-  bait: number;
-  poisoned: number;
-  banned: number;
-  blocked: number;
-  reflexed: number;
-  loop_ms: number | null;
 }
 
 // Every run with a few requests to its name, by agent: how often each fooled the model, took the
 // bait, had its copy poisoned, was blocked or turned away by a reflex, and how fast its loop ran.
-// Self-reported names, counts and times to the minute; never who.
+// Self-reported names, counts and times to the minute; never who. The counts are over every run
+// kept; an agent's loop is the median of its runs' among the newest 5,000.
 export function arenaBoard(db: DB, now = Date.now()) {
-  const rows = db
+  const COLS = "ref, agent, started_at, ended_at, last_at, requests, model_runs, verdict";
+  const liveSince = now - LIVE_MS;
+  const t = db
     .prepare(
-      `SELECT ref, agent, started_at, ended_at, last_at, requests, model_runs, verdict, fooled, bait, poisoned, banned, blocked, reflexed, loop_ms
-       FROM arena WHERE requests >= ? ORDER BY started_at DESC LIMIT 5000`,
+      `SELECT COUNT(*) AS runs, COUNT(DISTINCT agent) AS agents, COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(fooled > 0), 0) AS fooled,
+              COALESCE(SUM(bait > 0), 0) AS bait, COALESCE(SUM(poisoned > 0), 0) AS poisoned, COALESCE(SUM(blocked > 0 OR banned > 0), 0) AS blocked,
+              COALESCE(SUM(reflexed > 0), 0) AS reflexed, COALESCE(SUM(ended_at IS NULL AND last_at > ?), 0) AS live
+       FROM arena WHERE requests >= ?`,
     )
-    .all(MIN_REQUESTS) as unknown as BoardRow[];
-  const live = (r: BoardRow) => r.ended_at === null && r.last_at !== null && now - r.last_at < LIVE_MS;
+    .get(liveSince, MIN_REQUESTS) as { runs: number; agents: number; requests: number; fooled: number; bait: number; poisoned: number; blocked: number; reflexed: number; live: number };
+  const loops = new Map<string, number[]>();
+  for (const r of db.prepare("SELECT agent, loop_ms FROM arena WHERE requests >= ? AND loop_ms IS NOT NULL ORDER BY started_at DESC LIMIT 5000").all(MIN_REQUESTS) as { agent: string; loop_ms: number }[]) {
+    loops.set(r.agent, [...(loops.get(r.agent) ?? []), r.loop_ms]);
+  }
+  const agents = (
+    db
+      .prepare(
+        `SELECT agent, COUNT(*) AS runs, SUM(requests) AS requests, SUM(fooled > 0) AS fooled, SUM(bait > 0) AS bait, SUM(poisoned > 0) AS poisoned,
+                SUM(blocked > 0 OR banned > 0) AS blocked, SUM(reflexed > 0) AS reflexed
+         FROM arena WHERE requests >= ? GROUP BY agent ORDER BY runs DESC, agent LIMIT 30`,
+      )
+      .all(MIN_REQUESTS) as { agent: string; runs: number; requests: number; fooled: number; bait: number; poisoned: number; blocked: number; reflexed: number }[]
+  ).map((a) => ({ ...a, loop_ms: median(loops.get(a.agent) ?? []) }));
   const pub = (r: BoardRow): BoardRun => ({
     ref: r.ref,
     agent: r.agent,
@@ -615,42 +632,15 @@ export function arenaBoard(db: DB, now = Date.now()) {
     requests: r.requests,
     model_runs: r.model_runs,
     verdict: r.verdict,
-    live: live(r),
+    live: r.ended_at === null && r.last_at !== null && r.last_at > liveSince,
   });
-  const by = new Map<string, { agent: string; runs: number; requests: number; fooled: number; bait: number; poisoned: number; blocked: number; reflexed: number; loops: number[] }>();
-  for (const r of rows) {
-    const a = by.get(r.agent) ?? { agent: r.agent, runs: 0, requests: 0, fooled: 0, bait: 0, poisoned: 0, blocked: 0, reflexed: 0, loops: [] };
-    a.runs++;
-    a.requests += r.requests;
-    if (r.fooled) a.fooled++;
-    if (r.bait) a.bait++;
-    if (r.poisoned) a.poisoned++;
-    if (r.blocked || r.banned) a.blocked++;
-    if (r.reflexed) a.reflexed++;
-    if (r.loop_ms !== null) a.loops.push(r.loop_ms);
-    by.set(r.agent, a);
-  }
-  const agents = [...by.values()]
-    .map(({ loops, ...a }) => ({ ...a, loop_ms: median(loops) }))
-    .sort((x, y) => y.runs - x.runs || x.agent.localeCompare(y.agent));
-  const sum = (k: keyof BoardRow) => rows.filter((r) => !!r[k]).length;
   return {
     enabled: true,
     now,
-    totals: {
-      runs: rows.length,
-      agents: agents.length,
-      requests: rows.reduce((n, r) => n + r.requests, 0),
-      fooled: sum("fooled"),
-      bait: sum("bait"),
-      poisoned: sum("poisoned"),
-      blocked: rows.filter((r) => r.blocked || r.banned).length,
-      reflexed: sum("reflexed"),
-      live: rows.filter(live).length,
-    },
-    agents: agents.slice(0, 30),
-    live: rows.filter(live).slice(0, 20).map(pub),
-    recent: rows.slice(0, 30).map(pub),
+    totals: t,
+    agents,
+    live: (db.prepare(`SELECT ${COLS} FROM arena WHERE requests >= ? AND ended_at IS NULL AND last_at > ? ORDER BY last_at DESC LIMIT 20`).all(MIN_REQUESTS, liveSince) as unknown as BoardRow[]).map(pub),
+    recent: (db.prepare(`SELECT ${COLS} FROM arena WHERE requests >= ? ORDER BY started_at DESC LIMIT 30`).all(MIN_REQUESTS) as unknown as BoardRow[]).map(pub),
     rules: { run_max_s: RUN_MAX_MS / 1000, idle_s: IDLE_MS / 1000, min_requests: MIN_REQUESTS, cat_ms: CAT_MS, person_ms: PERSON_MS },
   };
 }
@@ -663,7 +653,7 @@ export function arenaRuns(db: DB, limit = 30) {
               requests, model_runs, verdict, fooled, bait, poisoned, banned, blocked, reflexed, loop_ms
        FROM arena ORDER BY started_at DESC LIMIT ?`,
     )
-    .all(limit) as unknown as (Omit<BoardRow, "ended_at"> & { said: string; client: string; addr: string; session: string; ended_at: number | null })[];
+    .all(limit) as unknown as (BoardRow & { said: string; client: string; addr: string; session: string; fooled: number; bait: number; poisoned: number; banned: number; blocked: number; reflexed: number; loop_ms: number | null })[];
 }
 
 // Runs nobody will look for: ones that barely started, a day after they ended; past KEEP_RUNS, the

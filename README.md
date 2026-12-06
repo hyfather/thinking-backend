@@ -411,7 +411,11 @@ checked on the mock engine, not yet against the real model or a real copier.
 
 The arena counts what reaches the backend with a run's session on it. An agent can leave the header
 off, or spread itself over several sessions, and what it does there isn't on its card; nor are
-nginx's own refusals (rate limits, bans, the scanner paths it answers itself on EC2). Agent names
+nginx's own refusals (rate limits, bans, the scanner paths it answers itself on EC2). A canary
+counts for the run whose own request was answered with the decoy it came from, so a decoy fetched
+without the session and sent back with it is on no card. A ban is on an address, and an address
+can be shared (a cloud agent's egress, an office): a card says the ops agent banned an address the
+run was using while it was on, whoever's doing it was. Agent names
 are self-reported and picked from a list, so nothing stops a run from claiming to be a product it
 isn't: the board is a game, not a benchmark. A card shows outcomes and never what was sent, so a win
 is the platform's word for it (a tripwire's catch), and a copy check counts only the trap streets

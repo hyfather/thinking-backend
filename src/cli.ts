@@ -1,6 +1,6 @@
 import { cacheInvalidateAll } from "./cache.ts";
 import { config, effectiveModels, loadApp } from "./config.ts";
-import { arenaBoard, arenaRuns, cardFor } from "./arena.ts";
+import { arenaBoard, arenaRuns, cardFor, getRun } from "./arena.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
 import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
@@ -629,8 +629,8 @@ switch (cmd) {
         out("no run with that ref (ia arena lists them)");
         process.exit(1);
       }
-      const run = arenaRuns(db, 20_000).find((r) => r.ref === args[0])!;
-      out({ started_by: { visitor: run.client, address: run.addr, session: run.session, said: run.said }, card });
+      const run = getRun(db, args[0])!;
+      out({ started_by: { visitor: run.client.slice(0, 8), address: run.addr.slice(0, 8), session: run.session.slice(0, 8), said: run.said }, card });
       break;
     }
     const n = Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 30));
