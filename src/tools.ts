@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ADMIN_TOOLS, type AdminRun } from "./admin.ts";
 import { type SealedMap, unsealParams, unsealRow } from "./auth.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
 import { MIN_PCT } from "./budget.ts";
@@ -36,6 +37,7 @@ export interface ToolContext {
   reflex?: ReflexRun; // a run on a route that allows reflexes (src/reflex.ts): what learn_reflex asked for, learned when it answers
   duress?: DuressRun; // a request run when the app can hand requests up (src/duress.ts): where to, and whether this run did
   trap?: TrapRun; // a run on a route with trap streets (src/traps.ts): what mark_copier asked for, applied when it answers
+  admin?: AdminRun; // the owner's request to change the models (src/admin.ts): what set_models staged, applied when it answers
 }
 
 export interface ToolDef {
@@ -562,7 +564,9 @@ const ipBansTool: ToolDef = {
   run: async (_a, c) => ({ bans: activeBans(c.db).map((b) => ({ ip: b.ip, until: new Date(b.until).toISOString(), reason: b.reason, by: b.by })) }),
 };
 
-export function toolsFor(kind: "http" | "ops", cfg: Config, app: AppConfig): ToolDef[] {
+export function toolsFor(kind: "http" | "ops" | "admin", cfg: Config, app: AppConfig): ToolDef[] {
+  // The owner's request to change the models (src/admin.ts): these two, and nothing else.
+  if (kind === "admin") return ADMIN_TOOLS;
   if (kind === "ops") {
     return [metricsTool, recentErrors, setKnobTool, raiseAlert, rollbackRelease, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
   }

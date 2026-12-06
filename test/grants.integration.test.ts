@@ -169,6 +169,7 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
       ["POST /api/quiz/answer", ["answers", "users"]],
       ["POST /api/register", ["users"]],
       ["POST /api/support", "nothing"],
+      ["POST /api/control/models", "nothing"],
       ["* /api/*", "nothing"],
     ]);
     assert.ok(g.refused_24h.writes >= 2 && g.refused_24h.flagged >= 1, JSON.stringify(g.refused_24h));

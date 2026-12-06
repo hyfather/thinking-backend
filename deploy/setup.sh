@@ -108,10 +108,11 @@ set_env() { # set_env KEY VALUE: replace or append
   if grep -qE "^#? ?$1=" "$ENV_FILE"; then sed -i "s#^\#\? \?$1=.*#$1=$2#" "$ENV_FILE"; else echo "$1=$2" >> "$ENV_FILE"; fi
 }
 [[ -n "${ANTHROPIC_API_KEY:-}" ]] && set_env ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY" && echo "ANTHROPIC_API_KEY saved"
+[[ -n "${AI_GATEWAY_API_KEY:-}" ]] && set_env AI_GATEWAY_API_KEY "$AI_GATEWAY_API_KEY" && echo "AI_GATEWAY_API_KEY saved"
 [[ $MOCK == 1 ]] && set_env IA_ENGINE mock && echo "IA_ENGINE=mock (no model calls)"
 
 if grep -qE '^IA_ENGINE=claude' "$ENV_FILE" \
-  && ! grep -qE '^(ANTHROPIC_API_KEY=.+|CLAUDE_CODE_USE_BEDROCK=1|CLAUDE_CODE_USE_VERTEX=1|ANTHROPIC_AUTH_TOKEN=.+)' "$ENV_FILE"; then
+  && ! grep -qE '^(ANTHROPIC_API_KEY=.+|AI_GATEWAY_API_KEY=.+|CLAUDE_CODE_USE_BEDROCK=1|CLAUDE_CODE_USE_VERTEX=1|ANTHROPIC_AUTH_TOKEN=.+)' "$ENV_FILE"; then
   NEED_CREDS=1
 fi
 

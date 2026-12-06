@@ -1,3 +1,4 @@
+import { applyPicks, changes, readPicks, slotViews, writePicks } from "./admin.ts";
 import { cacheInvalidateAll } from "./cache.ts";
 import { config, effectiveModels, loadApp } from "./config.ts";
 import { arenaBoard, arenaRuns, cardFor, getRun } from "./arena.ts";
@@ -126,9 +127,22 @@ switch (cmd) {
     break;
   }
 
-  case "models":
-    out(effectiveModels(loadApp(config.siteDir).app));
+  case "models": {
+    // ia models          what runs: site/models.json with the owner's picks from /admin on top
+    // ia models reset    drop the picks: every slot back on the release's model, no model involved
+    const base = loadApp(config.siteDir).app;
+    if (args[0] === "reset") {
+      writePicks(db, {}, { by: "operator", note: "reset from the command line" });
+      out("picks cleared: every slot runs the model site/models.json names (both processes pick this up within 2 s)");
+    } else if (args[0] !== undefined) {
+      out("usage: models | models reset");
+      process.exit(1);
+    } else {
+      const stored = readPicks(db);
+      out({ slots: slotViews(base, stored.picks, config).map(({ runs: _r, ...s }) => s), ...effectiveModels(applyPicks(base, stored.picks)), recent_changes: changes(db, 5).map(({ probes: _p, ...c }) => c) });
+    }
     break;
+  }
 
   case "knobs":
     out(getKnobs(db, knobDefaults(config)));

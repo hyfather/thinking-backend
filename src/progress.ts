@@ -100,6 +100,10 @@ function toolText(name: string, args: string, error: boolean): string {
         return ["triaged the ticket", "triage the ticket"];
       case "lift_restriction":
         return ["lifted a block", "lift a block"];
+      case "list_models":
+        return ["looked through the model catalog", "look through the model catalog"];
+      case "set_models":
+        return ["tried the new models and set them", "set the models"];
       case "propose_handler":
         return ["proposed code for this route", "propose code for this route"];
       default:
@@ -135,7 +139,7 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   const level = (job.level ?? "calm") as "calm" | "elevated" | "attack";
   const prior = parsePrior(job.handup);
   // The model the job runs on at its level (a handed-up job's level is the stronger model's).
-  const levelModel = job.kind === "http" ? levelSettings(o.app, route, level).model : o.app.ops_model;
+  const levelModel = job.kind === "http" && !route?.admin ? levelSettings(o.app, route, level).model : o.app.ops_model;
   // With the mock engine the model named is the one a real run would get, said as a stand-in.
   const name = (m: string) => (o.engine === "mock" ? `${modelLabel(m)} (mock)` : modelLabel(m));
 

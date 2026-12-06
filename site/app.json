@@ -38,6 +38,12 @@
       "support": true
     },
     {
+      "match": "POST /api/control/models",
+      "priority": 1,
+      "sync_wait_ms": 30000,
+      "admin": true
+    },
+    {
       "match": "* /api/*",
       "priority": 5,
       "decoys": true,

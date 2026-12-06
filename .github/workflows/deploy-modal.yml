@@ -5,6 +5,9 @@
 #   IA_ORIGIN_SECRET                     required: any long random string (openssl rand -hex 32).
 #                                        Vercel sends it with every request; you paste the same
 #                                        value into the Deploy to Vercel form.
+#   AI_GATEWAY_API_KEY                   optional: a Vercel AI Gateway key. With it /admin can put any model
+#                                        in the gateway's catalog at the core of the loop; it also
+#                                        stands in for ANTHROPIC_API_KEY when that is missing
 #   ANTHROPIC_API_KEY                    required: Claude reads every request that needs the model.
 #                                        Without it the deploy stops, unless you run it with
 #                                        "mock" ticked (a scripted stand-in answers instead)
@@ -43,6 +46,7 @@ jobs:
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           IA_ORIGIN_SECRET: ${{ secrets.IA_ORIGIN_SECRET }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           IA_ADMIN_TOKEN: ${{ secrets.IA_ADMIN_TOKEN }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
@@ -70,8 +74,8 @@ jobs:
           # deploy a script in its place. The mock engine runs only when asked for.
           if [ "$MOCK" = true ]; then
             flags="--mock"
-          elif [ -z "$ANTHROPIC_API_KEY" ]; then
-            echo "::error::Add the ANTHROPIC_API_KEY repository secret so Claude can answer requests, or run this again with \"mock\" ticked to deploy without the model"
+          elif [ -z "$ANTHROPIC_API_KEY$AI_GATEWAY_API_KEY" ]; then
+            echo "::error::Add the ANTHROPIC_API_KEY repository secret (or AI_GATEWAY_API_KEY, a Vercel AI Gateway key) so a model can answer requests, or run this again with \"mock\" ticked to deploy without the model"
             exit 1
           fi
           deploy/hosted.sh modal $flags
