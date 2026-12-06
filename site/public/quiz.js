@@ -334,9 +334,11 @@
       store.set("quiz.pending", null);
       // The panel stays under the answer: who judged it, where the time went, and (Inspect) every
       // model response and tool call of the run. An answer judged before has no run to show.
-      if (r.ran) qPanel.done({ ...r, verdict: "ok", text: `${qPanel.who(r.ran)} read your HTTP request, judged your answer and wrote this response` });
+      // Kept whenever a model judged it, whether or not the backend named the model.
+      const kept = !!r.ran || r.via === "agent" || r.via === "coalesced" || qPanel.stage !== "sent";
+      if (kept) qPanel.done({ ...r, verdict: "ok", text: `${qPanel.who(r.ran) ?? "A model"} read your HTTP request, judged your answer and wrote this response` });
       else qPanel.clear();
-      reveal(r.body, r.ran);
+      reveal(r.body, kept);
       return;
     }
     if (r.status === 0) {
@@ -366,7 +368,7 @@
   }
   let pendingRetry = null;
 
-  function reveal(res, ran) {
+  function reveal(res, kept) {
     for (const b of buttons()) {
       const i = Number(b.dataset.i);
       b.disabled = true;
@@ -386,8 +388,8 @@
     // Who judged it: the model that read this request. An answer judged before (a retry, a reload)
     // comes back from the database, and says so.
     // (A model's run says so in the panel above, which stays.)
-    $("ran-by").hidden = !!ran;
-    $("ran-by").replaceChildren(ran ? "" : el("span", "ran-by", "Judged earlier by a Claude agent; this is the result it recorded."));
+    $("ran-by").hidden = kept;
+    $("ran-by").replaceChildren(kept ? "" : el("span", "ran-by", "Judged earlier by a Claude agent; this is the result it recorded."));
     $("next").textContent = res.finished ? "See your results" : "Next question";
     $("reveal").hidden = false;
     setProgress(res.progress);

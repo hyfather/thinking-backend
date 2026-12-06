@@ -187,6 +187,7 @@
     const s = spans[i];
     const who = s.model ? prettyModel(s.model) : "The model";
     const share = s.k === "mark" ? "" : ` · ${pct(s.ms, total)}% of the run`;
+    if (s.label) return { head: `${s.label} · ${dur(s.ms)}${share}`, body: s.note ?? "" };
     if (s.k === "queue") {
       const after = spans.slice(0, i).some((x) => x.k === "mark" && /^handed up/.test(x.what));
       return { head: `In line · ${dur(s.ms)}${share}`, body: after ? "Handed up, the request waited for an agent running the stronger model to be free." : "Waiting for a free agent. Agents are started ahead of time, so this is usually short." };
@@ -277,6 +278,10 @@
     let tab = "timeline";
     let pinned = -1; // the span the inspector holds on, after a click
     let gen = 0; // bumped by sending/clear, so a late fetch for an earlier request is dropped
+    // The stages this page saw and when, for a backend that doesn't send its spans: the page's
+    // own timeline of the run (waiting, then a model at work) stands in for the backend's.
+    let seen = [];
+    let seenRaw = null, seenEngine = "claude";
     const refs = []; // drawn pieces whose position follows the clock: { el, s, mode }
     let axis = null, cursor = null, inspect = null;
 
@@ -304,7 +309,9 @@
         }),
       );
     };
+    let stepLog = []; // the steps as this page showed them, for a run the backend sent none for
     const addStep = (at, text, kind) => {
+      stepLog.push({ at_ms: at, text, stage: kind });
       const li = el("li", "rs-step rs-" + kind);
       li.append(el("span", "rs-at", at == null ? "" : secs(at)), el("span", "rs-text", text));
       steps.append(li);
@@ -369,7 +376,7 @@
           .filter((k) => (k === "save" ? sum[k] >= total * 0.01 : sum[k] > 0 || (k === "model" && d.spans.some((s) => s.k === "model"))))
           .map((k) => {
             const item = el("span", "rs-key rs-k-" + k);
-            item.append(el("i"), el("span", null, `${KIND[k].legend}${k === "calls" && calls ? ` (${calls})` : ""} `), el("b", null, dur(sum[k])), el("span", "rs-pct", ` ${pct(sum[k], total)}%`));
+            item.append(el("i"), el("span", null, `${d.client && k === "model" ? "With a model" : KIND[k].legend}${k === "calls" && calls ? ` (${calls})` : ""} `), el("b", null, dur(sum[k])), el("span", "rs-pct", ` ${pct(sum[k], total)}%`));
             return item;
           }),
       );
@@ -471,7 +478,7 @@
         li.dataset.i = String(i);
         const lab = el("button", "rs-rlabel");
         lab.type = "button";
-        const name = s.k === "model" ? modelRole(d.spans, i) : s.k === "calls" ? plural(s.calls.length, "tool call") : KIND[s.k].label;
+        const name = s.label ? s.label : s.k === "model" ? modelRole(d.spans, i) : s.k === "calls" ? plural(s.calls.length, "tool call") : KIND[s.k].label;
         const durEl = el("span", "rs-rdur", s.open ? "…" : dur(s.ms));
         lab.append(el("span", "rs-swatch"), el("span", "rs-rname", name), durEl);
         if (s.k === "model" && s.model && (d.spans.some((x) => x.model && x.model !== s.model))) lab.title = prettyModel(s.model);
@@ -544,6 +551,13 @@
       const total = totalOf(d);
       const p = el("p", "rs-contrast");
       const who = d.model ? prettyModel(d.model) : "A model";
+      if (d.client) {
+        p.append(
+          el("b", null, live && d === data ? "No code path is deciding this. " : "No code path decided this. "),
+          `${who} ${live && d === data ? "is reading" : "read"} your HTTP request and ${live && d === data ? "will write" : "wrote"} the response itself. This backend doesn't report the model's steps, so this timeline is what the page saw: ${dur(t.queue_ms)} waiting, ${dur(t.model_ms)} with a model.`,
+        );
+        return p;
+      }
       if (!t.responses && !t.calls) {
         p.textContent = `${who} ${live && d === data ? "is running" : "ran"} for this request. What it does on the way isn't shown for this run.`;
         return p;
@@ -667,6 +681,50 @@
       if (live) drawLegend();
     }
 
+    // The page's own timeline: a span per run of stages it saw, a model's while it read or worked.
+    function observed(end, open, modelRan) {
+      const KIND_OF = { sent: "queue", queued: "queue", retrying: "queue", handed_up: "queue", reading: "model", working: "model", saving: "model" };
+      const who = seenModel ?? "A model";
+      const spans = [];
+      for (const [i, x] of seen.entries()) {
+        const until = seen[i + 1]?.at ?? end;
+        // answered with no word in between: the model had it all along
+        const k = x.stage === "sent" && seen.length === 1 && modelRan ? "model" : (KIND_OF[x.stage] ?? "model");
+        const last = spans.at(-1);
+        if (last && last.k === k && last.stage === x.stage) {
+          last.ms = until - last.at;
+          continue;
+        }
+        const label =
+          k === "model"
+            ? x.stage === "sent"
+              ? "Model run"
+              : "Model at work"
+            : x.stage === "sent"
+              ? "Waiting for the first word"
+              : x.stage === "handed_up"
+                ? "Handed up, waiting"
+                : x.stage === "retrying"
+                  ? "Back in line"
+                  : "In line";
+        const note =
+          k === "model"
+            ? x.stage === "sent"
+              ? `${who} read your HTTP request and wrote the response within the backend's first reply. This backend doesn't report the model's steps.`
+              : `${who} had the request: reading it, calling tools and writing the response. This backend doesn't report those steps one by one, so this is what the page saw.`
+            : x.stage === "sent"
+              ? "The backend holds a request for up to a second before it says it is working on it; a model may already be reading it."
+              : x.stage === "handed_up"
+                ? "The first model suspected a trick and handed the request up; it waited for a stronger one."
+                : "Waiting for a free agent.";
+        spans.push({ k, at: x.at, ms: Math.max(0, until - x.at), stage: x.stage, label, note, client: true });
+      }
+      if (open && spans.length) spans.at(-1).open = true;
+      const time = { queue_ms: 0, model_ms: 0, save_ms: 0, tools_ms: 0, exec_ms: 0, responses: 0, calls: 0, refused: 0 };
+      for (const x of spans) x.k === "queue" ? (time.queue_ms += x.ms) : ((time.model_ms += x.ms), time.responses++);
+      return { client: true, spans, time, elapsed_ms: end, model: seenRaw, engine: seenEngine, steps: stepLog.filter((x) => x.stage !== "answer") };
+    }
+
     // ---- open and closed ----
     const setOpen = (open) => {
       root.classList.toggle("rs-open", open);
@@ -703,6 +761,9 @@
         modelless = false;
         reached = -1;
         seenModel = null;
+        seenRaw = null;
+        seen = [{ stage: "sent", at: 0 }];
+        stepLog = [];
         shown = 0;
         data = null;
         viewing = null;
@@ -726,6 +787,12 @@
       progress(p) {
         if (!p) return;
         if (p.model) seenModel = p.engine === "mock" ? `${prettyModel(p.model)} (mock)` : prettyModel(p.model);
+        if (p.model) (seenRaw = p.model), (seenEngine = p.engine ?? "claude");
+        if (t0 && p.stage && seen.at(-1)?.stage !== p.stage) {
+          seen.push({ stage: p.stage, at: Date.now() - t0 });
+          // a backend that sends no steps: each new stage is one, in its own words
+          if (!Array.isArray(p.spans) && !p.steps?.length && p.title) addStep(Date.now() - t0, p.title, "start");
+        }
         if (p.stage === "handed_up" || p.steps?.some((s) => s.stage === "handed_up")) handedUp = true;
         setStage(p.stage ?? "reading", p.title ?? "");
         root.classList.toggle("rs-up", handedUp);
@@ -735,6 +802,7 @@
         for (const s of list.slice(Math.min(shown, list.length))) addStep(s.at_ms, s.text, s.stage);
         shown = Math.max(shown, list.length);
         if (Array.isArray(p.spans)) take(p);
+        else if (t0 && (!data || data.client)) take(observed(Date.now() - t0, true, false));
       },
       // { status, ran, via, job, verdict: "ok" | "no" | "warn", text }
       done(r) {
@@ -744,7 +812,8 @@
         live = false;
         const verdict = r.verdict ?? (r.status >= 200 && r.status < 400 ? "ok" : "no");
         if (r.ran?.handedUp) handedUp = true;
-        modelless = !r.ran && reached <= 0;
+        const modelRan = !!r.ran || r.via === "agent" || r.via === "coalesced" || reached > 0;
+        modelless = !modelRan;
         root.className = "rs rs-settled rs-" + verdict + (handedUp || r.ran?.handedUp ? " rs-up" : "") + (modelless ? " rs-modelless" : "");
         setStage("done", r.text ?? "");
         const who = api.who(r.ran);
@@ -757,11 +826,13 @@
                 ? "The gateway turned it away: the site has spent its share of model time for now."
                 : r.via === "bff" || r.via === "cache" || r.via === "handler"
                   ? "Answered by the app's own code; no model was needed."
-                  : who
-                    ? `${who} wrote the response`
+                  : who || modelRan
+                    ? `${who ?? seenModel ?? "A model"} wrote the response`
                     : null;
         if (line) addStep(elapsedMs, line, "answer");
-        if (data) data = { ...data, elapsed_ms: elapsedMs ?? data.elapsed_ms, spans: (data.spans ?? []).map((s) => (s.open ? { ...s, open: false, ms: Math.max(0, (elapsedMs ?? 0) - s.at) } : s)) };
+        // A backend that sent no spans: the page's own timeline of the run, closed at the answer.
+        if (modelRan && elapsedMs != null && (!data || data.client)) data = { ...observed(elapsedMs, false, true), status: r.status || null, job: r.job ?? "page-" + t0, what: o.what ?? "", at: Date.now() };
+        else if (data) data = { ...data, elapsed_ms: elapsedMs ?? data.elapsed_ms, spans: (data.spans ?? []).map((s) => (s.open ? { ...s, open: false, ms: Math.max(0, (elapsedMs ?? 0) - s.at) } : s)) };
         clock.textContent = elapsedMs != null ? secs(elapsedMs) : "";
         const meta = el("span", "rs-meta", [r.status ? `HTTP ${r.status}` : null, r.ran?.ms != null ? `model run ${secs(r.ran.ms)}` : null, r.ran?.turns ? plural(r.ran.turns, "turn") : null].filter(Boolean).join(" · "));
         foot.replaceChildren(meta);
@@ -775,6 +846,7 @@
         }
         if (data?.spans?.length) take(data);
         if (o.open && data?.spans?.length) setOpen(true);
+        if (data?.client && data.spans.length) history.add({ ...data, title: title.textContent });
         // The whole run, now that it has answered: every span and step, its size and its cost.
         if (r.job && r.ran) {
           fetch(`/_ia/jobs/${r.job}/run`, { headers: { accept: "application/json", "x-ia-session": session() }, credentials: "same-origin" })
