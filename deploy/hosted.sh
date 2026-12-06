@@ -49,7 +49,7 @@ fi
 chmod 600 "$ENV_FILE"
 # Values already in your shell are taken over, so `ANTHROPIC_API_KEY=... deploy/hosted.sh`
 # works, and so does a CI job that has them as secrets (.github/workflows/deploy-modal.yml).
-for KEY in ANTHROPIC_API_KEY VERCEL_TOKEN VERCEL_PROJECT_ID VERCEL_ORG_ID IA_PUBLIC_HOST IA_ORIGIN_SECRET IA_CLIENT_SALT IA_ADMIN_TOKEN; do
+for KEY in ANTHROPIC_API_KEY AI_GATEWAY_API_KEY VERCEL_TOKEN VERCEL_PROJECT_ID VERCEL_ORG_ID IA_PUBLIC_HOST IA_ORIGIN_SECRET IA_CLIENT_SALT IA_ADMIN_TOKEN; do
   if [[ -z "$(get $KEY)" && -n "${!KEY:-}" ]]; then put "$KEY" "${!KEY}"; fi
 done
 [[ -n "$(get IA_ORIGIN_SECRET)" ]] || put IA_ORIGIN_SECRET "$(rand 32)"
@@ -57,7 +57,7 @@ done
 [[ -n "$(get IA_ADMIN_TOKEN)" ]] || put IA_ADMIN_TOKEN "$(rand 18)"
 [[ "$(get IA_ENGINE)" == mock ]] && MOCK=1
 
-if [[ $WHAT != vercel && $MOCK == 0 && -z "$(get ANTHROPIC_API_KEY)$(get CLAUDE_CODE_USE_BEDROCK)$(get CLAUDE_CODE_USE_VERTEX)$(get ANTHROPIC_AUTH_TOKEN)$(get CLAUDE_CODE_OAUTH_TOKEN)" ]]; then
+if [[ $WHAT != vercel && $MOCK == 0 && -z "$(get ANTHROPIC_API_KEY)$(get AI_GATEWAY_API_KEY)$(get CLAUDE_CODE_USE_BEDROCK)$(get CLAUDE_CODE_USE_VERTEX)$(get ANTHROPIC_AUTH_TOKEN)$(get CLAUDE_CODE_OAUTH_TOKEN)" ]]; then
   [[ -t 0 ]] || die "ANTHROPIC_API_KEY is not set: put it in deploy/.env.hosted, or run with --mock to try it without the model"
   printf 'Anthropic API key (console.anthropic.com; input is hidden; empty to deploy with --mock): '
   read -rs REPLY
@@ -231,6 +231,7 @@ else
   Site:      https://$HOST/
   How it runs: https://$HOST/info
   Dashboard: https://$HOST/_ia/dash?token=$(get IA_ADMIN_TOKEN)
+  Models:    https://$HOST/admin  (asks for the same token)
              (keep the token private; it is also in deploy/.env.hosted)
 EOT
 fi

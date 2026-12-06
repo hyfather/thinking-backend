@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
+import { adminContext, type AdminRun, applyPicks, picksVersion, type Picks, type ProbeResult, probeProfile, readPicks, slotViews, writePicks } from "./admin.ts";
+import { type Catalog, sharedCatalog } from "./aigateway.ts";
 import type { SealedMap } from "./auth.ts";
 import { expireBans } from "./bans.ts";
 import { budgetForOps, estimateUsd, readBudget, recordSpend } from "./budget.ts";
@@ -13,7 +15,7 @@ import type { Engine, Profile } from "./engine/types.ts";
 import { grantProblems, guardFor, recordRefusals, writesFor } from "./grants.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
-import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
+import { adminSystemPrompt, adminUserMessage, httpSystemPrompt, httpUserMessage, RESPONSE_SCHEMA, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
 import { claim, complete, enqueue, errorResponse, fail, handUpJob, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
@@ -61,7 +63,10 @@ export class Worker {
   private store: AppStore;
   private cfg: Config;
   private engine: Engine;
-  private app!: AppConfig;
+  private app!: AppConfig; // what runs: the release's settings with the owner's model picks on top (src/admin.ts)
+  private base!: AppConfig; // the release's own settings (site/models.json)
+  private picks: { version: number; picks: Picks } = { version: -1, picks: {} };
+  catalog: Catalog; // the Vercel AI Gateway's models (src/aigateway.ts)
   private instructions!: string;
   private profiles = new Map<string, Profile>();
   private running = new Map<string, { job: JobRow; abort: AbortController; done: Promise<void> }>();
@@ -88,6 +93,7 @@ export class Worker {
     this.store = store;
     this.cfg = cfg;
     this.engine = engine;
+    this.catalog = sharedCatalog(cfg);
     this.noteDisk();
     this.loadConfig();
   }
@@ -117,6 +123,8 @@ export class Worker {
       const live = liveRelease(this.db)?.release ?? this.diskRelease;
       const u = this.unloadable;
       if (live !== this.serving && (!u || u.id !== live || Date.now() - u.at > 60_000)) this.loadConfig();
+      // The owner picked other models (src/admin.ts, or `ia models reset` from another process).
+      else if (picksVersion(this.db) !== this.picks.version) this.repick();
     } catch (e) {
       log.error("release.follow_failed", { error: (e as Error).message });
     }
@@ -154,20 +162,33 @@ export class Worker {
     const tw = runnableTripwires(app, (t) => !!this.store.tableInfo(t), (sql) => this.store.compileCheck(sql));
     for (const problem of tw.problems) log.error("tripwire.problem", { problem });
     this.checks = tw.checks;
-    // Spares were started with the old instructions; let them go.
-    for (const p of this.profiles.values()) this.engine.setSpares(p, 0);
-    this.app = app;
+    this.base = app;
     this.instructions = instructions;
+    this.repick();
+    log.info("worker.app_loaded", { app: app.name, routes: app.routes.length, models: effectiveModels(this.app) });
+  }
+
+  // The settings that run: the release's, with the owner's model picks on top (src/admin.ts).
+  // Called when either changes. Spares were started on the old ones; let them go.
+  private repick(): void {
+    const stored = readPicks(this.db);
+    for (const p of this.profiles.values()) this.engine.setSpares(p, 0);
+    this.picks = stored;
+    this.app = applyPicks(this.base, stored.picks);
     this.profiles.clear();
     this.spared.clear();
-    log.info("worker.app_loaded", { app: app.name, routes: app.routes.length, models: effectiveModels(app) });
+    for (const s of slotViews(this.base, stored.picks, this.cfg)) if (s.problem) log.error("models.unreachable", { slot: s.slot, model: s.model, problem: s.problem });
   }
 
   // The settings a job runs with. A request's alert level (src/threat.ts) swaps in that
   // level's models from site/models.json; the ops agent keeps its own.
-  profileFor(kind: "http" | "ops", route: RouteConfig | null, level: Level = "calm"): Profile {
+  profileFor(kind: "http" | "ops" | "admin", route: RouteConfig | null, level: Level = "calm"): Profile {
     const m =
-      kind === "ops"
+      kind === "admin"
+        ? // The owner's request to change the models runs on the release's own ops model, never on
+          // a pick: a pick that turned out not to work can still be replaced (src/admin.ts).
+          { model: this.base.ops_model, effort: this.base.ops_effort, advisor_model: null, fallback_model: this.base.ops_fallback_model ?? null }
+        : kind === "ops"
         ? { model: this.app.ops_model, effort: this.app.ops_effort, advisor_model: this.app.ops_advisor_model ?? null, fallback_model: this.app.ops_fallback_model ?? null }
         : levelSettings(this.app, route, level);
     const { model, effort } = m;
@@ -175,8 +196,8 @@ export class Worker {
     const fallbackModel = m.fallback_model;
     // Process-level turn cap is app-wide; a route's lower max_turns is enforced
     // per run, so routes that differ only in turn limits share warm processes.
-    const maxTurns = kind === "ops" ? 12 : this.app.max_turns;
-    const systemPrompt = kind === "ops" ? opsSystemPrompt(this.app, this.store.schema()) : httpSystemPrompt(this.app, this.instructions, this.store.schema());
+    const maxTurns = kind === "ops" ? 12 : kind === "admin" ? 10 : this.app.max_turns;
+    const systemPrompt = kind === "admin" ? adminSystemPrompt(this.app) : kind === "ops" ? opsSystemPrompt(this.app, this.store.schema()) : httpSystemPrompt(this.app, this.instructions, this.store.schema());
     const hash = createHash("sha256").update(systemPrompt).digest("hex").slice(0, 8);
     const key = `${kind}:${model}:${effort}:${advisorModel ?? "-"}:${fallbackModel ?? "-"}:${maxTurns}:${hash}`;
     let p = this.profiles.get(key);
@@ -191,7 +212,7 @@ export class Worker {
         maxTurns,
         systemPrompt,
         tools: toolsFor(kind, this.cfg, this.app),
-        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app), trapsOn(this.app), duressOn(this.app)),
+        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : kind === "admin" ? (RESPONSE_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app), trapsOn(this.app), duressOn(this.app)),
       };
       this.profiles.set(key, p);
     }
@@ -355,14 +376,19 @@ export class Worker {
     let reflexRun: ReflexRun | undefined; // what learn_reflex asked for in this run (src/reflex.ts)
     let duress: DuressRun | undefined; // where this request could be handed up, and whether it was (src/duress.ts)
     let trapRun: TrapRun | undefined; // on a route with trap streets: whether this is one, and what mark_copier asked for (src/traps.ts)
+    let adminRun: AdminRun | undefined; // the owner's request to change the models (src/admin.ts): what set_models staged
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
-      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence; app_context?: unknown };
-      const { access: a, desk: d, app_context: appContext, ...request } = parsed;
+      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence; app_context?: unknown; admin?: boolean };
+      const { access: a, desk: d, app_context: appContext, admin: byOwner, ...request } = parsed;
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
+      // The owner's request to change the models (src/admin.ts). The gateway queued it only after
+      // checking their key, and marked it; a job on this route without the mark was queued by
+      // something else, and changes nothing.
+      if (route?.admin === true) return this.admin(job, req, byOwner === true, abort, timer, t0);
       // The platform picked this request for a trap street (the gateway did, from a secret the
       // model never sees): only then may the route's trap column be written (src/grants.ts).
       if (trapRoute(route)) trapRun = { copying: !!access?.copying, trap_street: access?.copying?.trap_street === true, item: itemOf(route, req) };
@@ -556,7 +582,7 @@ export class Worker {
         if (Date.now() - this.stats.auth_failed_at > 60_000) {
           log.error("model.auth_failed", {
             error: err.message,
-            fix: "Claude Code has no working credentials. Set ANTHROPIC_API_KEY in /etc/intelligent-app/env (or CLAUDE_CODE_USE_BEDROCK=1 + AWS_REGION with an instance role), then: sudo systemctl restart ia-worker",
+            fix: "Claude Code has no working credentials. Set ANTHROPIC_API_KEY in /etc/intelligent-app/env (or CLAUDE_CODE_USE_BEDROCK=1 + AWS_REGION with an instance role, or AI_GATEWAY_API_KEY for the Vercel AI Gateway), then: sudo systemctl restart ia-worker",
           });
         }
         this.stats.auth_failed_at = Date.now();
@@ -576,6 +602,92 @@ export class Worker {
       if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals, { flag: !deskRun });
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
       if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
+    }
+  }
+
+  // The owner's request to change which models run the loop (src/admin.ts). A model reads it, on
+  // the release's own ops model, with two tools: the catalog, and set_models, which tries each new
+  // model before it stages the change. The change is applied here, once the run has answered below
+  // 400: kept in the platform's database, and in force for the next job this worker claims.
+  private async admin(job: JobRow, req: NormalizedRequest, byOwner: boolean, abort: AbortController, timer: NodeJS.Timeout, t0: number): Promise<void> {
+    const trace = new Trace(this.db, job.id, job.trace);
+    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
+    const profile = this.profileFor("admin", null);
+    let stats: RunStats | null = null;
+    let started = false;
+    const stored = readPicks(this.db);
+    const run: AdminRun = { current: stored.picks, usd: 0, catalog: this.catalog, base: this.base, probe: async () => ({ model: "", ok: false, ms: 0, usd: 0 }) };
+    try {
+      if (!byOwner) throw new EngineError("an admin job the gateway didn't mark as the owner's", false);
+      const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx: this.store.txn(true), knobDefaults: knobDefaults(this.cfg), trace, traffic: null, admin: run };
+      run.probe = async (model) => {
+        const p = await this.probe(model, { ...ctx, trace: undefined, admin: undefined }, abort.signal);
+        run.usd += p.usd;
+        return p;
+      };
+      const list = this.catalog.on ? await this.catalog.list() : null;
+      const message = adminUserMessage(req, adminContext(this.base, stored, this.cfg, this.catalog, list));
+      const deadline = new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new EngineError("timed out", false)), { once: true }));
+      started = true;
+      const res = await Promise.race([this.engine.run(profile, message, ctx, abort.signal, { maxTurns: profile.maxTurns }), deadline]);
+      if (abort.signal.aborted) throw new EngineError("timed out", false);
+      stats = res.stats;
+      const response = sanitizeResponse(res.output);
+      response.cache = "none";
+      if (run.change && response.status < 400) {
+        const c = run.change;
+        writePicks(this.db, c.picks, { by: `admin:${job.id}`, job_id: job.id, note: c.note, probes: c.probes });
+        this.repick();
+        trace.add({ kind: "models", picks: Object.fromEntries(slotViews(this.base, c.picks, this.cfg).map((s) => [s.slot, s.model])), trials: c.probes.map((p) => ({ model: p.model, ok: p.ok, ms: p.ms })) });
+        log.warn("models.changed", { job: job.id, picks: c.picks, note: c.note });
+      }
+      trace.add({ kind: "result", status: response.status, turns: stats.turns, cost_usd: stats.cost_usd + run.usd, warm: stats.warm, model: stats.model });
+      complete(this.db, job.id, response, stats);
+      this.stats.completed++;
+      log.info("job.done", { job: job.id, route: job.route, status: response.status, ms: Date.now() - t0, turns: stats.turns, cost_usd: stats.cost_usd, changed: !!run.change && response.status < 400 });
+    } catch (e) {
+      const err = e as EngineError & { stats?: RunStats };
+      stats = err.stats ?? stats;
+      const timedOut = abort.signal.aborted;
+      this.stats.failed++;
+      trace.add({ kind: "error", message: timedOut ? "timed out" : (err.message ?? String(e)) });
+      // The owner is the one asking, so the answer says what went wrong.
+      const response = timedOut ? errorResponse(504, "This took too long. Nothing was changed.") : errorResponse(502, `The model that reads this request couldn't answer: ${String(err.message ?? e).slice(0, 200)}. Nothing was changed. \`ia models reset\` on the machine puts every slot back on the release's models.`);
+      fail(this.db, job.id, err.message ?? String(e), response, stats);
+      event(this.db, "error", "job.failed", { job: job.id, route: job.route, error: err.message });
+      log.error("job.failed", { job: job.id, route: job.route, error: err.message, ms: Date.now() - t0 });
+    } finally {
+      clearTimeout(timer);
+      if (started) this.charge(job, stats, { cut: abort.signal.aborted, flagged: false, level: "calm", model: profile.model, extra: run.usd });
+    }
+  }
+
+  // A model's trial before it may run the loop (src/admin.ts): one real run through the engine
+  // that has to call a tool and give back, as its structured answer, the code the tool returned.
+  private async probe(model: string, ctx: Parameters<Engine["run"]>[2], signal: AbortSignal): Promise<ProbeResult> {
+    const code = randomBytes(4).toString("hex");
+    const seen = { called: false };
+    const t0 = Date.now();
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, 60_000);
+    let usd = 0;
+    try {
+      const timeout = new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(new Error("no answer within 60 s")), { once: true }));
+      const res = await Promise.race([this.engine.run(probeProfile(model, code, seen), "Run the check now.", ctx, abort.signal, { maxTurns: 4 }), timeout]);
+      usd = Number.isFinite(res.stats.cost_usd) ? res.stats.cost_usd : 0;
+      const got = (res.output as { code?: unknown } | null)?.code;
+      if (!seen.called) return { model, ok: false, ms: Date.now() - t0, usd, error: "it answered without calling the tool it was given" };
+      if (got !== code) return { model, ok: false, ms: Date.now() - t0, usd, error: "it called the tool but didn't return the structured answer the loop needs" };
+      return { model, ok: true, ms: Date.now() - t0, usd };
+    } catch (e) {
+      const err = e as EngineError & { stats?: RunStats };
+      usd = err.stats && Number.isFinite(err.stats.cost_usd) ? err.stats.cost_usd : 0;
+      return { model, ok: false, ms: Date.now() - t0, usd, error: String(err.message ?? e).replace(/\s+/g, " ").slice(0, 240) };
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
     }
   }
 
@@ -668,10 +780,10 @@ export class Worker {
   // What one attempt cost. A run that ended without a bill but had got going (timed out,
   // stopped at its turn limit, crashed after the model answered) is charged the recent
   // average for its model, marked as a guess; one that never reached the model, nothing.
-  private charge(job: JobRow, stats: RunStats | null, o: { cut: boolean; flagged: boolean; level: Level; model: string }): void {
+  private charge(job: JobRow, stats: RunStats | null, o: { cut: boolean; flagged: boolean; level: Level; model: string; extra?: number }): void {
     try {
       const billed = stats && Number.isFinite(stats.cost_usd) ? stats.cost_usd : null;
-      const usd = billed ?? (o.cut ? estimateUsd(this.db, o.model) : 0);
+      const usd = (billed ?? (o.cut ? estimateUsd(this.db, o.model) : 0)) + (o.extra ?? 0); // extra: a new model's trial runs (src/admin.ts)
       recordSpend(this.db, {
         job_id: job.id,
         kind: job.kind,

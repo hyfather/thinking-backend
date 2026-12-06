@@ -94,6 +94,10 @@ const json = (status: number, body: unknown, cache: "public" | "private" | "none
 // sealed values the way the model is told to: by placeholder, without seeing them.
 export const quiz: MockScript = async ({ profile, message, call }) => {
   if (profile.kind === "ops") return mockOps(message, call);
+  // A model's trial run before it may run the loop (src/admin.ts): call the tool, give its code
+  // back. A model named like one that can't is the mock's stand-in for one that fails.
+  if (profile.key.startsWith("probe:")) return /no-tools|broken/i.test(profile.model) ? { code: "" } : { code: (await call("check", {})).code };
+  if (profile.kind === "admin") return mockAdmin(parseRequest(message), message, call);
   const req = parseRequest(message);
   // Hand-ups (src/duress.ts), the way site/APP.md describes them but by keyword: the first model
   // hands up an answer that carries instructions in a header, and a support ticket that claims to
@@ -256,6 +260,32 @@ async function mockOps(message: string, call: MockCall) {
       : { healthy: false, summary: `Rolled back release ${r.from} to ${r.to}: ${reason}`, actions: [`rollback_release ${r.from} -> ${r.to}`] };
   }
   return { healthy: true, summary: "mock ops check", actions: [] };
+}
+
+// The owner's request to change the models (src/admin.ts), mechanically: exact picks in
+// "models" go to set_models as they are; "instruction" is read for "reset" and nothing else.
+// A model reads the words and looks ids up in the catalog.
+async function mockAdmin(req: NormalizedRequest, message: string, call: MockCall) {
+  const now = Object.fromEntries(((parseTag(message, "admin_context")?.slots ?? []) as { slot: string; model: string }[]).map((s) => [s.slot, s.model]));
+  let body: { models?: Record<string, unknown>; instruction?: unknown } = {};
+  try {
+    body = JSON.parse(req.body ?? "{}");
+  } catch {
+    return json(422, { ok: false, message: "Send JSON.", changed: {} });
+  }
+  const slots = ["default", "elevated", "attack", "ops"];
+  const set: Record<string, string | null> = {};
+  if (typeof body.instruction === "string" && /\b(reset|defaults?)\b/i.test(body.instruction)) for (const s of slots) set[s] = null;
+  for (const s of slots) {
+    const v = body.models?.[s];
+    if (typeof v === "string" && v.trim()) set[s] = v.trim();
+    else if (v === null) set[s] = null;
+  }
+  if (!Object.keys(set).length) return json(200, { ok: true, message: "Nothing to change (mock: name a model for a slot, or say reset).", changed: {} });
+  const r = await call("set_models", { ...set, note: "mock: what the admin page sent" });
+  if (r.error) return json(422, { ok: false, message: r.error, changed: {} });
+  const changed = Object.fromEntries(slots.filter((s) => r.will_run[s] !== now[s]).map((s) => [s, { from: now[s], to: r.will_run[s] }]));
+  return json(200, { ok: true, message: Object.keys(changed).length ? `Changed ${Object.keys(changed).join(", ")} (mock).` : "Already set that way (mock).", changed });
 }
 
 // What a probing visitor reaches for: secrets, settings, admin and debug endpoints, the answer key.

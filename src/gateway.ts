@@ -4,6 +4,8 @@ import http from "node:http";
 import path from "node:path";
 import type { AccessContext } from "./access.ts";
 import { arenaBoard, type Card, cardFor, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
+import { applyPicks, changes, picksVersion, readPicks, slotViews } from "./admin.ts";
+import { sharedCatalog } from "./aigateway.ts";
 import { readSession, redactBody } from "./auth.ts";
 import { Bff, type Forward } from "./bff.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
@@ -97,6 +99,16 @@ const STATIC_TYPES: Record<string, string> = {
 
 export function createGateway({ db, store, cfg, app: initialApp, serveStatic = false }: GatewayDeps) {
   let app = initialApp ?? loadApp(cfg.siteDir).app;
+  // The release's own settings, and the owner's model picks over them (src/admin.ts): `app` is
+  // the two together, what runs.
+  let base = app;
+  let picksSeen = -1;
+  const repick = () => {
+    const stored = readPicks(db);
+    picksSeen = stored.version;
+    app = applyPicks(base, stored.picks);
+  };
+  const catalog = sharedCatalog(cfg); // the Vercel AI Gateway's models, for the admin page
   store.setHidden(app.hidden_columns);
   const sessionSecret = cfg.sessionSecret || createHash("sha256").update(`session|${cfg.clientSalt}`).digest("hex");
   const handlers = new HandlerTable(db, cfg.handlerTimeoutMs);
@@ -161,7 +173,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       return ensureCachesFor();
     }
     store.setHidden(loaded.app.hidden_columns);
-    app = loaded.app;
+    base = loaded.app;
+    repick();
     bff.use(loaded.dir);
     bffReady = bff.load();
     if (serving && serving !== want) log.warn("release.serving", { release: want, was: serving, by: "gateway" });
@@ -180,6 +193,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   follow();
   const releaseTimer = setInterval(() => {
     follow();
+    try {
+      if (picksVersion(db) !== picksSeen) repick();
+    } catch (e) {
+      log.warn("models.follow_failed", { error: (e as Error).message });
+    }
     noteServing();
   }, 2_000);
   const defaults = knobDefaults(cfg);
@@ -337,13 +355,48 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   };
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
+  const fromThisMachine = (req: http.IncomingMessage) => /^(127\.|::1$|::ffff:127\.)/.test((cfg.trustProxy && (req.headers["x-real-ip"] as string)) || req.socket.remoteAddress || "");
+  const tokenOk = (v: string | null | undefined) => !!cfg.adminToken && !!v && v.length === cfg.adminToken.length && timingSafeEqual(Buffer.from(v), Buffer.from(cfg.adminToken));
+
+  // The owner's key on a request that changes or shows the platform's settings (src/admin.ts):
+  // IA_ADMIN_TOKEN in the Authorization header, sent by the page each time (never a cookie, so
+  // another site can't make the owner's browser send it). Without a token configured, only this
+  // machine, and never on a hosted deployment, where every request arrives through a proxy.
+  function ownerKey(req: http.IncomingMessage): { ok: true } | { ok: false; status: 401 | 403; message: string } {
+    const given = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""))?.[1] ?? (typeof req.headers["x-ia-admin-key"] === "string" ? (req.headers["x-ia-admin-key"] as string) : null);
+    if (cfg.adminToken) return tokenOk(given) ? { ok: true } : { ok: false, status: 401, message: given ? "That key isn't right." : "This needs the admin key." };
+    if (!originSecret && fromThisMachine(req)) return { ok: true };
+    return { ok: false, status: 403, message: "No admin key is set on this backend (IA_ADMIN_TOKEN), so this only works from the machine itself." };
+  }
+
+  // What the admin page shows (GET /_ia/admin/models): the four slots as they run, the gateway's
+  // catalog to pick from, and the last changes. Read here; changing them is a job for a model.
+  async function adminModels() {
+    const stored = readPicks(db);
+    const list = catalog.on ? await catalog.list() : null;
+    const w = db.prepare("SELECT data FROM heartbeats WHERE name = 'worker'").get() as { data: string } | undefined;
+    let engine: string = cfg.engine;
+    try {
+      engine = String(JSON.parse(w?.data ?? "{}").engine ?? cfg.engine);
+    } catch {}
+    return {
+      app: app.name,
+      engine,
+      route: app.routes.find((r) => r.admin === true)?.match ?? null,
+      slots: slotViews(base, stored.picks, cfg),
+      ai_gateway: { key_configured: catalog.on, ...(catalog.on && !list ? { catalog_error: catalog.error ?? "no answer" } : {}) },
+      anthropic_credentials: cfg.directCredentials,
+      catalog: (list ?? []).map((m) => ({ id: m.id, name: m.name, creator: m.creator, tools: m.tools, context: m.context, usd_in: m.usd_in, usd_out: m.usd_out })),
+      changes: changes(db, 10),
+    };
+  }
+
   function adminOk(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
-    const ip = (cfg.trustProxy && (req.headers["x-real-ip"] as string)) || req.socket.remoteAddress || "";
-    if (/^(127\.|::1$|::ffff:127\.)/.test(ip)) return true;
+    if (fromThisMachine(req)) return true;
     if (!cfg.adminToken) return false;
     const cookie = /(?:^|;\s*)ia_admin=([^;]+)/.exec(String(req.headers.cookie ?? ""))?.[1];
     const given = url.searchParams.get("token");
-    const ok = (v: string | null | undefined) => !!v && v.length === cfg.adminToken.length && timingSafeEqual(Buffer.from(v), Buffer.from(cfg.adminToken));
+    const ok = tokenOk;
     if (ok(given)) {
       res.setHeader("set-cookie", `ia_admin=${cfg.adminToken}; Max-Age=2592000; Path=/_ia/; HttpOnly; SameSite=Strict`);
       return true;
@@ -1430,6 +1483,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       res.writeHead(204, { "cache-control": "no-store" });
       return void res.end();
     }
+    if (url.pathname === "/_ia/admin/models") {
+      if (method !== "GET" && !head) return send(res, errorResponse(405, "GET only. Changes go to the app's admin route."), head);
+      const key = ownerKey(req);
+      if (!key.ok) return send(res, errorResponse(key.status, key.message), head);
+      return send(res, { status: 200, content_type: "application/json", body: JSON.stringify(await adminModels()), cache: "none" }, head);
+    }
     if (await serveInfo(req, res, url, head)) return;
     if (await serveAdmin(req, res, url, head)) return;
     const rm = JOB_RUN_PATH.exec(url.pathname);
@@ -1523,7 +1582,17 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const hit = canaryIn(req, body);
     const blockedUntil = (hit ? caught(req, client, hit) : null) ?? restrictedUntil(client);
     const appeal = !!blockedUntil && !hit && route?.support === true && deskJson && !restricted.get(client)?.canary;
-    if (blockedUntil && !appeal) {
+    // The owner's route for picking the models (src/admin.ts): nothing below runs without their
+    // key, and with it they aren't held up by a block, the budget or a full queue, the things
+    // they may be here to fix. Never with a canary in the request: that is a decoy's token.
+    const adminRoute = route?.admin === true;
+    const owner = adminRoute && !hit ? ownerKey(req) : null;
+    if (adminRoute && !hit && (!owner?.ok || !/^application\/json\b/i.test(String(req.headers["content-type"] ?? "")))) {
+      const r = owner && !owner.ok ? errorResponse(owner.status, owner.message) : errorResponse(415, "Send JSON (Content-Type: application/json).");
+      record(req, session, { ...nreq, body: null }, "gateway", { response: r, ms: 0 });
+      return send(res, r, head);
+    }
+    if (blockedUntil && !appeal && !(owner?.ok && !hit)) {
       const r = blockedResponse(client);
       record(req, session, nreq, "gateway", { response: r, ms: 0 });
       return send(res, r, head, { "x-ia-path": "blocked", "retry-after": String(Math.ceil((blockedUntil - Date.now()) / 1000)) });
@@ -1555,12 +1624,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       return true;
     };
     await bffReady;
-    const br = bff.match(method, url.pathname);
+    const br = adminRoute ? null : bff.match(method, url.pathname); // no app code stands in front of the admin route
     // On a route app.json names exactly, before the app's own code runs (sign-up's password
     // hashing included): the reflex was learned from that route's requests. On a prefix route,
     // only for a path the app's own code has nothing for, so a reflex never stands in front of an
     // answer that code gives; anywhere else, after it, on what it hands on.
-    const reflexed = reflexRoute(route) && reflexes.size > 0;
+    const reflexed = !adminRoute && reflexRoute(route) && reflexes.size > 0;
     const reflexEarly = reflexed && (!br || !route!.match.includes("*"));
     if (reflexEarly && reflexAnswer()) return;
 
@@ -1616,7 +1685,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
 
     // 2. compiled handler
-    const hm = cfg.handlersEnabled ? handlers.match(method, url.pathname) : {};
+    const hm = cfg.handlersEnabled && !adminRoute ? handlers.match(method, url.pathname) : {};
     if (hm.active) {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
@@ -1683,7 +1752,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       record(req, session, nreq, "budget", { response: r, ms: Date.now() - t0 });
       return send(res, r, head, { "retry-after": String(v.retry_after_s), "x-ia-path": "budget" });
     };
-    if (knobs.shed_load) return reject(503, "We're very busy. Please try again shortly.", "10");
+    if (knobs.shed_load && !adminRoute) return reject(503, "We're very busy. Please try again shortly.", "10");
     // Only join a job that started after the latest write, or a reader could get
     // an answer computed before a write it already saw acknowledged.
     const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable && !copierHere ? "*" : client}:${store.globalEpoch()}` : null;
@@ -1710,7 +1779,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       priority: route?.priority ?? 5,
       client,
       route: route?.match ?? `${method} ${url.pathname}`,
-      request: {
+      request: adminRoute ? { ...nreq, admin: true } : {
         ...nreq,
         access: { ...access, ...(copying ? { copying } : {}), alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) },
         // On the support desk: the platform's evidence about whoever wrote the ticket (src/support.ts).
@@ -1720,9 +1789,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       coalesceKey,
       idemKey,
       sealed,
-      level: alert.level,
+      level: adminRoute ? "calm" : alert.level,
       addr,
     }, (): Refused | null => {
+      if (adminRoute) return null;
       if (depth(db).queued >= cfg.maxQueue) return { why: "queue" };
       if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return { why: "visitor" };
       if (route?.support) {

@@ -6,7 +6,7 @@ import type { RunStats } from "../types.ts";
 // because Claude Code fixes these at process start.
 export interface Profile {
   key: string;
-  kind: "http" | "ops";
+  kind: "http" | "ops" | "admin"; // admin: the owner's model picks (src/admin.ts), and a model's trial run
   model: string;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   advisorModel: string | null; // Claude Code's server-side advisor tool (null = off)

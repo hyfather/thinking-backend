@@ -10,6 +10,7 @@ import {
   tool,
   type WarmQuery,
 } from "@anthropic-ai/claude-agent-sdk";
+import { type Catalog, gatewayEnv, isClaude, priceUsage, routeModel, sharedCatalog } from "../aigateway.ts";
 import type { Config } from "../config.ts";
 import { log } from "../log.ts";
 import { runTool, type ToolContext } from "../tools.ts";
@@ -73,9 +74,12 @@ export class ClaudeEngine implements Engine {
   private sweeper: NodeJS.Timeout;
   private scratch: string;
   private env: Record<string, string>;
+  private gwEnv: Record<string, string>; // the same, pointed at the Vercel AI Gateway (src/aigateway.ts)
+  private catalog: Catalog;
 
-  constructor(cfg: Config) {
+  constructor(cfg: Config, catalog: Catalog = sharedCatalog(cfg)) {
     this.cfg = cfg;
+    this.catalog = catalog;
     this.scratch = path.join(cfg.dataDir, "scratch");
     mkdirSync(this.scratch, { recursive: true });
     this.env = Object.fromEntries(
@@ -84,6 +88,8 @@ export class ClaudeEngine implements Engine {
     this.env.CLAUDE_AGENT_SDK_CLIENT_APP = "intelligent-app/0.1";
     // No auto-updater, telemetry or other background traffic from each process.
     this.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ??= "1";
+    this.gwEnv = gatewayEnv(cfg, this.env);
+    this.catalog.warm(); // prices, for the first run on a gateway model
     this.sweeper = setInterval(() => this.recycle(), 60_000).unref();
   }
 
@@ -113,12 +119,21 @@ export class ClaudeEngine implements Engine {
         }),
       ),
     });
+    // Where this profile's model lives (src/aigateway.ts): Anthropic, or the Vercel AI Gateway.
+    // A process talks to one of them, so a fallback that lives on the other side is left out,
+    // and the advisor, a tool Anthropic runs for its own models, only goes with a Claude model
+    // reached directly.
+    const to = routeModel(this.cfg, profile.model);
+    const gateway = to.via === "gateway";
+    const fb = profile.fallbackModel ? routeModel(this.cfg, profile.fallbackModel) : null;
+    const fallback = fb && fb.via === to.via && fb.model !== to.model ? fb.model : null;
+    const advisor = profile.advisorModel && !gateway && isClaude(to.model) ? profile.advisorModel : null;
     return {
-      model: profile.model,
+      model: to.model,
       effort: profile.effort,
-      ...(profile.fallbackModel ? { fallbackModel: profile.fallbackModel } : {}),
+      ...(fallback ? { fallbackModel: fallback } : {}),
       // Flag-level settings: apply even with settingSources: [] (no files are read).
-      ...(profile.advisorModel ? { settings: { advisorModel: profile.advisorModel } } : {}),
+      ...(advisor ? { settings: { advisorModel: advisor } } : {}),
       maxTurns: profile.maxTurns,
       maxBudgetUsd: this.cfg.maxBudgetUsdPerJob,
       systemPrompt: profile.systemPrompt,
@@ -131,7 +146,7 @@ export class ClaudeEngine implements Engine {
       persistSession: false,
       outputFormat: { type: "json_schema", schema: profile.schema },
       cwd: this.scratch,
-      env: this.env,
+      env: gateway ? this.gwEnv : this.env,
       abortController: holder.abort,
       pathToClaudeCodeExecutable: this.cfg.claudeExecutable,
       stderr: (d) => log.debug("claude.stderr", { profile: profile.key, line: d.trim().slice(0, 500) }),
@@ -266,6 +281,21 @@ export class ClaudeEngine implements Engine {
         ]),
       ),
     };
+    // A run through the gateway is priced from the gateway's catalog: Claude Code only knows what
+    // Claude costs, and the thinking budget (src/budget.ts) counts dollars.
+    if (routeModel(this.cfg, profile.model).via === "gateway") {
+      let usd = 0;
+      let priced = Object.keys(result.modelUsage ?? {}).length > 0;
+      for (const [m, u] of Object.entries(result.modelUsage ?? {})) {
+        const c = priceUsage(this.catalog.get(m), { input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cache_read: u.cacheReadInputTokens ?? 0, cache_write: u.cacheCreationInputTokens ?? 0 });
+        if (c === null) priced = false;
+        else {
+          usd += c;
+          if (stats.model_usage[m]) stats.model_usage[m].cost_usd = c;
+        }
+      }
+      if (priced) stats.cost_usd = usd;
+    }
     if (result.subtype !== "success" || result.is_error || result.structured_output === undefined) {
       const detail = String((result.subtype === "success" ? result.result : (result as { errors?: string[] }).errors?.join("; ")) ?? "");
       const auth = result.is_error && AUTH_FAILURE.test(detail);

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Models · Too Online</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/info.css?v=21">
+<link rel="stylesheet" href="/status.css?v=3">
+<link rel="stylesheet" href="/admin.css?v=1">
+<script src="/status.js?v=3" defer></script>
+<script src="/admin.js?v=2" defer></script>
+</head>
+<body class="viz-root admin">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topnav">
+  <div class="wrap topnav-inner">
+    <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
+    <nav class="navlinks" aria-label="Site">
+      <a href="/">Play the quiz</a>
+      <a href="/info">How it works</a>
+      <a href="/admin" aria-current="page">Models</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section class="intro">
+    <p class="kicker">For the site's owner</p>
+    <h1>Which model runs the loop.</h1>
+    <p class="lede">Every request that needs judgement is read by a model. This page picks which one: for calm traffic, for each alert level, and for the operations agent. With a Vercel AI Gateway key on the backend it can be any model in the gateway's catalog that can call tools.</p>
+    <p class="lede">The change is a request like any other. A model reads it, looks the models up, tries each new one with a real run, and only then switches. So you can pick exact ids below, or say what you want in your own words.</p>
+  </section>
+
+  <section id="gate" class="ad-card">
+    <h2>Admin key</h2>
+    <form id="key-form" class="ad-row" autocomplete="off">
+      <label class="ad-field ad-grow">
+        <span class="label">The backend's IA_ADMIN_TOKEN</span>
+        <input id="key" type="password" autocomplete="off" spellcheck="false" required>
+      </label>
+      <button class="btn solid" type="submit">Open</button>
+    </form>
+    <p id="gate-note" class="ad-note">Kept in this tab only, and sent with each request from this page.</p>
+  </section>
+
+  <div id="panel" hidden>
+    <section class="ad-card">
+      <div class="ad-head">
+        <h2>Running now</h2>
+        <button id="lock" class="ad-link" type="button">Forget the key</button>
+      </div>
+      <p id="where" class="ad-note"></p>
+      <div class="ad-scroll">
+        <table class="ad-table">
+          <thead><tr><th>Slot</th><th>Model</th><th>Picked by</th><th>Reached through</th></tr></thead>
+          <tbody id="slots"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="ad-card">
+      <h2>Change it</h2>
+      <form id="change" autocomplete="off">
+        <div id="picks" class="ad-grid"></div>
+        <datalist id="catalog"></datalist>
+        <p id="catalog-note" class="ad-note"></p>
+        <label class="ad-field">
+          <span class="label">Or say it</span>
+          <textarea id="instruction" rows="2" maxlength="600" placeholder="Put calm traffic on the cheapest OpenAI model that can call tools. Leave the rest."></textarea>
+        </label>
+        <div class="ad-row">
+          <button id="send" class="btn solid" type="submit">Send to the model</button>
+          <button id="reset" class="btn" type="button">Back to the release's models</button>
+        </div>
+      </form>
+      <div id="status"></div>
+      <div id="answer" class="ad-answer" hidden></div>
+    </section>
+
+    <section class="ad-card">
+      <h2>Recent changes</h2>
+      <ol id="changes" class="ad-changes"></ol>
+    </section>
+  </div>
+</main>
+</body>
+</html>

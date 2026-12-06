@@ -55,6 +55,12 @@ scratch. When that model agrees it was a trick, the sender plays one rung up for
 tricks from two addresses put the whole site on alert: the switch to a stronger model, flipped by
 the models' judgement instead of a count. See [Duress](#duress).
 
+And the model at its core is a setting. With a Vercel AI Gateway key the loop can run on any model
+in the gateway's catalog that can call tools: the same instructions, tools and limits, another
+model reading the request. The owner picks on `/admin`, behind a key, and the pick is itself a
+request the loop handles: a model reads it, finds the model meant, tries it with a real run and
+only then switches. See [Other models](#other-models).
+
 There is a demo running at <http://34.218.254.65/>.
 
 The included app is a quiz, "Too Online": 56 illustrated multiple-choice questions, accounts,
@@ -148,7 +154,7 @@ gateway is the same code.
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
    │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
- ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases · trips · copiers · traps · arena
+ ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases · trips · copiers · traps · arena · model picks
    ▲
  worker  (src/worker.ts, one Node process + N Claude Code processes)
    │  claims jobs by priority, runs each on its alert level's model, pre-started agents,
@@ -156,6 +162,8 @@ gateway is the same code.
    │  each commit checked against the app's own tripwires: proof a model was fooled (src/tripwires.ts)
    │  an answer made up for a copier served only where the platform picked a trap street (src/traps.ts)
    │  a request the model hands up as a trick runs again on the strongest model (src/duress.ts)
+   │  each model reached at Anthropic or through the Vercel AI Gateway, as the owner picked on
+   │  /admin (src/admin.ts, src/aigateway.ts)
    │  runs the live release of site/, and records it on every job (src/releases.ts)
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
    │                   escalate · restrict_client · propose_handler · traffic_stats
@@ -335,6 +343,17 @@ handed-up request takes two runs, the second on a model that may have no warm pr
 the slowest kind of answer the site gives. Hand-ups have been checked on the mock engine, not yet
 against the real model.
 
+[Other models](#other-models) has been checked on the mock engine and against the gateway's live
+catalog, not yet with a gateway key against a real model. What isn't known until then: how well a
+model that isn't Claude follows instructions written with Claude in mind (`site/APP.md`, the
+platform's rules), whether every gateway model returns the structured answer Claude Code asks
+for, and what `effort` means to each. The trial run before a switch catches a model that can't
+call a tool or return the answer; it doesn't catch one that does both and judges badly. That is
+what [tripwires](#tripwires) and the scoreboard on `/challenge` are for, and they name the model.
+The owner's key is one shared secret (`IA_ADMIN_TOKEN`), the same one that opens the dashboard:
+there are no accounts or roles behind it. A slot holds a model, not an effort, advisor or
+fallback; those stay in `site/models.json`.
+
 The budget counts what Claude Code reports a run cost (`total_cost_usd`, from list
 prices), which can differ from the invoice. Its per-address allowance treats an office or a
 mobile carrier's shared address as one visitor. Its site caps turn an attacker with
@@ -451,7 +470,7 @@ directory could already change what the site runs (promoted handlers live there 
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena, what a pending request says it is doing). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena, what a pending request says it is doing, picking the models). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -495,7 +514,8 @@ operator command. It is safe to re-run.
 sudo ia status            # queue depth, latency, error rate, cost per hour, knobs
 sudo ia jobs 30           # recent jobs with model, turns, cost, duration, error
 sudo ia job <id>          # full request and response of one job
-sudo ia models            # model, effort, advisor and fallback per job kind and alert level
+sudo ia models            # model, effort, advisor and fallback per job kind and alert level, and what /admin picked
+sudo ia models reset      # drop the picks made on /admin: every slot back on site/models.json
 sudo ia budget            # the thinking budget: spend today and this hour, who is spending, who was turned away
 sudo ia alert             # the alert level, why, and the counts behind it
 sudo ia alert attack 30   # hold it at calm, elevated or attack for 30 min; `ia alert auto` ends that
@@ -803,6 +823,75 @@ shown.
 
 On Vercel, requests for paths outside `/api/` never reach the backend, so it only sees the
 scanner probes aimed at the API.
+
+## Other models
+
+The engine is Claude Code, and it stays: its tool loop, structured answers and limits are what
+the platform is built on. The model it calls is a setting. The
+[Vercel AI Gateway](https://vercel.com/docs/ai-gateway) speaks the Anthropic Messages API for
+every model in its catalog, so a Claude Code process pointed at it runs on GPT, Gemini, Grok,
+GLM or an open-weights model, with the app's instructions and tools unchanged
+(`src/aigateway.ts`).
+
+Set `AI_GATEWAY_API_KEY` on the backend (`/etc/intelligent-app/env`, or `deploy/.env.hosted`).
+Then a model id says which way it goes:
+
+| Id | Goes |
+|---|---|
+| `openai/gpt-5`, `google/gemini-3-flash`, `anthropic/claude-haiku-5.5` | through the gateway (its own ids, `creator/model`) |
+| `claude-haiku-5-5` | straight to Anthropic, Bedrock or Vertex when the backend has those credentials; with only the gateway's key, through the gateway as `anthropic/claude-haiku-5.5` |
+
+Each warm process talks to one of the two, so a site can run Claude directly when calm and a
+gateway model under attack, or the other way round. Gateway ids work in `site/models.json` too.
+Two things follow the route. The advisor is a tool Anthropic runs for its own models, so a
+profile that goes through the gateway has none. And Claude Code only knows what Claude costs,
+so a gateway run is priced from the gateway's catalog (tokens in, out and cached, at the
+catalog's rates): the [thinking budget](#thinking-budget) counts dollars, and a model that
+reported none would run without a cap.
+
+### Picking them: `/admin`
+
+`/admin` is a page for the site's owner. It asks for the admin key (`IA_ADMIN_TOKEN`, the one
+that opens the dashboard), keeps it in that tab, and shows four slots: calm, elevated, attack
+and the operations agent. Each runs either the model the release names in `site/models.json` or
+one the owner picked, and the page says which, what it costs and how it is reached.
+
+Changing a slot is a request like any other: `POST /api/control/models`, a route in
+`site/app.json` marked `"admin": true`. It goes in the queue and a model reads it. So the owner
+can type exact ids, or write "put calm traffic on the cheapest OpenAI model that can call
+tools, leave the rest", and the model works out which model is meant from the catalog
+(`list_models`), makes the change (`set_models`), and answers in words: what it changed, and
+what it would warn about, such as an attack model cheaper than the calm one. The picks are kept
+in the platform's database (`model_config` in `ia.sqlite`, every change in `model_changes`),
+over the release's settings; the gateway and the worker follow them within two seconds, and a
+rollback or a deploy leaves them in place.
+
+What the platform guarantees, whatever the model reading that request does (`src/admin.ts`):
+
+- Only a request with the owner's key is queued on the admin route. The gateway checks it
+  first, in the `Authorization` header (never a cookie, so another site can't make the owner's
+  browser send it), and the key never reaches a model. Without `IA_ADMIN_TOKEN` set, only the
+  machine itself may, and never on a hosted deployment.
+- That run has two tools, `list_models` and `set_models`, its own short instructions, and
+  nothing else: no database, no knobs, no visitors' data. The agents that read the internet's
+  requests never have either tool, so nothing a visitor writes can change the model.
+- It runs on the ops model `site/models.json` names, never on a pick. An owner who picked a
+  model that turns out not to cope can always pick another.
+- A new model is tried before it goes live: one real run through the engine, in which it must
+  call a tool and give back what the tool returned as a structured answer. Those are the two
+  things every request needs of a model, and one that can't do them is refused. So is an id the
+  catalog doesn't have, a model that can't call tools, and a gateway model on a backend with no
+  gateway key. If any pick in a request is refused, nothing changes.
+- Nothing changes unless the run answers below 400. The trial runs are charged to the thinking
+  budget with the run.
+- The owner isn't held up by what they may be there to fix: an admin request passes a block on
+  their browser, load shedding, a full queue and a spent budget. A decoy's fake admin token
+  tried on this route trips its canary like anywhere else. The route is not under
+  `/api/admin/`, which `robots.txt` lists as a place to stay out of and which only decoys answer.
+- `sudo ia models reset` puts every slot back on the release's models with no model involved.
+
+`GET /_ia/admin/models` (same key) is what the page reads: the slots, the catalog, the last ten
+changes. It is answered by the gateway; reading needs no judgement.
 
 ## Decoys
 
@@ -1750,6 +1839,9 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   login, answering, the leaderboard, the ops agent, IP bans and the traffic log.
 - A quiz answer takes about 5 s at the median (p90 about 7 s): three model round trips. The
   database tools take about 2 ms of that.
+- Other models through the Vercel AI Gateway, and `/admin`: checked on the mock engine (unit and
+  end-to-end tests, the page in a browser) and against the gateway's live catalog. Not yet run
+  with a gateway key against a real model.
 - Load, mock engine: `scripts/loadtest.ts` with 30 sessions (700 requests) completes with no
   errors and consistent counts.
 - `deploy/setup.sh` has not been re-run end to end since the IP-ban helper, DuckDB and the

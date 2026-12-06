@@ -61,6 +61,8 @@
 
   async function api(path, opts = {}, onProgress) {
     const headers = { accept: "application/json", "x-ia-session": session(), prefer: "wait=1" };
+    // Extra headers for the first request only (the admin page's key): polls never carry them.
+    Object.assign(headers, opts.headers ?? {});
     const init = { method: opts.method ?? "GET", headers };
     if (opts.body !== undefined) {
       init.body = JSON.stringify(opts.body);

@@ -41,6 +41,9 @@ export type TraceStep =
   // the site's owner only, and it hides the rest of the run from everyone else: a copier comparing
   // their runs must not be able to tell which answers to doubt.
   | { kind: "trap"; at: number; copier: boolean; trap_street: boolean; marked: boolean; planted: number; unmatched?: number; refused?: string; discarded?: number }
+  // The owner changed which models run the loop (src/admin.ts): what each slot runs now, and the
+  // trial run each new model passed first.
+  | { kind: "models"; at: number; picks: Record<string, string>; trials: { model: string; ok: boolean; ms: number }[] }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.
@@ -50,7 +53,7 @@ const MAX_STEPS = 120;
 // Past the cap only what says how a run ended is kept, and the steps that decide what anyone but
 // the owner may see of it (src/gateway.ts ownerView): a decoy, a copier's run, a reflex. A few per
 // run at most, so the cap still holds.
-const KEEP = new Set<TraceStep["kind"]>(["result", "commit", "error", "decoy", "trap", "desk", "reflex", "tripwire"]);
+const KEEP = new Set<TraceStep["kind"]>(["result", "commit", "error", "decoy", "trap", "desk", "reflex", "tripwire", "models"]);
 const PREVIEW = 400;
 
 export const preview = (v: unknown, n = PREVIEW): string => {

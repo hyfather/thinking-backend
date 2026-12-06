@@ -113,6 +113,13 @@ export const config = {
   trafficRetainDays: num("IA_TRAFFIC_RETAIN_DAYS", 30),
   maxBudgetUsdPerJob: num("IA_MAX_BUDGET_USD_PER_JOB", 0.5),
   claudeExecutable: env.IA_CLAUDE_EXECUTABLE || undefined,
+  // Vercel AI Gateway (src/aigateway.ts): with a key, a model named "creator/model" in
+  // site/models.json or picked on /admin runs through it, whoever makes it.
+  aiGatewayKey: env.AI_GATEWAY_API_KEY || "",
+  aiGatewayUrl: str("IA_AI_GATEWAY_URL", "https://ai-gateway.vercel.sh").replace(/\/+$/, ""),
+  aiGatewayClaudeUrl: str("IA_AI_GATEWAY_CLAUDE_URL", `${str("IA_AI_GATEWAY_URL", "https://ai-gateway.vercel.sh").replace(/\/+$/, "")}/claude-code`),
+  // Credentials that reach Claude without the gateway: plain Claude ids then go straight there.
+  directCredentials: !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.CLAUDE_CODE_OAUTH_TOKEN || env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX),
 
   // integrations
   supportWebhookUrl: env.IA_SUPPORT_WEBHOOK_URL || "",
@@ -147,6 +154,9 @@ export interface RouteConfig {
   // will come again as it is, the next one that matches is turned away without a model run
   // (src/reflex.ts). Off unless a route says true; never on the support desk.
   reflexes?: boolean;
+  // The owner's route for picking the models the loop runs on (src/admin.ts): only a request
+  // carrying IA_ADMIN_TOKEN gets as far as a model, and that model has two tools and no others.
+  admin?: boolean;
   // Trap streets (src/traps.ts): to a visitor the agent judged to be copying the app's content,
   // about one in `one_in` of the items this route reveals (`item` names it in the request) is
   // made up, and `column` keeps what was shown instead. Off unless a route says.
@@ -289,6 +299,10 @@ export function validateApp(app: AppConfig): string[] {
       if (r.reflexes !== undefined && typeof r.reflexes !== "boolean") p.push(`routes[${i}].reflexes: true or false`);
       // The desk is where a blocked visitor is heard, and where a reflex's mistakes get corrected.
       if (r.support === true && r.reflexes === true) p.push(`routes[${i}]: a support route can't have reflexes: it is where their mistakes get heard`);
+      if (r.admin !== undefined && typeof r.admin !== "boolean") p.push(`routes[${i}].admin: true or false`);
+      if (r.admin === true && !/^(POST|PUT) \/[^*\s]*$/.test(r.match ?? "")) p.push(`routes[${i}].admin: only on one exact POST or PUT path, like "POST /api/control/models"`);
+      if (r.admin === true && (r.support || r.decoys || r.reflexes || r.traps || r.writes !== undefined || r.shared || r.model !== undefined))
+        p.push(`routes[${i}]: an admin route takes none of support, decoys, reflexes, traps, writes, shared or model: it changes the platform's settings, never the app's data`);
       checkWrites(r.writes, `routes[${i}].writes`, p);
       // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
       if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);
@@ -502,8 +516,9 @@ export function effectiveModels(app: AppConfig) {
         return [l, { ...row(m.model, m.effort, m.advisor_model, m.fallback_model), ...(l !== "calm" && app.levels?.[l]?.ops_every_s ? { ops_every_s: app.levels[l]!.ops_every_s } : {}) }];
       }),
     ) as Record<(typeof LEVELS)[number], ReturnType<typeof row> & { ops_every_s?: number }>,
+    // (an admin route isn't among them: it runs on the release's ops model, src/admin.ts)
     routes: Object.fromEntries(
-      app.routes.map((r) => [
+      app.routes.filter((r) => !r.admin).map((r) => [
         r.match,
         row(
           r.model ?? app.model,
