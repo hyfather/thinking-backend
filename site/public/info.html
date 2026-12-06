@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=17">
+<link rel="stylesheet" href="/info.css?v=18">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=17" defer></script>
+<script src="/info.js?v=19" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -30,7 +30,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. Inside those bounds the model is still the judge, so the platform checks what it wrote against what the quiz knows to be true: a false result in someone's favour trips a wire, raises the alert level and goes up on <a href="/challenge">a public scoreboard</a>. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, learns from every attack it turns down (the next one like it is refused in a fraction of a millisecond, without a model run), reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. Inside those bounds the model is still the judge, so the platform checks what it wrote against what the quiz knows to be true: a false result in someone's favour trips a wire, raises the alert level and goes up on <a href="/challenge">a public scoreboard</a>. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -64,6 +64,24 @@ deploy/hosted.sh</code></pre>
       </figure>
     </div>
     <p class="note">The level is a reflex, not a judge: these counts only decide how much model each request gets, and the model reading it still decides what it may do. It goes up the moment a line crosses its mark and comes down one step per 5 quiet minutes. A visitor whose own traffic looks wrong gets one level more than everyone else.</p>
+  </section>
+
+  <section class="reflexes" id="reflexes" aria-labelledby="reflexes-h" hidden>
+    <div class="sec-h"><h2 class="label" id="reflexes-h">Reflexes</h2><span class="sub">the last 24 hours</span></div>
+    <p class="reflex-lede">Code learns nothing from being attacked. This backend does. When the model turns a request down as an attack that will come again unchanged, it teaches the gateway a reflex: the narrowest part of that request, and the refusal to give. The next one is turned away in a fraction of a millisecond, with no model run, and whoever sent it is watched more closely. The slow loop trains the fast one, the way a cat's reflexes outrun its thinking.</p>
+    <dl class="stats" id="reflex-stats"></dl>
+    <div class="pair">
+      <figure>
+        <figcaption><span class="cap">Reaction time</span><span class="sub">from stimulus to response, log scale</span></figcaption>
+        <ol class="react" id="reflex-react" aria-label="How long each takes to react"></ol>
+        <p class="react-note" id="reflex-react-note"></p>
+      </figure>
+      <figure>
+        <figcaption><span class="cap">Live reflexes</span><span class="sub">what each looks at, never what it matches</span></figcaption>
+        <ol class="ops" id="reflex-log"></ol>
+      </figure>
+    </div>
+    <p class="note" id="reflex-note"></p>
   </section>
 
   <section class="blast" id="blast" aria-labelledby="blast-h" hidden>

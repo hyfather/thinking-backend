@@ -34,6 +34,7 @@ interface ClientRec {
   ua: string;
   first: number;
   ev: Ev[];
+  rx?: number[]; // when a reflex turned one of their requests away (src/reflex.ts)
 }
 
 export interface AccessContext {
@@ -53,6 +54,9 @@ export interface AccessContext {
     top: [string, number][];
     probes: string[];
     traps?: string[]; // paths robots.txt asks visitors to stay out of (src/decoy.ts robotsTraps)
+    // requests a reflex turned away (src/reflex.ts): an attack the agent had already turned down,
+    // sent again. Not one from a browser's cross-site request, which another page could have made.
+    reflex_hits?: number;
   } | null; // null: no traffic seen from this visitor in the window
   same_ip: { other_clients: number; requests: number; last_min: number } | null;
   // decoyed: answered with a decoy (src/decoy.ts), not counted as ok. refused_writes (when
@@ -141,6 +145,20 @@ export class AccessTracker {
     }
   }
 
+  // A reflex (src/reflex.ts) turned one of this visitor's requests away: the gateway says so here,
+  // since the access log can't tell a reflex's 4xx from the agent's.
+  reflexHit(ip: string, ua: string, t = Date.now()): void {
+    if (!ip) return;
+    const id = this.clientId(ip, ua);
+    let c = this.clients.get(id);
+    if (c) this.clients.delete(id);
+    else c = { ip: this.ipKey(ip), ua: ua.slice(0, 160), first: t, ev: [] };
+    (c.rx ??= []).push(t);
+    if (c.rx.length > MAX_EVENTS) c.rx.splice(0, c.rx.length - MAX_EVENTS);
+    this.clients.set(id, c);
+    if (this.clients.size > MAX_CLIENTS) this.clients.delete(this.clients.keys().next().value!);
+  }
+
   // Site-wide counts over the last `windowMs`, for the alert level. Counted by address, not
   // by browser, so changing the user agent neither multiplies nor splits an attacker. Failed
   // logins count only from addresses with 3 or more (a guesser, not someone who mistyped)
@@ -169,7 +187,8 @@ export class AccessTracker {
     const cutoff = Date.now() - WINDOW_MS;
     for (const [id, c] of this.clients) {
       while (c.ev.length && c.ev[0].t < cutoff) c.ev.shift();
-      if (!c.ev.length) this.clients.delete(id);
+      while (c.rx?.length && c.rx[0] < cutoff) c.rx.shift();
+      if (!c.ev.length && !c.rx?.length) this.clients.delete(id);
     }
     for (const [k, p] of this.ips) {
       while (p.ev.length && p.ev[0] < cutoff) p.ev.shift();
@@ -231,6 +250,8 @@ export class AccessTracker {
         probes: [...probes],
         ...(traps.size ? { traps: [...traps] } : {}),
       };
+      const rx = (c.rx ?? []).filter((t) => t >= cutoff).length;
+      if (rx) summary.reflex_hits = rx;
       const p = this.ips.get(c.ip);
       if (p) {
         const pe = p.ev.filter((t) => t >= cutoff);

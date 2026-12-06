@@ -5,10 +5,11 @@ import { log } from "./log.ts";
 
 // Tripwires: the app's own checks on what the agent wrote.
 //
-// The essay behind this repo says code on the internet learns nothing back from being
-// attacked. A model in the request path can be talked into things; the blast radius
-// (src/grants.ts) bounds what that reaches, and inside those bounds only the model's judgement
-// stands between an attacker and a false result in their favour. Often the app knows what is
+// A reader under the essay behind this repo suggested tested code in the request path, with a
+// model next to it watching for attacks. This is the other way round: the model stays in the
+// path, and tested code watches it. A model in the request path can be talked into things; the
+// blast radius (src/grants.ts) bounds what that reaches, and inside those bounds only the
+// model's judgement stands between an attacker and a false result in their favour. Often the app knows what is
 // true: a quiz has its answer key, a ledger has to balance. An answer recorded as right when
 // the choice isn't the key's is a model that was fooled, or slipped, and the app can tell.
 //

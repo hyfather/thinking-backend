@@ -37,6 +37,9 @@ export const levelName = (l: Level): string => ({ calm: "Calm", elevated: "Eleva
 export const WINDOW_MS = 5 * 60_000; // signals are counted over this
 export const COOLDOWN_MS = 5 * 60_000; // quiet time before the level steps down one
 export const ASSESS_MS = 2_000;
+// Requests in the access window (15 min) that a reflex turned away (src/reflex.ts): from this
+// many on, a visitor is flagged. One can be bad luck; a second is someone sending it again.
+export const REFLEX_FLAG_HITS = 2;
 
 export interface Signals {
   probes: number; // requests for scanner paths: /.env, /wp-login.php, ../ and the like
@@ -326,6 +329,9 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // tickets the support desk filed as abuse: social engineering, instructions aimed at the agent (src/support.ts)
   const abusive = a.support?.abusive_1h ?? 0;
   if (abusive >= ABUSIVE_FLAG) f.push(`${abusive} support tickets the desk judged abusive in the last hour`);
+  // requests a reflex turned away: the same attack the agent had already turned down, sent again (src/reflex.ts)
+  const reflexed = c?.reflex_hits ?? 0;
+  if (reflexed >= REFLEX_FLAG_HITS) f.push(`sent ${reflexed} requests matching an attack the agent had already turned down`);
   // Not here: many browsers behind one address. That is an office, a campus or a mobile
   // carrier as often as a bot rotating user agents; the agent sees same_ip and can judge it.
   return f;

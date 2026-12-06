@@ -22,6 +22,9 @@ export type TraceStep =
   // A support desk ticket was recorded (src/support.ts): its category, what came of it, why a
   // lift the agent asked for was refused, and how many database writes were thrown away.
   | { kind: "desk"; at: number; category: string; outcome: string; lifted: boolean; why_not?: string; discarded?: number }
+  // The agent asked for a reflex (src/reflex.ts): learned (or an identical live one extended), or
+  // why not. Which part of the request and how, never the value.
+  | { kind: "reflex"; at: number; learned: boolean; where: string; op: string; minutes: number; id?: number; extended?: boolean; why_not?: string }
   // The app's own checks found rows this run committed false (src/tripwires.ts): which checks.
   // The write stands; the visitor sees this step on their own run, like everyone's on /challenge.
   | { kind: "tripwire"; at: number; tripped: { id: string; title: string }[] }

@@ -188,10 +188,10 @@ function jsonStrings(body: string): string | null {
 const SIMPLE_BODY = /^\s*(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i;
 
 // Everywhere a request could carry a value it was handed: the path, the query, every header
-// (Basic credentials decoded), the body (and the strings in it, if it is JSON or a form).
-// Except Referer and Origin: they carry a URL or a host that whoever linked to the page, or
-// framed it, chose. A visitor sent to /?q=<canary> has their own page's requests carry it
-// back in the Referer, and a site named after a canary is in the Origin of everything it sends.
+// (Basic credentials decoded), the body (and the strings in it, if it is JSON or a form). Not
+// Referer or Origin: a browser fills those in from the page it is on, so whoever made a link to
+// one of our pages with a canary in its URL would get everyone who opens it blocked, and the
+// page's own requests are same-origin, so being cross-site doesn't cover it.
 const NOT_THEIRS = new Set(["referer", "origin"]);
 export function requestParts(rawUrl: string, headers: IncomingHttpHeaders, body?: string | null): Part[] {
   const parts: Part[] = [];

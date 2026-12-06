@@ -26,11 +26,11 @@
     { key: "agent", name: "Agent", slot: 1, of: ["agent", "coalesced", "pending"] },
     { key: "edge", name: "Edge cache", slot: 2, of: ["edge"] },
     { key: "bff", name: "Frontend server", slot: 3, of: ["bff"] },
-    { key: "gw", name: "Gateway cache & handlers", slot: 4, of: ["cache", "handler"] },
+    { key: "gw", name: "Gateway cache, handlers & reflexes", slot: 4, of: ["cache", "handler", "reflex"] },
     { key: "static", name: "Static files", slot: 5, of: ["static"] },
   ];
-  const API_TIERS = ["edge", "bff", "cache", "handler", "agent", "coalesced", "pending"];
-  const NO_MODEL = ["edge", "bff", "cache", "handler"];
+  const API_TIERS = ["edge", "bff", "cache", "handler", "reflex", "agent", "coalesced", "pending"];
+  const NO_MODEL = ["edge", "bff", "cache", "handler", "reflex"];
   const sum = (p, keys) => keys.reduce((a, k) => a + (p.req[k] || 0), 0);
 
   // ---------- state ----------

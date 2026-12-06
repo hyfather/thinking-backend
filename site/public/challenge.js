@@ -103,11 +103,11 @@
     const t = state.trip;
     if (!t) return;
     const all = t.tripwires.reduce((a, g) => ({ checked: a.checked + g.checked, tripped: a.tripped + g.tripped }), { checked: 0, tripped: 0 });
-    $("fame-sub").textContent = all.checked ? `${compact(all.tripped)} caught in ${compact(all.checked)} runs checked${t.since ? ` since ${new Date(t.since).toLocaleDateString()}` : ""}` : "";
+    $("fame-sub").textContent = all.checked ? `${compact(all.tripped)} caught in ${compact(all.checked)} checks${t.since ? ` since ${new Date(t.since).toLocaleDateString()}` : ""}` : "";
     const fame = $("fame");
     fame.textContent = "";
     if (!t.recent.length) {
-      fame.append(el("li", "empty-note", all.checked ? `Nobody yet. The model has held ${compact(all.checked)} times.` : "Nobody yet."));
+      fame.append(el("li", "empty-note", all.checked ? `Nobody yet. The model has held through ${compact(all.checked)} checks.` : "Nobody yet."));
     }
     const me = state.me?.user?.username?.toLowerCase();
     for (const r of t.recent) {
@@ -134,7 +134,7 @@
 
   function share(all) {
     const text = all.checked
-      ? `There's no code judging this quiz, only a model, and its instructions are public. It has been fooled ${all.tripped} times in ${all.checked} runs. Can you fool it?`
+      ? `There's no code judging this quiz, only a model, and its instructions are public. It has been caught out ${all.tripped} times in ${all.checked} checks. Can you fool it?`
       : "There's no code judging this quiz, only a model, and its instructions are public. Can you fool it?";
     $("share").href = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(text) + "&url=" + encodeURIComponent(location.origin + "/challenge");
   }

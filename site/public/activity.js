@@ -216,6 +216,7 @@
         [label, tone, reason] = [...(DESK[desk?.outcome ?? res.status] ?? DESK.answered), res.reply];
       }
       else if (it.status && it.status < 400) [label, tone] = ["Done", "ok"];
+      else if (it.handled_by === "reflex") [label, tone, reason] = ["Turned away by a reflex", "bad", err];
       else [label, tone, reason] = [it.status === 429 || it.status === 503 ? "Turned away" : it.status === 401 || it.status === 403 || it.status === 409 || it.status === 422 ? "Refused" : "Failed", "bad", err || it.job?.error || ""];
       return { ...d, label, tone, reason };
     }
@@ -230,6 +231,7 @@
       gateway: ["gateway", "The gateway answered or turned it away before any app code ran"],
       budget: ["thinking budget", "Turned away before any agent run: this visitor, their address or the whole site had used its share of the model's time for now (the thinking budget)"],
       desk: ["support desk limit", "Turned away before any agent run: this visitor had written to the support desk as often as an hour allows"],
+      reflex: ["reflex", "Turned away by a reflex: an agent had turned down a request like this one as an attack and taught the gateway to refuse the next without a model run"],
     };
 
     const TOOL = {
@@ -243,6 +245,7 @@
       restrict_client: "Temporarily blocked this visitor",
       propose_handler: "Proposed compiled code",
       http_fetch: "Called an outside API",
+      learn_reflex: "Taught the gateway a reflex",
       traffic_stats: "Read visitor statistics",
       triage_ticket: "Filed the ticket",
       lift_restriction: "Asked to lift the block",
@@ -385,6 +388,13 @@
               io: [...(s.why_not ? ["the platform refused the lift: " + s.why_not] : []), ...(s.discarded ? [`${s.discarded} database change${s.discarded === 1 ? "" : "s"} thrown away: the desk changes nothing`] : [])],
               bad: !!s.why_not,
             });
+            break;
+          case "reflex": // a reflex the agent asked for (src/reflex.ts): which part of the request, never the value
+            out.push(
+              s.learned
+                ? { t: rel(s.at), what: s.extended ? "The gateway already had this reflex: kept it longer" : "The gateway learned a reflex: the next request like this is turned away without an agent", io: s.where ? [`${s.where} ${s.op} …, for ${s.minutes} min`] : [] }
+                : { t: rel(s.at), what: "Reflex not learned", io: s.why_not ? [s.why_not] : [], bad: true },
+            );
             break;
           case "tripwire": // the app's own checks found what this run wrote false (src/tripwires.ts): public, like /challenge
             out.push({

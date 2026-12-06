@@ -15,6 +15,7 @@ import { metrics } from "./metrics.ts";
 import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
 import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
+import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
 import { AppStore } from "./store.ts";
 import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
 import { fileEscalation, toolsFor } from "./tools.ts";
@@ -347,6 +348,7 @@ export class Worker {
     let access: { decoy_allowed?: boolean; alert?: { visitor?: string[] } } | undefined; // computed by the gateway when the request was queued
     let desk: DeskEvidence | undefined; // the same, on a support desk route (src/support.ts)
     let deskRun: DeskRun | undefined; // what the desk's tools asked for in this run
+    let reflexRun: ReflexRun | undefined; // what learn_reflex asked for in this run (src/reflex.ts)
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
@@ -366,6 +368,7 @@ export class Worker {
         desk = d;
         deskRun = {};
       }
+      if (reflexRoute(route)) reflexRun = {};
       const writes = writesFor(this.app, route);
       message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), appContext);
     } else {
@@ -374,12 +377,12 @@ export class Worker {
       try {
         trigger = String(JSON.parse(job.request).trigger ?? "schedule");
       } catch {}
-      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), deskOn(this.app) ? supportForOps(this.db) : undefined, releasesForOps(this.db));
+      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), deskOn(this.app) ? supportForOps(this.db) : undefined, releasesForOps(this.db), reflexesOn(this.app) ? (reflexesForOps(this.db, this.serving) ?? undefined) : undefined);
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
     trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun };
+    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -407,7 +410,10 @@ export class Worker {
       }
 
       let response = sanitizeResponse(res.output);
+      let decoyed = false;
+      let wrote = 0;
       if (wantsDecoy(res.output, response)) {
+        decoyed = true;
         // A decoy (src/decoy.ts). Whether it is served or replaced by a plain 404, nothing it
         // wrote is committed: a made-up answer never changes real data.
         const d = finishDecoy(this.db, response, { route, allowed: access?.decoy_allowed === true }, { client: job.client, job: job.id, route: job.route });
@@ -441,6 +447,15 @@ export class Worker {
         }
         if (writes.length) trace.add({ kind: "commit", writes });
         this.tripwires(job, tx.tripwires, trace, { model: profile.model, effort: profile.effort, level });
+        wrote = writes.length;
+      }
+      // A reflex the agent asked for (src/reflex.ts): learned now that the run has answered, if
+      // that answer is a plain refusal, so the gateway turns the next one away without a run.
+      if (reflexRun?.proposal) {
+        const p = reflexRun.proposal;
+        const r = learnReflex(this.db, p, { route: job.route, status: response.status, decoy: decoyed, wrote, client: job.client, addr: job.addr ?? "", job: job.id, release: job.release });
+        trace.add({ kind: "reflex", learned: r.learned, where: p.field, op: p.op, minutes: p.minutes, ...(r.learned ? { id: r.id, extended: r.extended } : { why_not: r.why }) });
+        if (!r.learned) log.info("reflex.not_learned", { job: job.id, route: job.route, why: r.why });
       }
       traceResult(response.status);
       // An answer for a visitor who could be given a decoy is theirs alone, even one the agent

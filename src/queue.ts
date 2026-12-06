@@ -208,6 +208,7 @@ export function prune(db: DB, olderThanMs: number): void {
   db.prepare("DELETE FROM cache WHERE expires_at < ?").run(Date.now());
   db.prepare("DELETE FROM canaries WHERE expires_at < ?").run(Date.now());
   db.prepare("DELETE FROM spend WHERE at < ?").run(cutoff);
+  db.prepare("DELETE FROM reflexes WHERE expires_at < ?").run(cutoff);
   // The scoreboard's trips outlive the jobs behind them (src/tripwires.ts): a year and a bit.
   db.prepare("DELETE FROM trips WHERE at < ?").run(Date.now() - 400 * 86_400_000);
 }
