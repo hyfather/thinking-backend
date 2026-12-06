@@ -77,8 +77,10 @@ What it does, in order:
 5. Sets `IA_ORIGIN_URL` and `IA_ORIGIN_SECRET` on the Vercel project, deploys `site/public`
    with the routes in `vercel.json`, and checks `/healthz` through Vercel.
 
-`deploy/hosted.sh modal` and `deploy/hosted.sh vercel` do one half. It has **not been run
-against real Vercel and Modal accounts yet** (see "What has been tested").
+`deploy/hosted.sh modal` and `deploy/hosted.sh vercel` do one half. The Modal half has been run
+on a real account (through the Deploy to Modal workflow); the Vercel half and the all-in-one
+run have **not been run against real accounts yet**. When Modal skips a deploy because the
+code is unchanged, the script restarts the container so changed settings still take effect.
 
 | File | What it is |
 |---|---|
@@ -90,7 +92,8 @@ against real Vercel and Modal accounts yet** (see "What has been tested").
 
 **With the two buttons** in the main README, no terminal needed:
 
-- *Deploy to Modal* is `../.github/workflows/deploy-modal.yml`, run by hand from a fork. It
+- *Deploy to Modal* is `../.github/workflows/deploy-modal.yml`, run by hand from a fork (or from
+  the repository itself, if it is already yours). It
   takes `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` and `IA_ORIGIN_SECRET` (and optionally
   `ANTHROPIC_API_KEY`, `IA_ADMIN_TOKEN`) as repository secrets, runs `deploy/hosted.sh modal`
   and writes the backend's URL to the run's summary. You choose `IA_ORIGIN_SECRET` yourself

@@ -71,30 +71,73 @@ a leaderboard.
 ### Vercel + Modal
 
 Nothing to look after: Vercel serves the frontend and is the CDN and the firewall, and one
-Modal container runs the gateway and the agents.
+Modal container runs the gateway and the agents. You need a GitHub account, a
+[Modal](https://modal.com) account, a [Vercel](https://vercel.com) account and an Anthropic
+API key. The Modal container is always on, so it uses Modal credits while it is deployed.
 
 [![Deploy to Modal](https://img.shields.io/badge/Deploy%20to-Modal-7FEE64?style=for-the-badge&logo=modal&logoColor=7FEE64&labelColor=black)](https://github.com/hyfather/thinking-backend/fork)
 &nbsp;
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend&project-name=thinking-backend&repository-name=thinking-backend&env=IA_ORIGIN_URL,IA_ORIGIN_SECRET&envDescription=Both%20come%20from%20the%20Deploy%20to%20Modal%20step&envLink=https%3A%2F%2Fgithub.com%2Fhyfather%2Fthinking-backend%23deploy-your-own)
 
-**1. Deploy to Modal.** Modal has no hosted deploy button, so this one is a GitHub Actions
-workflow that runs from your fork:
+Do the two halves in this order: Vercel needs the backend's URL, which exists only once Modal
+has deployed it.
 
-1. Fork the repository (the button takes you there) and enable Actions on the fork.
-2. Under Settings → Secrets and variables → Actions, add `MODAL_TOKEN_ID` and
-   `MODAL_TOKEN_SECRET` (from modal.com/settings → API Tokens) and `IA_ORIGIN_SECRET`, a
-   long random string of your own (`openssl rand -hex 32`), and `ANTHROPIC_API_KEY`: Claude
-   reads every request that needs the model. Without the key the deploy stops, unless you tick
-   **mock** when you run it (a scripted stand-in answers instead of the model).
-3. Actions → **Deploy to Modal** → Run workflow. Its summary shows the backend's URL.
+**1. Get a copy of the repository.** Fork it (the Deploy to Modal button opens the fork page)
+and enable Actions on the fork. GitHub won't fork a repository into the account that already
+owns it: if the copy is already yours, skip this step and work in it directly.
 
-**2. Deploy to Vercel.** Click the button and paste the two values it asks for:
-`IA_ORIGIN_URL` (the URL from step 1) and `IA_ORIGIN_SECRET` (the string you chose). The
-button makes a repository of its own for the frontend; to keep everything in the fork from
-step 1, import the fork at [vercel.com/new](https://vercel.com/new) instead and set the same
-two variables.
+**2. Add the repository secrets.** In your copy, under Settings → Secrets and variables →
+Actions:
 
-**Or both from a terminal:**
+| Secret | Value |
+|---|---|
+| `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` | A token from modal.com/settings → API Tokens. |
+| `IA_ORIGIN_SECRET` | A long random string of your own, at least 24 characters (`openssl rand -hex 32`). Keep a copy: Vercel needs the same value in step 4. |
+| `ANTHROPIC_API_KEY` | Claude reads every request that needs the model. Without it the deploy stops, unless you tick **mock** when you run it (a scripted stand-in answers instead of the model). |
+| `IA_ADMIN_TOKEN` | Optional. Opens `/_ia/dash?token=<this>` and `/admin`. |
+| `AI_GATEWAY_API_KEY` | Optional. A Vercel AI Gateway key, for [other models](#other-models). |
+
+**3. Deploy the backend.** Actions → **Deploy to Modal** → Run workflow, on `main`. The first
+run builds the image and takes a few minutes. The run's summary shows the backend's URL
+(`https://<workspace>--thinking-backend-backend.<region>.modal.direct`). Opening that URL
+yourself gets a refusal: the backend answers only requests that carry the origin secret.
+
+**4. Deploy the frontend.** Import your copy at [vercel.com/new](https://vercel.com/new) and
+set two environment variables, both for Production:
+
+| Variable | Value |
+|---|---|
+| `IA_ORIGIN_URL` | The URL from step 3, with no trailing slash. |
+| `IA_ORIGIN_SECRET` | The same string as the repository secret in step 2. |
+
+Vercel then builds the frontend from Git on every push. The Deploy with Vercel button asks
+for the same two values, but makes a repository of its own for the frontend instead of using
+your copy. Environment variables apply only to deployments made after they are set: if you
+add or change one later, redeploy (Deployments → the latest one → Redeploy).
+
+**5. Check it.** Open `https://<your-site>/healthz`. It should answer 200 with
+`"engine":"claude"`. `"engine":"mock"` means the scripted stand-in
+is answering, not the model. Then open the site and register: registering and answering a
+question are the requests that go to the model. Every response from the backend says how it
+was answered in its `x-ia-path` header (`agent` for a model run; `bff`, `cache`, `handler` or `reflex` for code), and the quiz
+page's Activity panel shows the same.
+
+**Later.** To ship new backend code, or after changing a repository secret (adding the
+Anthropic key to a mock deploy, say), run **Deploy to Modal** again. It replaces the running
+container, so new settings take effect; the databases are restored from the Modal Volume.
+The frontend redeploys by itself on every push.
+
+**When it doesn't work**
+
+| What you see | Cause |
+|---|---|
+| The site loads but says "The site is having trouble", and `/healthz` and `/api/me` answer Vercel's `404 NOT_FOUND` | `IA_ORIGIN_URL` isn't set for Production, or was set after the last deploy. Set it and redeploy. |
+| `/healthz` answers 403 | `IA_ORIGIN_SECRET` on Vercel differs from the repository secret. |
+| `/healthz` answers 502, or times out | The backend isn't running. Look at the app's logs on modal.com, or `modal app logs thinking-backend`. |
+| `/healthz` says `"engine":"mock"` | The last deploy ran with **mock** ticked. Add `ANTHROPIC_API_KEY` and run the workflow again without it. |
+| `/healthz` says `"model_auth_ok":false` | The model refused the key on a run in the last five minutes. Check `ANTHROPIC_API_KEY` and run the workflow again. |
+
+**Or both halves from a terminal:**
 
 ```bash
 git clone https://github.com/hyfather/thinking-backend
@@ -105,7 +148,9 @@ deploy/hosted.sh
 The script asks for an Anthropic API key, logs you in to Modal and Vercel if you aren't,
 creates the Vercel project, deploys both halves, checks that the site answers and prints its
 URL. `deploy/hosted.sh --mock` does the same without a key. Run it again to ship new code or
-changed settings. It needs the two CLIs (`pip install modal`, `npm i -g vercel`).
+changed settings. It needs the two CLIs (`pip install modal`, `npm i -g vercel`). Use one
+path or the other: the workflow starts from the repository secrets each time and does not
+read the `deploy/.env.hosted` the script keeps on your machine.
 
 ```
  Browser
@@ -467,7 +512,7 @@ directory could already change what the site runs (promoted handlers live there 
 | `src/dash/` | The operator dashboard and the chart kit `/info` shares with it. |
 | `site/` | The app: `APP.md` (the agent's instructions), `bff.js`, `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
 | `deploy/` | Everything that puts it somewhere: `hosted.sh` and `modal/` for Vercel + Modal; `setup.sh`, the nginx site, systemd units, the IP-ban helper and `env.example` for EC2. See [deploy/README.md](deploy/README.md). |
-| `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
+| `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from your copy of the repository, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
 | `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena, what a pending request says it is doing, picking the models). |
@@ -1898,10 +1943,13 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   session (an agent that drops the header has a thin card), and the budget's caps once the board is
   shared. The numbers (2 hours, 15 quiet minutes, 3 requests to be on the board, 6 runs an hour
   from a browser) are a first guess.
-- Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
-  backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
-  with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`
-  and the Deploy to Modal workflow's script against stand-ins for both CLIs. Expect to fix something small on the first real run.
+- Vercel + Modal: the path in [Deploy your own](#vercel--modal) (the Deploy to Modal workflow,
+  then a Vercel project imported from Git) has been run on real accounts, on the mock engine
+  and with an Anthropic key. Two things broke on the first run and are fixed: the Modal app
+  crashed at start, and a redeploy with only a changed secret left the old container running.
+  Not yet run for real: `deploy/hosted.sh vercel` and the all-in-one `deploy/hosted.sh`
+  (checked against stand-ins for both CLIs), and the optional Vercel API token (exact cache
+  purges, IP bans in the Vercel Firewall).
 
 ## Credits
 
