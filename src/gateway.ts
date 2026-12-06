@@ -19,6 +19,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { AppStore } from "./store.ts";
+import { APPEALS_PER_HOUR, deskEvidence, supportSummary, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
 import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
@@ -61,7 +62,7 @@ const MAX_PUBLIC_STREAMS = 300;
 const DASH_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 // Why a request that would add a job was turned away (checked as the job would be queued).
-type Refused = { why: "queue" } | { why: "visitor" } | { why: "budget"; v: Extract<Verdict, { ok: false }> };
+type Refused = { why: "queue" } | { why: "visitor" } | { why: "budget"; v: Extract<Verdict, { ok: false }> } | { why: "desk"; n: number; retry_after_s: number };
 
 export interface GatewayDeps {
   db: DB;
@@ -163,6 +164,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return u && u > Date.now() ? u : null;
   };
   const BLOCKED = "You've been temporarily blocked after unusual activity. Please try again later.";
+  // With a support desk (src/support.ts) the refusal says where to appeal: the one route a
+  // blocked visitor can still reach.
+  const blockedResponse = (): HttpResponse => {
+    const desk = app.routes.find((r) => r.support);
+    if (!desk) return errorResponse(403, BLOCKED);
+    return { status: 403, content_type: "application/json", body: JSON.stringify({ error: BLOCKED, appeal: desk.match }), cache: "none" };
+  };
   // Someone sent back a canary: block them and whoever the decoy went to, and record it
   // (tripCanary), once per canary and sender an hour; sending it again is the same event.
   // Until when they are blocked; null if the token turned out not to be live after all.
@@ -308,7 +316,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         cursor = Math.max(cursor, s.at);
         return;
       }
-      if (s.kind === "note" || s.kind === "decoy") return; // text the model wrote on the way: part of its response
+      if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk") return; // text the model wrote on the way, or bookkeeping: part of its response
       burst = null;
       if (s.kind === "attempt") {
         if (s.n > 1) spans.push({ k: "mark", at: s.at - t0, ms: 0, what: `attempt ${s.n}` }), (cursor = s.at);
@@ -602,6 +610,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return decoyMemo.v;
   }
 
+  // ---- /_ia/info/support: the support desk's tickets by category and what came of them. Counts, never who or what. ----
+  let supportMemo: { at: number; v: ReturnType<typeof supportSummary> } | null = null;
+  function supportInfo() {
+    if (!supportMemo || Date.now() - supportMemo.at > 2000) supportMemo = { at: Date.now(), v: supportSummary(db, app) };
+    return supportMemo.v;
+  }
+
   async function serveInfo(req: http.IncomingMessage, res: http.ServerResponse, url: URL, head: boolean): Promise<boolean> {
     const p = url.pathname;
     if (p in ASSET_FILES) {
@@ -634,6 +649,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/alert") json(alertInfo(), 2);
     else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
     else if (p === "/_ia/info/budget") json(budgetInfo(), 3);
+    else if (p === "/_ia/info/support") json(supportInfo(), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -1034,7 +1050,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (url.pathname.startsWith("/_ia/")) {
       const hit = canaryIn(req);
       const until = hit ? caught(req, clientId(req), hit) : null;
-      if (until) return send(res, errorResponse(403, BLOCKED), head, { "retry-after": String(Math.ceil((until - Date.now()) / 1000)) });
+      if (until) return send(res, blockedResponse(), head, { "retry-after": String(Math.ceil((until - Date.now()) / 1000)) });
     }
 
     // ---- platform endpoints ----
@@ -1157,11 +1173,14 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const t0 = Date.now();
 
     // Visitors the agent restricted are turned away before any work is done, and so is anyone
-    // who brings back a canary token from a decoy (src/decoy.ts): they took the bait.
+    // who brings back a canary token from a decoy (src/decoy.ts): they took the bait. The one
+    // door left open is the support desk (src/support.ts), a few times an hour: an appeal.
+    // Never for a request that carries a canary itself.
     const hit = canaryIn(req, body);
     const blockedUntil = (hit ? caught(req, client, hit) : null) ?? restrictedUntil(client);
-    if (blockedUntil) {
-      const r = errorResponse(403, BLOCKED);
+    const appeal = !!blockedUntil && !hit && route?.support === true;
+    if (blockedUntil && !appeal) {
+      const r = blockedResponse();
       record(req, session, nreq, "gateway", { response: r, ms: 0 });
       return send(res, r, head, { "x-ia-path": "blocked", "retry-after": String(Math.ceil((blockedUntil - Date.now()) / 1000)) });
     }
@@ -1246,6 +1265,22 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     };
     // Out of thinking budget (src/budget.ts): a plain explanation the frontend can show as is,
     // and when to come back. x-ia-path marks it as the app's answer, not a hiccup to retry.
+    // The support desk's per-visitor limit (src/support.ts): each ticket is a model run.
+    const refuseDesk = (no: Extract<Refused, { why: "desk" }>) => {
+      const r: HttpResponse = {
+        status: 429,
+        content_type: "application/json",
+        body: JSON.stringify({
+          error: appeal
+            ? `You've written to us ${no.n} times in the last hour while blocked. The block runs out on its own; you can write again later.`
+            : `You've written to us ${no.n} times in the last hour. Please wait a while before writing again.`,
+          desk: { retry_after_s: no.retry_after_s },
+        }),
+        cache: "none",
+      };
+      record(req, session, nreq, "desk", { response: r, ms: Date.now() - t0 });
+      return send(res, r, head, { "retry-after": String(no.retry_after_s), "x-ia-path": "desk" });
+    };
     const refuseBudget = (v: Extract<Verdict, { ok: false }>) => {
       const r: HttpResponse = { status: v.status, content_type: "application/json", body: JSON.stringify({ error: v.message, budget: { scope: v.scope, window: v.window, retry_after_s: v.retry_after_s } }), cache: "none" };
       record(req, session, nreq, "budget", { response: r, ms: Date.now() - t0 });
@@ -1263,7 +1298,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // level it runs at is the site's, one higher if this visitor's own traffic looks wrong
     // (and, while the thinking budget is low, the calm one for everyone else).
     // On a route that allows decoys, the agent is told whether this visitor may get one.
-    const access = obs.access.context(db, client, null);
+    const access = obs.access.context(db, client, null, { user: nreq.user?.id });
     const alert = forRequest(alerts.current, access, { focus: budget.tight });
     const addr = addrKey(cfg.clientSalt, realIp(req));
     // Backpressure and the thinking budget apply to work that would add a job, checked in the
@@ -1275,7 +1310,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       priority: route?.priority ?? 5,
       client,
       route: route?.match ?? `${method} ${url.pathname}`,
-      request: { ...nreq, access: { ...access, alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) } },
+      request: {
+        ...nreq,
+        access: { ...access, alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) },
+        // On the support desk: the platform's evidence about whoever wrote the ticket (src/support.ts).
+        ...(route?.support ? { desk: deskEvidence(db, client) } : {}),
+      },
       coalesceKey,
       idemKey,
       sealed,
@@ -1284,12 +1324,18 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }, (): Refused | null => {
       if (depth(db).queued >= cfg.maxQueue) return { why: "queue" };
       if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return { why: "visitor" };
+      if (route?.support) {
+        const since = Date.now() - 3_600_000;
+        const w = db.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS first FROM jobs WHERE client = ? AND route = ? AND kind = 'http' AND created_at > ?").get(client, route.match, since) as { n: number; first: number | null };
+        if (w.n >= (appeal ? APPEALS_PER_HOUR : TICKETS_PER_HOUR)) return { why: "desk", n: w.n, retry_after_s: Math.max(1, Math.ceil(((w.first ?? Date.now()) + 3_600_000 - Date.now()) / 1000)) };
+      }
       const v = budget.admit({ client, addr, flagged: alert.context.visitor.length > 0, level: alert.level });
       return v.ok ? null : { why: "budget", v };
     });
     if ("refused" in queued) {
       const no = queued.refused;
       if (no.why === "budget") return refuseBudget(no.v);
+      if (no.why === "desk") return refuseDesk(no);
       return no.why === "queue" ? reject(503, "We're very busy. Please try again shortly.", "5") : reject(429, "Too many requests in progress. Wait for one to finish.", "2");
     }
     const { id, reused } = queued;

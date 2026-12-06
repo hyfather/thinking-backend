@@ -14,6 +14,7 @@ import { metrics } from "./metrics.ts";
 import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
 import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
 import { AppStore } from "./store.ts";
+import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
 import { toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
@@ -273,11 +274,13 @@ export class Worker {
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
     let access: { decoy_allowed?: boolean; alert?: { visitor?: string[] } } | undefined; // computed by the gateway when the request was queued
+    let desk: DeskEvidence | undefined; // the same, on a support desk route (src/support.ts)
+    let deskRun: DeskRun | undefined; // what the desk's tools asked for in this run
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
-      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access };
-      const { access: a, ...request } = parsed;
+      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence };
+      const { access: a, desk: d, ...request } = parsed;
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
@@ -287,19 +290,23 @@ export class Worker {
       } catch {
         /* treated as none */
       }
-      message = httpUserMessage(req, access, sealed);
+      if (isDeskRoute(this.app, job.route)) {
+        desk = d;
+        deskRun = {};
+      }
+      message = httpUserMessage(req, access, sealed, desk);
     } else {
       profile = this.profileFor("ops", null);
       let trigger = "schedule";
       try {
         trigger = String(JSON.parse(job.request).trigger ?? "schedule");
       } catch {}
-      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db));
+      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), deskOn(this.app) ? supportForOps(this.db) : undefined);
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
     trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed };
+    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -346,6 +353,16 @@ export class Worker {
           return;
         }
         if (writes.length) trace.add({ kind: "commit", writes });
+        // A support desk ticket (src/support.ts): lift the block if the agent asked and may, and
+        // record the ticket, before the answer is published.
+        if (deskRun) {
+          try {
+            const t = finishTicket(this.db, { job_id: job.id, client: job.client, addr: job.addr, user_id: req?.user?.id ?? null, appeal: !!desk?.blocked, run: deskRun });
+            trace.add({ kind: "desk", category: deskRun.triage?.category ?? (desk?.blocked ? "appeal" : "other"), outcome: t.outcome, lifted: t.lifted, ...(t.why_not ? { why_not: t.why_not } : {}) });
+          } catch (e) {
+            log.warn("support.finish_failed", { job: job.id, error: (e as Error).message });
+          }
+        }
       }
       traceResult(response.status);
       // An answer for a visitor who could be given a decoy is theirs alone, even one the agent

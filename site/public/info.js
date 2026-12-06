@@ -6,7 +6,8 @@
 // (recent agent runs), /_ia/info/overview (models, safeguards, ops log, visitors) and
 // /_ia/info/alert (the alert level: where it is, why, what each level runs) and
 // /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back) and
-// /_ia/info/budget (what the site spends on models, against what its owner allows).
+// /_ia/info/budget (what the site spends on models, against what its owner allows) and
+// /_ia/info/support (the support desk's tickets by category, and appeals: counts only).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -20,6 +21,7 @@
     "GET /api/quiz": "Next question",
     "GET /api/leaderboard": "Leaderboard",
     "GET /api/me": "Session check",
+    "POST /api/support": "Support desk",
     "* /api/*": "Other",
     ops: "Ops check",
     "(no route)": "Retired routes",
@@ -52,6 +54,8 @@
     unban_ip: () => "lifted a ban",
     ip_bans: () => "read the ban list",
     traffic_stats: () => "read visitor statistics",
+    triage_ticket: () => "filed the ticket",
+    lift_restriction: () => "lifted a block",
   };
 
   // ---- tiers (fixed slot order: colour follows the entity) ----
@@ -70,7 +74,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { budget: null, decoys: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { budget: null, decoys: null, support: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -207,6 +211,49 @@
       log.append(li);
     }
     $("decoy-note").textContent = `Only a visitor the platform has flagged (scanner paths, guessed endpoints, requests the agent keeps turning down, a path robots.txt asks visitors to stay out of) can get a decoy, at most ${d.per_visitor_hour} an hour, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
+  }
+
+  // ---------------------------------------------------------------- the support desk
+  // Tickets the agent answered (src/support.ts), by how it filed them, and the appeals from
+  // visitors the site was turning away. Counts only: never who, never what they wrote.
+  const CATEGORY = {
+    appeal: "Appeals from blocked visitors",
+    bug: "Something broken",
+    slow: "Too slow",
+    dispute: "Disputed answers",
+    report: "Reports about a player",
+    account: "Accounts",
+    feedback: "Feedback",
+    abuse: "Attacks on the desk",
+    other: "Other",
+  };
+  function renderSupport() {
+    const d = state.support;
+    if (!d) return;
+    $("support").hidden = !d.enabled;
+    if (!d.enabled) return;
+    const t = d.last_24h;
+    const stats = $("support-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Tickets", compact(t.tickets), t.tickets ? (t.escalated ? `${compact(t.escalated)} handed to a person` : "all answered by the agent") : "none yet"),
+      stat("Appeals", compact(t.appeals), t.appeals ? `${compact(t.unblocked)} granted, ${compact(t.declined)} declined` : "nobody blocked has written"),
+      stat("Typical reply", d.reply_ms_p50 == null ? "–" : secs(d.reply_ms_p50), "median, queue included"),
+    );
+    const cats = $("support-cats");
+    cats.textContent = "";
+    const top = Math.max(1, ...Object.values(t.by_category));
+    for (const [k, n] of Object.entries(t.by_category)) {
+      const li = el("li", `c-${k}${n ? "" : " zero"}`);
+      const bar = el("span", "bar");
+      const fill = el("i");
+      fill.style.width = (n / top) * 100 + "%";
+      bar.append(fill);
+      li.append(el("span", "k", CATEGORY[k] ?? k), bar, el("span", "n", compact(n)));
+      cats.append(li);
+    }
+    const L = d.limits;
+    $("support-note").textContent = `Anyone may write ${L.tickets_per_hour} times an hour; a blocked visitor reaches the desk and nothing else, ${L.appeals_per_hour} times an hour. The agent can lift a block it judges a mistake, once a day per visitor, and never one for using a secret that wasn't theirs: that is proof, not a judgement. Reports about a player count once per address for ${L.report_window_d} days, and are only ever weighed against how that player actually plays. ${L.abusive_flag} tickets filed as abuse in an hour flag their sender like any other visitor whose traffic looks wrong.`;
   }
 
   // ---------------------------------------------------------------- the thinking budget
@@ -983,6 +1030,12 @@
       renderDecoys();
     } catch {}
   }
+  async function loadSupport() {
+    try {
+      state.support = await getJSON("/_ia/info/support");
+      renderSupport();
+    } catch {}
+  }
   async function loadOverview() {
     try {
       state.overview = await getJSON("/_ia/info/overview");
@@ -1022,7 +1075,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1039,11 +1092,12 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget(), loadSupport()));
 
   loadAlert();
   loadBudget();
   loadDecoys();
+  loadSupport();
   loadOverview();
   loadFeed();
   setRange(state.range);

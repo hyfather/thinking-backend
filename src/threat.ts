@@ -1,6 +1,7 @@
 import type { AccessContext } from "./access.ts";
 import { type DB, event, heartbeat } from "./db.ts";
 import { log } from "./log.ts";
+import { ABUSIVE_FLAG } from "./support.ts";
 
 // Alert levels: how much intelligence the site spends on a request right now.
 //
@@ -308,6 +309,9 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // from the job records, an hour back: a pause doesn't wipe the slate
   const rejected = (a.recent_agent_decisions ?? []).reduce((n, d) => n + d.rejected, 0);
   if (rejected >= 3) f.push(`${rejected} requests turned down by the agent in the last hour`);
+  // tickets the support desk filed as abuse: social engineering, instructions aimed at the agent (src/support.ts)
+  const abusive = a.support?.abusive_1h ?? 0;
+  if (abusive >= ABUSIVE_FLAG) f.push(`${abusive} support tickets the desk judged abusive in the last hour`);
   // Not here: many browsers behind one address. That is an office, a campus or a mobile
   // carrier as often as a bot rotating user agents; the agent sees same_ip and can judge it.
   return f;

@@ -72,6 +72,8 @@
         }
         if (fromApp || ![408, 425, 429, 500, 502, 503, 504].includes(res.status)) {
           if (init.method !== "GET") window.IA?.activity.soon();
+          // The backend is turning this browser away, and says where to appeal (site/public/desk.js).
+          if (res.status === 403 && typeof body?.appeal === "string") window.IA?.desk?.blocked(body);
           return { status: res.status, body: body ?? {} };
         }
       }
@@ -80,6 +82,7 @@
     }
     return { status: 0, body: {} };
   }
+  if (window.IA) window.IA.api = api; // the support desk dialog sends through the same protocol
 
   // ---------- views ----------
   let me = null; // { username } as the server last told us
@@ -108,7 +111,16 @@
     $("board").replaceChildren(
       ...players.map((p, i) => {
         const li = el("li", me && p.username === me.username ? "me" : "");
-        li.append(el("span", "rank", pad(i + 1)), el("span", "name", p.username), el("span", "state", p.finished ? "finished" : `${p.answered} of ${TOTAL}`), el("span", "pts", String(p.score)));
+        const name = el("span", "name", p.username);
+        // A player can report another to the support desk: counted, never acted on alone (site/APP.md).
+        if (me && p.username !== me.username && window.IA?.desk) {
+          const b = el("button", "report", "Report");
+          b.type = "button";
+          b.setAttribute("aria-label", `Report ${p.username} to support`);
+          b.addEventListener("click", () => window.IA.desk.open({ mode: "report", about: p.username }));
+          name.append(b);
+        }
+        li.append(el("span", "rank", pad(i + 1)), name, el("span", "state", p.finished ? "finished" : `${p.answered} of ${TOTAL}`), el("span", "pts", String(p.score)));
         return li;
       }),
     );
@@ -383,7 +395,7 @@
     if (me) return loadQuiz();
     setMode("register");
     show("v-auth");
-    if (r.status !== 200) notice("The site is having trouble. Reload in a moment.");
+    if (r.status !== 200 && !r.body?.appeal) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
     loadBoard();
   })();
 })();

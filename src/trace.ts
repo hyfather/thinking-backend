@@ -19,6 +19,9 @@ export type TraceStep =
   // The run answered with a decoy (src/decoy.ts): served with these canaries, or replaced by a
   // plain 404. Its writes, if any, were thrown away. Shown to the site's owner only.
   | { kind: "decoy"; at: number; served: boolean; canaries: string[]; discarded: number; why?: string }
+  // A support desk ticket was recorded (src/support.ts): its category, what came of it, and
+  // why a lift the agent asked for was refused.
+  | { kind: "desk"; at: number; category: string; outcome: string; lifted: boolean; why_not?: string }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.

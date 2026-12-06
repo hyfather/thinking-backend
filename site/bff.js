@@ -10,6 +10,7 @@
 const TOTAL = 56;
 const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
 const PASS_MIN = 8, PASS_MAX = 200;
+const MESSAGE_MAX = 1000; // a support ticket
 
 const isObject = (b) => !!b && typeof b === "object" && !Array.isArray(b);
 const progressOf = (u) => ({ answered: Number(u.answered), score: Number(u.score), total: TOTAL });
@@ -99,6 +100,19 @@ export default {
       progress: progressOf(u),
       answers: rows.map((r) => ({ id: Number(r.id), round: r.round, question: r.question, choices: JSON.parse(r.choices), answer: Number(r.answer), choice: Number(r.choice), correct: !!r.correct, explanation: r.explanation, source: r.source, image: r.image })),
     });
+  },
+
+  // ---- the support desk ----
+  // Anyone may write, logged in or not, and so may a visitor the platform is turning away: an
+  // appeal (the gateway lets them reach this route and nothing else). The agent answers it.
+  // `about` is the username a report is about, when the player used a leaderboard's Report.
+  "POST /api/support"({ body, bodyError, json, forward }) {
+    if (bodyError || !isObject(body) || typeof body.message !== "string") return json(400, { error: 'Send JSON like {"message": "..."}.' });
+    const message = body.message.trim();
+    if (message.length < 3) return json(422, { error: "Tell us a little more.", field: "message" });
+    if (message.length > MESSAGE_MAX) return json(422, { error: `Please keep it under ${MESSAGE_MAX} characters.`, field: "message" });
+    const about = typeof body.about === "string" && USERNAME.test(body.about) ? body.about : undefined;
+    return forward({ body: { message, ...(about ? { about } : {}) } });
   },
 
   // The same for everyone: served from the edge until a score changes.

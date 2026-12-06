@@ -216,12 +216,49 @@ switch (cmd) {
     break;
 
   case "restrictions":
+    // by: agent (restrict_client; the support desk may lift it on appeal) or canary (proof: only you can)
     table(
       db
-        .prepare("SELECT substr(client, 1, 12) AS client, datetime(until/1000,'unixepoch') AS until, reason, job_id FROM restrictions WHERE until > ? ORDER BY until DESC")
+        .prepare("SELECT substr(client, 1, 12) AS client, datetime(until/1000,'unixepoch') AS until, by, reason, job_id FROM restrictions WHERE until > ? ORDER BY until DESC")
         .all(Date.now()) as Record<string, unknown>[],
     );
     break;
+
+  case "tickets": {
+    // ia tickets [n]   the support desk (src/support.ts): what each visitor wrote, how the agent filed it, what came of it
+    const clip = (v: unknown, n: number) => (typeof v === "string" ? (v.length > n ? v.slice(0, n - 1) + "…" : v) : v ?? "");
+    const rows = db
+      .prepare(
+        `SELECT t.at, substr(t.job_id, 1, 12) AS job, substr(t.client, 1, 8) AS visitor, t.user_id, t.appeal, t.category, t.about_user, t.outcome, t.summary,
+                json_extract(j.request, '$.body') AS body, json_extract(j.response, '$.body') AS reply
+         FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id ORDER BY t.at DESC LIMIT ?`,
+      )
+      .all(Number(args[0] ?? 20)) as Record<string, unknown>[];
+    const said = (raw: unknown, key: string) => {
+      try {
+        return (JSON.parse(String(raw)) as Record<string, unknown>)[key];
+      } catch {
+        return raw;
+      }
+    };
+    table(
+      rows.map((r) => ({
+        at: new Date(Number(r.at)).toISOString(),
+        job: r.job,
+        visitor: r.visitor,
+        player: r.user_id ?? "",
+        appeal: r.appeal ? "yes" : "",
+        category: r.category,
+        about: r.about_user ?? "",
+        outcome: r.outcome,
+        wrote: clip(said(r.body, "message"), 60),
+        replied: clip(said(r.reply, "reply"), 60),
+        summary: clip(r.summary, 60),
+      })),
+    );
+    console.log("full text of one: ia job <job>");
+    break;
+  }
 
   case "decoys": {
     // ia decoys [n]   the latest decoys (src/decoy.ts): who got one, the canaries in it, which came back
@@ -315,6 +352,7 @@ switch (cmd) {
   migrate                  apply pending site/migrations now
   escalations              tickets the agent handed to humans
   restrictions             visitors the agent temporarily blocked
+  tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals
   decoys [n]               decoys served, their canary tokens, which ones came back
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing

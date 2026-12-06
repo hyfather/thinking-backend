@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS edge_routes (
 
 -- (Observability series live in obs.sqlite, src/observe.ts.)
 
--- Visitors the agent restricted (restrict_client tool); the gateway turns them away until then.
+-- Visitors the agent restricted (restrict_client tool) or who sent back a canary token
+-- (src/decoy.ts); the gateway turns them away until then, except to the support desk.
 CREATE TABLE IF NOT EXISTS restrictions (
   client     TEXT PRIMARY KEY,
   until      INTEGER NOT NULL,
@@ -199,6 +200,25 @@ CREATE TABLE IF NOT EXISTS spend (
 CREATE INDEX IF NOT EXISTS spend_at ON spend(at);
 CREATE INDEX IF NOT EXISTS spend_client ON spend(client, at);
 CREATE INDEX IF NOT EXISTS spend_addr ON spend(addr, at);
+
+-- Tickets to the support desk (src/support.ts), one row per ticket the agent answered. What
+-- the visitor wrote and what the desk replied stay on the job row; these are the parts the
+-- platform counts and hands on as context, and none of them is the visitor's text.
+CREATE TABLE IF NOT EXISTS tickets (
+  job_id     TEXT PRIMARY KEY,
+  at         INTEGER NOT NULL,
+  client     TEXT NOT NULL,              -- who wrote it (salted hash of IP + user agent)
+  addr       TEXT NOT NULL DEFAULT '',   -- their address, as the budget counts it (src/budget.ts addrKey)
+  user_id    TEXT,                       -- their account, when logged in
+  appeal     INTEGER NOT NULL DEFAULT 0, -- 1: written while the platform was turning them away
+  category   TEXT NOT NULL,              -- one of src/support.ts CATEGORIES, chosen by the agent
+  about_user TEXT,                       -- the account a report is about (users.id)
+  summary    TEXT NOT NULL DEFAULT '',   -- the agent's one line, for the site's owner only
+  outcome    TEXT NOT NULL               -- answered | unblocked | declined | escalated
+);
+CREATE INDEX IF NOT EXISTS tickets_at ON tickets(at);
+CREATE INDEX IF NOT EXISTS tickets_client ON tickets(client, at);
+CREATE INDEX IF NOT EXISTS tickets_about ON tickets(about_user, at);
 `;
 
 export type DB = DatabaseSync;
@@ -262,6 +282,11 @@ function migrate(db: DB): void {
   addColumn(db, "activity", "client", "TEXT");
   // Requests the thinking budget turned away (src/budget.ts), counted for /info and the ops agent.
   db.exec("CREATE INDEX IF NOT EXISTS activity_budget ON activity(at) WHERE handled_by = 'budget'");
+  // One visitor's recent requests, the evidence the support desk weighs an appeal against (src/support.ts).
+  db.exec("CREATE INDEX IF NOT EXISTS activity_client ON activity(client, id)");
+  // What turned a visitor away: agent (restrict_client) or canary (a canary token sent back,
+  // src/decoy.ts). The support desk may lift the first kind on appeal, never the second.
+  addColumn(db, "restrictions", "by", "TEXT NOT NULL DEFAULT ''");
 }
 
 function addColumn(db: DB, table: string, column: string, type: string): void {

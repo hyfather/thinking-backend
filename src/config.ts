@@ -133,6 +133,9 @@ export interface RouteConfig {
   // The agent may answer a visitor whose own traffic looks wrong with a decoy: a made-up
   // response with canary tokens in it (src/decoy.ts). Off unless a route says true.
   decoys?: boolean;
+  // The app's support desk (src/support.ts): tickets the agent answers with the platform's
+  // evidence about who wrote them, a blocked visitor's appeal included.
+  support?: boolean;
   advisor_model?: string | null; // from site/models.json
   fallback_model?: string | null;
 }
@@ -259,6 +262,10 @@ export function validateApp(app: AppConfig): string[] {
         p.push(`routes[${i}].sync_wait_ms: integer 0..60000`);
       if (r.spares !== undefined && !(Number.isInteger(r.spares) && r.spares >= 0 && r.spares <= 16)) p.push(`routes[${i}].spares: integer 0..16`);
       if (r.decoys !== undefined && typeof r.decoys !== "boolean") p.push(`routes[${i}].decoys: true or false`);
+      if (r.support !== undefined && typeof r.support !== "boolean") p.push(`routes[${i}].support: true or false`);
+      // A desk route answers whoever writes, blocked visitors included: one exact path, a write.
+      if (r.support === true && !/^(POST|PUT) \/[^*\s]*$/.test(r.match ?? "")) p.push(`routes[${i}].support: only on one exact POST or PUT path, like "POST /api/support"`);
+      if (r.support === true && r.decoys === true) p.push(`routes[${i}]: a support route can't also allow decoys`);
     });
   if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");
   if (app.hidden_columns !== undefined && !(Array.isArray(app.hidden_columns) && app.hidden_columns.every((c) => /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(c)))) {

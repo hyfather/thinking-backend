@@ -15,6 +15,13 @@
       "sync_wait_ms": 30000
     },
     {
+      "match": "POST /api/support",
+      "priority": 4,
+      "sync_wait_ms": 30000,
+      "max_turns": 6,
+      "support": true
+    },
+    {
       "match": "* /api/*",
       "priority": 5,
       "decoys": true

@@ -191,7 +191,10 @@
       "GET /api/quiz/review": () => ({ title: "Loaded the review" }),
       "GET /api/leaderboard": () => ({ title: "Loaded the leaderboard" }),
       "POST /api/quiz/answer": (it, body) => ({ title: "Answered question " + (body?.question ?? ""), quote: Number.isInteger(body?.choice) ? "Chose " + (LETTER[body.choice] ?? body.choice) : "" }),
+      "POST /api/support": (it, body) => ({ title: typeof body?.about === "string" ? "Reported " + body.about : "Wrote to support", quote: typeof body?.message === "string" ? "“" + (body.message.length > 140 ? body.message.slice(0, 139) + "…" : body.message) + "”" : "" }),
     };
+    // What the support desk did with a ticket (site/APP.md: the reply's status).
+    const DESK = { answered: ["Answered", "ok"], unblocked: ["Unblocked", "ok"], escalated: ["Handed to a person", "ok"], declined: ["Declined", "warn"] };
 
     // tone: run | ok | warn | bad | idle. It colours one small dot; the words carry the meaning.
     function describe(it) {
@@ -207,6 +210,7 @@
       else if (key === "POST /api/quiz/answer" && it.status === 200 && res && typeof res.correct === "boolean") {
         [label, tone, reason] = [res.correct ? "Correct" : "Wrong", res.correct ? "ok" : "idle", res.answer_text ? "Answer: " + res.answer_text : ""];
       } else if (key === "POST /api/register" && it.status === 201) [label, tone] = ["Account created", "ok"];
+      else if (key === "POST /api/support" && it.status === 200 && res && typeof res.reply === "string") [label, tone, reason] = [...(DESK[res.status] ?? DESK.answered), res.reply];
       else if (it.status && it.status < 400) [label, tone] = ["Done", "ok"];
       else [label, tone, reason] = [it.status === 429 || it.status === 503 ? "Turned away" : it.status === 401 || it.status === 403 || it.status === 409 || it.status === 422 ? "Refused" : "Failed", "bad", err || it.job?.error || ""];
       return { ...d, label, tone, reason };
@@ -221,6 +225,7 @@
       edge: ["edge cache", "nginx's edge cache: the data it shows hasn't changed since it was cached"],
       gateway: ["gateway", "The gateway answered or turned it away before any app code ran"],
       budget: ["thinking budget", "Turned away before any agent run: this visitor, their address or the whole site had used its share of the model's time for now (the thinking budget)"],
+      desk: ["support desk limit", "Turned away before any agent run: this visitor had written to the support desk as often as an hour allows"],
     };
 
     const TOOL = {
@@ -235,6 +240,8 @@
       propose_handler: "Proposed compiled code",
       http_fetch: "Called an outside API",
       traffic_stats: "Read visitor statistics",
+      triage_ticket: "Filed the ticket",
+      lift_restriction: "Asked to lift the block",
     };
 
     const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour12: false });
@@ -366,6 +373,14 @@
                 ? { t: rel(s.at), what: "Answered with a decoy" + (s.canaries.length ? ", canary tokens filled in" : ""), io: [...(s.canaries.length ? ["canaries: " + s.canaries.join(", ")] : []), ...(s.discarded ? [`${s.discarded} database change${s.discarded === 1 ? "" : "s"} thrown away`] : [])] }
                 : { t: rel(s.at), what: "Decoy refused by the platform: answered 404 instead", io: [s.why ?? ""], bad: true },
             );
+            break;
+          case "desk": // the support desk's ticket, as the platform recorded it (src/support.ts)
+            out.push({
+              t: rel(s.at),
+              what: s.lifted ? "Block lifted: this browser can use the site again" : "Ticket filed as " + s.category + (s.outcome === "declined" ? ", block kept" : s.outcome === "escalated" ? ", handed to a person" : ""),
+              io: s.why_not ? ["the platform refused the lift: " + s.why_not] : [],
+              bad: !!s.why_not,
+            });
             break;
           case "result":
             out.push({
