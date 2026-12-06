@@ -72,8 +72,8 @@
         }
         if (fromApp || ![408, 425, 429, 500, 502, 503, 504].includes(res.status)) {
           if (init.method !== "GET") window.IA?.activity.soon();
-          // The backend is turning this browser away, and says where to appeal (site/public/desk.js).
-          if (res.status === 403 && typeof body?.appeal === "string") window.IA?.desk?.blocked(body);
+          // The backend is turning this browser away, and says whether it may appeal (site/public/desk.js).
+          if (res.status === 403 && body && "appeal" in body) window.IA?.desk?.blocked(body);
           return { status: res.status, body: body ?? {} };
         }
       }
@@ -381,7 +381,7 @@
   document.addEventListener("keydown", (e) => e.key === "Escape" && ($("account").open = false));
   $("next").addEventListener("click", loadQuiz);
   document.addEventListener("keydown", (e) => {
-    if ($("v-play").hidden || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return;
+    if ($("v-play").hidden || $("desk")?.open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return; // never an answer from behind the support dialog
     const i = "abcd".indexOf(e.key.toLowerCase()) >= 0 ? "abcd".indexOf(e.key.toLowerCase()) : "1234".indexOf(e.key);
     if (i >= 0 && $("reveal").hidden && !busy) {
       const b = buttons()[i];
@@ -395,7 +395,7 @@
     if (me) return loadQuiz();
     setMode("register");
     show("v-auth");
-    if (r.status !== 200 && !r.body?.appeal) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
+    if (r.status !== 200 && !(r.body && "appeal" in r.body)) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
     loadBoard();
   })();
 })();

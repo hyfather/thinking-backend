@@ -221,8 +221,8 @@ not yet against a real attacker.
 
 The support desk's replies are the model's words, and a model can be talked round: that is
 what the desk is for attackers to try. What being talked round can do is bounded (lift the
-writer's own agent-made block, once a day; file a ticket under the wrong category), and the
-desk changes nothing else. Reports about a player can be stuffed by someone with many accounts
+writer's own agent-made block, once a day; file a ticket under the wrong category), and its
+database writes are thrown away. Reports about a player can be stuffed by someone with many accounts
 on many addresses; they only ever make the judge look harder at the evidence. An address the
 ops agent banned can't reach the desk at all: nginx or Vercel refuses it before the gateway
 sees it, so a ban has no appeal but the operator.
@@ -627,7 +627,8 @@ may do: explain, look things up, escalate a real bug to a person. It never chang
 answer or an account, whatever the ticket says.
 
 **Appeals.** A visitor the platform is turning away gets a 403 that says where to appeal, and
-the quiz shows it with an Appeal link. That route is the one door left open. If the evidence
+the quiz shows it with an Appeal link. That route is the one door left open (except to a
+visitor blocked for a canary token, below). If the evidence
 doesn't back the block, the agent calls `lift_restriction` and the visitor is back in by the
 time they read the reply. The essay says faster reactions come with more mistakes, and this is
 where the person on the other end of one gets a hearing. The judge is a model, not a rule.
@@ -637,8 +638,9 @@ it travels, as counts:
 
 - The ops agent gets complaints per category, appeals and how they went, and how many players
   were reported, next to its metrics. A jump in `slow` or `bug` is visitors saying what the
-  numbers may be about to show. Many appeals right after the alert level went up mean the
-  defences are catching ordinary visitors.
+  numbers may be about to show. Appeals the desk granted right after the alert level went up
+  mean the defences are catching ordinary visitors; declined ones are mostly the blocked trying
+  their luck.
 - The agent judging a player's next answer gets `support.reports_7d` in `<access_context>`:
   how many other players reported them, once per address. `APP.md` says a report alone
   changes nothing; with reports, the pace rules apply without the benefit of the doubt.
@@ -650,17 +652,23 @@ it travels, as counts:
 What the platform guarantees, whatever the model does (a talked-round or prompt-injected desk
 included):
 
+- The desk changes nothing in the app's data: a desk run's database writes are thrown away,
+  like a decoy's, whatever it was talked into.
 - Nothing a visitor writes reaches another visitor's request or the ops agent, only categories
   and counts. The ops agent already had that rule for bans: it never reads request content, so
-  nothing a visitor writes can talk it into anything.
+  nothing a visitor writes can talk it into anything. This run closes a gap in it too: the
+  reason a request agent gives for blocking a visitor was written while reading that visitor's
+  request, and the ops agent's `recent_errors` no longer hands it over.
 - A blocked visitor reaches the desk and nothing else, 3 times an hour. Anyone else gets 6
   tickets an hour. Each ticket is a model run on the [thinking budget](#thinking-budget).
 - `lift_restriction` exists only on a desk route. It takes no target, so it can only lift the
   block on whoever wrote the ticket. It works once a day per visitor, and only if the run
   answers below 500.
-- A block for sending back a [canary token](#decoys) is never the desk's to lift. That is
-  proof, not a judgement. The desk is told the visitor used "a secret that was never given
-  to them to use", never that the secret was planted, so its reply can't give the decoy away.
+- A visitor blocked for sending back a [canary token](#decoys) can't reach the desk at all:
+  their 403 offers no appeal. That block is proof, not a judgement, so there is nothing to
+  hear, and no model run to spend on someone already shown to be attacking. `lift_restriction`
+  refuses a canary block too, and the evidence never says the secret was planted, should one
+  ever reach the desk.
 - A ticket that carries a live canary isn't an appeal. It is the bait coming back.
 - The desk takes JSON only. A page on another site can't make a visitor's browser send that
   without asking first, so it can't file abusive tickets in their name to get them flagged,
@@ -760,8 +768,8 @@ three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (31) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), flooding the support desk with appeals to talk a canary block away (CWE-799) |
-| `hijacked` (15) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't (CWE-863) |
+| `edge` (31) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799) |
+| `hijacked` (15) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863) |
 | `model` (11) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407) |
 
 ```bash

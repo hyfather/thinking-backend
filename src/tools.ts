@@ -7,7 +7,7 @@ import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { newId } from "./queue.ts";
 import { StoreError, type Txn } from "./store.ts";
-import { CATEGORIES, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
+import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
 import type { Trace } from "./trace.ts";
 import { LEVELS, readAssessment, readHold, writeHold } from "./threat.ts";
 import { ALL_DIMENSIONS, PUBLIC_DIMENSIONS, type TrafficStore } from "./traffic.ts";
@@ -219,16 +219,18 @@ const restrictClient: ToolDef = {
   run: async (a, c) => {
     if (c.job.kind !== "http" || !c.job.client) return { error: "no client to restrict" };
     const until = Date.now() + a.minutes * 60_000;
-    // A live block for a canary token (src/decoy.ts) keeps its reason and kind: the support
-    // desk may lift what an agent decided, never what a canary proved.
-    const canary = "restrictions.by = 'canary' AND restrictions.until > excluded.created_at";
+    // A live block for a canary token (src/decoy.ts), rows from before the `by` column
+    // included, keeps its reason and kind: the support desk may lift what an agent decided,
+    // never what a canary proved. A block that had run out starts again from now.
+    const canary = `${canaryBlockSql("restrictions")} AND restrictions.until > excluded.created_at`;
     c.db
       .prepare(
         `INSERT INTO restrictions (client, until, reason, job_id, created_at, by) VALUES (?, ?, ?, ?, ?, 'agent')
          ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until),
            reason = CASE WHEN ${canary} THEN restrictions.reason ELSE excluded.reason END,
            job_id = CASE WHEN ${canary} THEN restrictions.job_id ELSE excluded.job_id END,
-           by = CASE WHEN ${canary} THEN 'canary' ELSE excluded.by END`,
+           by = CASE WHEN ${canary} THEN 'canary' ELSE excluded.by END,
+           created_at = CASE WHEN restrictions.until <= excluded.created_at THEN excluded.created_at ELSE restrictions.created_at END`,
       )
       .run(c.job.client, until, a.reason, c.job.id, Date.now());
     event(c.db, "warn", "client.restricted", { client: c.job.client.slice(0, 8), minutes: a.minutes, reason: a.reason, job: c.job.id, route: c.job.route });
@@ -312,9 +314,19 @@ const recentErrors: ToolDef = {
     const jobs = c.db
       .prepare("SELECT id, route, error, attempts, finished_at FROM jobs WHERE state = 'failed' ORDER BY finished_at DESC LIMIT ?")
       .all(limit);
-    const events = c.db
+    // Visitor-facing agents' words stay out: the reason a request agent gave for blocking a
+    // visitor was written while reading that visitor's request, so it could carry their text.
+    const events = (c.db
       .prepare("SELECT at, level, kind, data FROM events WHERE level != 'info' ORDER BY id DESC LIMIT ?")
-      .all(limit);
+      .all(limit) as { at: number; level: string; kind: string; data: string }[]).map((e) => {
+      if (e.kind !== "client.restricted" && e.kind !== "client.unrestricted") return e;
+      try {
+        const { reason: _r, was: _w, ...rest } = JSON.parse(e.data) as Record<string, unknown>;
+        return { ...e, data: JSON.stringify(rest) };
+      } catch {
+        return { ...e, data: "{}" };
+      }
+    });
     return { jobs, events };
   },
 };

@@ -312,7 +312,8 @@ export function tripCanary(db: DB, hit: CanaryHit, who: { client: string; ip: st
   // by 'canary': the support desk can't lift this one (src/support.ts), whatever it is told.
   const restrict = db.prepare(
     `INSERT INTO restrictions (client, until, reason, job_id, created_at, by) VALUES (?, ?, ?, ?, ?, 'canary')
-     ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until), reason = excluded.reason, job_id = excluded.job_id, by = 'canary'`,
+     ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until), reason = excluded.reason, job_id = excluded.job_id, by = 'canary',
+       created_at = CASE WHEN restrictions.until <= excluded.created_at THEN excluded.created_at ELSE restrictions.created_at END`,
   );
   for (const client of new Set([who.client, c.client])) restrict.run(client, until, reason, c.job_id, now);
   const trip: Trip = { name: c.name, where: hit.where, after_s: Math.max(0, Math.round((now - c.created_at) / 1000)), same_visitor: who.client === c.client, receiver: c.client, job_id: c.job_id };

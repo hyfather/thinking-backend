@@ -341,6 +341,20 @@ export class Worker {
         trace.add({ kind: "decoy", served: d.served, canaries: d.served ? d.canaries : [], discarded: tx.pendingWrites().length, ...(d.served ? {} : { why: d.why }) });
         if (!d.served) log.warn("decoy.refused", { job: job.id, route: job.route, why: d.why });
         response = d.response;
+      } else if (deskRun) {
+        // A support desk ticket (src/support.ts). The desk changes nothing in the app's data,
+        // whatever it is talked into: its writes are thrown away, like a decoy's. Answered below
+        // 500: lift the block if the agent asked and may, and record the ticket, before the
+        // answer is published.
+        if (response.status < 500) {
+          try {
+            const t = finishTicket(this.db, { job_id: job.id, client: job.client, addr: job.addr, user_id: req?.user?.id ?? null, appeal: !!desk?.blocked, run: deskRun });
+            const discarded = tx.pendingWrites().length;
+            trace.add({ kind: "desk", category: deskRun.triage?.category ?? (desk?.blocked ? "appeal" : "other"), outcome: t.outcome, lifted: t.lifted, ...(t.why_not ? { why_not: t.why_not } : {}), ...(discarded ? { discarded } : {}) });
+          } catch (e) {
+            log.warn("support.finish_failed", { job: job.id, error: (e as Error).message });
+          }
+        }
       } else if (response.status < 500) {
         const writes = tx.pendingWrites();
         const conflict = tx.commit();
@@ -353,16 +367,6 @@ export class Worker {
           return;
         }
         if (writes.length) trace.add({ kind: "commit", writes });
-        // A support desk ticket (src/support.ts): lift the block if the agent asked and may, and
-        // record the ticket, before the answer is published.
-        if (deskRun) {
-          try {
-            const t = finishTicket(this.db, { job_id: job.id, client: job.client, addr: job.addr, user_id: req?.user?.id ?? null, appeal: !!desk?.blocked, run: deskRun });
-            trace.add({ kind: "desk", category: deskRun.triage?.category ?? (desk?.blocked ? "appeal" : "other"), outcome: t.outcome, lifted: t.lifted, ...(t.why_not ? { why_not: t.why_not } : {}) });
-          } catch (e) {
-            log.warn("support.finish_failed", { job: job.id, error: (e as Error).message });
-          }
-        }
       }
       traceResult(response.status);
       // An answer for a visitor who could be given a decoy is theirs alone, even one the agent

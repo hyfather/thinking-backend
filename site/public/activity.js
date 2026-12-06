@@ -210,7 +210,11 @@
       else if (key === "POST /api/quiz/answer" && it.status === 200 && res && typeof res.correct === "boolean") {
         [label, tone, reason] = [res.correct ? "Correct" : "Wrong", res.correct ? "ok" : "idle", res.answer_text ? "Answer: " + res.answer_text : ""];
       } else if (key === "POST /api/register" && it.status === 201) [label, tone] = ["Account created", "ok"];
-      else if (key === "POST /api/support" && it.status === 200 && res && typeof res.reply === "string") [label, tone, reason] = [...(DESK[res.status] ?? DESK.answered), res.reply];
+      else if (key === "POST /api/support" && it.status === 200 && res && typeof res.reply === "string") {
+        // What the platform recorded beats what the agent's reply claims (a lift it refused, say).
+        const desk = (it.job?.trace ?? []).find((s) => s.kind === "desk");
+        [label, tone, reason] = [...(DESK[desk?.outcome ?? res.status] ?? DESK.answered), res.reply];
+      }
       else if (it.status && it.status < 400) [label, tone] = ["Done", "ok"];
       else [label, tone, reason] = [it.status === 429 || it.status === 503 ? "Turned away" : it.status === 401 || it.status === 403 || it.status === 409 || it.status === 422 ? "Refused" : "Failed", "bad", err || it.job?.error || ""];
       return { ...d, label, tone, reason };
@@ -378,7 +382,7 @@
             out.push({
               t: rel(s.at),
               what: s.lifted ? "Block lifted: this browser can use the site again" : "Ticket filed as " + s.category + (s.outcome === "declined" ? ", block kept" : s.outcome === "escalated" ? ", handed to a person" : ""),
-              io: s.why_not ? ["the platform refused the lift: " + s.why_not] : [],
+              io: [...(s.why_not ? ["the platform refused the lift: " + s.why_not] : []), ...(s.discarded ? [`${s.discarded} database change${s.discarded === 1 ? "" : "s"} thrown away: the desk changes nothing`] : [])],
               bad: !!s.why_not,
             });
             break;

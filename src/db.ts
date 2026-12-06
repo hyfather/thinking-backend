@@ -287,6 +287,7 @@ function migrate(db: DB): void {
   // What turned a visitor away: agent (restrict_client) or canary (a canary token sent back,
   // src/decoy.ts). The support desk may lift the first kind on appeal, never the second.
   addColumn(db, "restrictions", "by", "TEXT NOT NULL DEFAULT ''");
+  db.exec("UPDATE restrictions SET by = 'canary' WHERE by = '' AND reason LIKE 'sent back the canary%'");
 }
 
 function addColumn(db: DB, table: string, column: string, type: string): void {

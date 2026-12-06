@@ -24,13 +24,15 @@ import { type DB, event, tx } from "./db.ts";
 //     looks wrong (src/threat.ts visitorFlags).
 //
 // What the platform guarantees, whatever the model does (a talked-round or hijacked one included):
+//   - the desk changes nothing in the app's data: a desk run's writes are thrown away
 //   - nothing a visitor writes reaches another visitor's request or the ops agent: categories
 //     and counts do; the agent's one-line summary stays with the site's owner and the writer
 //   - a blocked visitor can reach the desk and nothing else, APPEALS_PER_HOUR times an hour,
-//     and anyone else TICKETS_PER_HOUR times
+//     and anyone else TICKETS_PER_HOUR times; a visitor blocked for a canary token can't reach
+//     it at all (src/gateway.ts): that block is proof, not a judgement, so there is no appeal
 //   - lift_restriction exists only on a desk route and lifts only the block on whoever wrote
-//     the ticket; never a block for a canary token (proof, not a judgement), never a second
-//     time for one visitor within LIFT_COOLDOWN_MS, and only if the run answers below 500
+//     the ticket; never a canary block, never a second time for one visitor within
+//     LIFT_COOLDOWN_MS, and only if the run answers below 500
 //   - reports about a player count once per address: one visitor rotating user agents is one report
 
 export const CATEGORIES = ["appeal", "bug", "slow", "dispute", "report", "account", "feedback", "abuse", "other"] as const;
@@ -67,8 +69,10 @@ export function restrictionOf(db: DB, client: string, now = Date.now()): Restric
 }
 
 // A block for sending back a canary token (src/decoy.ts tripCanary). Rows written before the
-// `by` column are recognised by the reason tripCanary gives them.
+// `by` column are recognised by the reason tripCanary gives them; canaryBlockSql is the same
+// test in SQL, for the upserts that must not turn such a block into one an appeal can lift.
 export const byCanary = (r: Pick<Restriction, "by" | "reason">): boolean => r.by === "canary" || (!r.by && /^sent back the canary/.test(r.reason));
+export const canaryBlockSql = (t = "restrictions") => `(${t}.by = 'canary' OR (${t}.by = '' AND ${t}.reason LIKE 'sent back the canary%'))`;
 
 // When this visitor last had a block lifted on appeal, within the cooldown; null if not.
 export function lastLift(db: DB, client: string, now = Date.now()): number | null {
@@ -217,14 +221,18 @@ export function finishTicket(
       if (l.ok) {
         db.prepare("DELETE FROM restrictions WHERE client = ?").run(t.client);
         lifted = true;
-        event(db, "warn", "client.unrestricted", { client: t.client.slice(0, 8), by: `support:${t.job_id}`, reason: t.run.lift.slice(0, 300), was: l.restriction.reason.slice(0, 200) });
+        // No free text: this event reaches the ops agent (recent_errors), and the agent's reason
+        // could carry the ticket's words. The reason is in the job's trace for the owner.
+        event(db, "warn", "client.unrestricted", { client: t.client.slice(0, 8), by: `support:${t.job_id}` });
       } else whyNot = l.why;
     }
     const outcome: Outcome = lifted ? "unblocked" : t.run.escalated ? "escalated" : t.appeal ? "declined" : "answered";
     const tri = t.run.triage;
+    // The first record of a job stands: a re-run (after a crash before it was published) must
+    // not turn an "unblocked" into a "declined", or the cooldown would forget the lift.
     db.prepare(
-      `INSERT OR REPLACE INTO tickets (job_id, at, client, addr, user_id, appeal, category, about_user, summary, outcome)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tickets (job_id, at, client, addr, user_id, appeal, category, about_user, summary, outcome)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(job_id) DO NOTHING`,
     ).run(t.job_id, now, t.client, t.addr ?? "", t.user_id, t.appeal ? 1 : 0, tri?.category ?? (t.appeal ? "appeal" : "other"), tri?.about_user ?? null, tri?.summary ?? "", outcome);
     return { outcome, lifted, ...(whyNot ? { why_not: whyNot } : {}) };
   });
@@ -298,11 +306,11 @@ export function supportForOps(db: DB, now = Date.now()) {
 export function supportSummary(db: DB, app: AppConfig, now = Date.now()) {
   const day = tally(db, now - DAY_MS);
   const routes = app.routes.filter((r) => r.support).map((r) => r.match);
-  // How long the desk took to answer, from the job rows (queue included).
+  // How long the desk took to answer, from the newest job rows (queue included).
   const took = routes.length
     ? (db
-        .prepare(`SELECT finished_at - created_at AS ms FROM jobs WHERE kind = 'http' AND state = 'done' AND finished_at > ? AND route IN (${routes.map(() => "?").join(",")}) ORDER BY ms LIMIT 5000`)
-        .all(now - DAY_MS, ...routes) as { ms: number }[]).map((r) => r.ms)
+        .prepare(`SELECT finished_at - created_at AS ms FROM jobs WHERE kind = 'http' AND state = 'done' AND finished_at > ? AND route IN (${routes.map(() => "?").join(",")}) ORDER BY finished_at DESC LIMIT 5000`)
+        .all(now - DAY_MS, ...routes) as { ms: number }[]).map((r) => r.ms).sort((a, b) => a - b)
     : [];
   return {
     enabled: routes.length > 0,

@@ -3,16 +3,32 @@
 // An agent reads each ticket with the platform's evidence about who wrote it (whether they
 // are blocked and why, their recent requests) and answers in a few seconds. A browser the
 // backend is turning away can still write here: that is an appeal, and the agent can lift
-// the block when it doesn't hold up.
+// the block when it doesn't hold up. A block for a canary token has no appeal.
 //
 // Uses window.IA.api from quiz.js (the 202-then-poll protocol); provides window.IA.desk:
 //   open({ mode: "help" | "report" | "appeal", about })   show the dialog
-//   blocked(body)   a 403 that says where to appeal: show the banner with an Appeal button
+//   blocked(body)   a 403 from the backend's block: show the banner, with an Appeal link when
+//                   body.appeal says the desk is open to this browser
 (() => {
   const $ = (id) => document.getElementById(id);
+  if (!window.IA) return;
   const dlg = $("desk");
-  if (!dlg || !window.IA || typeof dlg.showModal !== "function") return;
+  const canDialog = !!dlg && typeof dlg.showModal === "function";
   const MAX = 1000;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // A 403 that comes from the block: say so, whether or not this browser can show the dialog.
+  function blocked(body) {
+    $("blocked-text").textContent = body.error || "You've been temporarily blocked.";
+    $("blocked-appeal").hidden = !(canDialog && typeof body.appeal === "string");
+    $("blocked").hidden = false;
+  }
+
+  if (!canDialog) {
+    window.IA.desk = { open() {}, blocked };
+    for (const id of ["desk-open", "desk-open-menu"]) if ($(id)) $(id).hidden = true;
+    return;
+  }
 
   const COPY = {
     help: {
@@ -34,7 +50,7 @@
       ph: "I was only playing the quiz, from my office…",
     },
   };
-  const OUTCOME = { unblocked: "Block lifted", declined: "Block kept", escalated: "Handed to a person", answered: "Answered" };
+  const OUTCOME = { unblocked: ["Block lifted", "ok"], declined: ["Block kept", "warn"], escalated: ["Handed to a person", "ok"], answered: ["Answered", "ok"] };
 
   let mode = "help", about = null, sending = false, unblocked = false;
 
@@ -47,6 +63,9 @@
     $("desk-count").textContent = `${n} / ${MAX}`;
     $("desk-count").classList.toggle("near", n > MAX * 0.9);
   }
+  const writing = (on) => {
+    for (const e of dlg.querySelectorAll(".field, .hint")) e.hidden = !on; // after a lift there is nothing more to write
+  };
 
   function open(o = {}) {
     if (sending) return dlg.open || dlg.showModal();
@@ -61,7 +80,7 @@
     $("desk-reply").hidden = true;
     $("desk-fs").disabled = false;
     $("desk-send").textContent = "Send";
-    for (const e of dlg.querySelectorAll(".field, .hint")) e.hidden = false;
+    writing(true);
     status("");
     count();
     if (!dlg.open) dlg.showModal();
@@ -82,33 +101,45 @@
     $("desk-fs").disabled = false;
     if (r.status === 200 && typeof r.body.reply === "string") return reply(r.body);
     status(r.status === 0 ? "Couldn't reach the server. Try again." : r.body.error ?? "That didn't go through. Try again in a moment.", "bad");
+    $("desk-msg").focus();
+  }
+
+  // Is this browser still turned away? Asked of the backend, not taken from the reply.
+  async function stillBlocked() {
+    for (let i = 0; i < 2; i++) {
+      const me = await window.IA.api("/api/me");
+      if (me.status !== 403) return false;
+      if (i === 0) await sleep(1200);
+    }
+    return true;
   }
 
   async function reply(b) {
+    let outcome = OUTCOME[b.status] ? b.status : "answered";
     $("desk-reply-text").textContent = b.reply;
-    $("desk-outcome").textContent = OUTCOME[b.status] ?? "";
-    $("desk-outcome").className = "desk-outcome " + (b.status === "declined" ? "warn" : "ok");
-    $("desk-outcome").hidden = !OUTCOME[b.status];
-    $("desk-reply").hidden = false;
     $("desk-msg").value = "";
     count();
     status("");
-    // Lifted: check with the backend rather than take the reply's word for it.
-    if (b.status === "unblocked" || mode === "appeal") {
-      const me = await window.IA.api("/api/me");
-      if (me.status === 200) {
+    if (mode === "appeal" || outcome === "unblocked") {
+      $("desk-outcome").hidden = true;
+      $("desk-reply").hidden = false;
+      status("Checking…");
+      const blockedNow = await stillBlocked();
+      status("");
+      if (!blockedNow) {
         unblocked = true;
+        outcome = "unblocked";
         $("blocked").hidden = true;
-        for (const e of dlg.querySelectorAll(".field, .hint")) e.hidden = true; // nothing more to write
+        writing(false);
         $("desk-send").textContent = "Continue";
-      }
+      } else if (outcome === "unblocked") outcome = "declined"; // what the agent said, but not what happened
     }
-  }
-
-  // A 403 that names the desk: the backend is turning this browser away.
-  function blocked(body) {
-    $("blocked-text").textContent = body.error || "You've been temporarily blocked.";
-    $("blocked").hidden = false;
+    const [label, tone] = OUTCOME[outcome];
+    $("desk-outcome").textContent = label;
+    $("desk-outcome").className = "desk-outcome " + tone;
+    $("desk-outcome").hidden = false;
+    $("desk-reply").hidden = false;
+    (unblocked ? $("desk-send") : $("desk-msg")).focus();
   }
 
   $("desk-form").addEventListener("submit", send);
