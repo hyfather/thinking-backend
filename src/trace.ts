@@ -35,12 +35,22 @@ export type TraceStep =
   // What the model it was handed up to made of it: a trick, ordinary (a false alarm), undecided (it
   // didn't say), or failed (it never answered).
   | { kind: "verdict"; at: number; verdict: "trick" | "ordinary" | "undecided" | "failed"; by: string; from: string }
+  // A run on a route with trap streets (src/traps.ts) for a visitor judged to be copying, or one
+  // that judged them so: whether the platform picked this item, whether the run marked them, how
+  // many made-up passages were kept as fingerprints, or why a made-up answer was refused. Shown to
+  // the site's owner only, and it hides the rest of the run from everyone else: a copier comparing
+  // their runs must not be able to tell which answers to doubt.
+  | { kind: "trap"; at: number; copier: boolean; trap_street: boolean; marked: boolean; planted: number; unmatched?: number; refused?: string; discarded?: number }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.
 type StepInput = TraceStep extends infer S ? (S extends TraceStep ? Omit<S, "at"> : never) : never;
 
 const MAX_STEPS = 120;
+// Past the cap only what says how a run ended is kept, and the steps that decide what anyone but
+// the owner may see of it (src/gateway.ts ownerView): a decoy, a copier's run, a reflex. A few per
+// run at most, so the cap still holds.
+const KEEP = new Set<TraceStep["kind"]>(["result", "commit", "error", "decoy", "trap", "desk", "reflex", "tripwire"]);
 const PREVIEW = 400;
 
 export const preview = (v: unknown, n = PREVIEW): string => {
@@ -70,7 +80,7 @@ export class Trace {
   add(step: StepInput): void {
     if (this.steps.length >= MAX_STEPS) {
       if (this.steps.length === MAX_STEPS) this.steps.push({ kind: "note", at: Date.now(), turn: this.turn, text: "(trace truncated)" });
-      if (step.kind !== "result" && step.kind !== "commit" && step.kind !== "error") return;
+      if (!KEEP.has(step.kind)) return;
     }
     this.steps.push({ ...step, at: Date.now() } as TraceStep);
     this.flush();

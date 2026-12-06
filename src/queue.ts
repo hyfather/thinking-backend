@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type DB, tx } from "./db.ts";
+import { pruneTraps } from "./traps.ts";
 import type { HttpResponse, JobKind, JobRow, RunStats } from "./types.ts";
 
 // A durable priority queue in SQLite. Job ids are 128-bit random, so knowing an
@@ -220,6 +221,7 @@ export function prune(db: DB, olderThanMs: number): void {
   db.prepare("DELETE FROM handups WHERE at < ?").run(cutoff);
   // The scoreboard's trips outlive the jobs behind them (src/tripwires.ts): a year and a bit.
   db.prepare("DELETE FROM trips WHERE at < ?").run(Date.now() - 400 * 86_400_000);
+  pruneTraps(db);
 }
 
 export function errorResponse(status: number, message: string): HttpResponse {

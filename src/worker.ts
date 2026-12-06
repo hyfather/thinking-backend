@@ -22,6 +22,7 @@ import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, sup
 import { fileEscalation, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
+import { finishTrap, itemOf, markCopier, recordTraps, type TrapRun, trapProblems, trapRoute, trapsOn } from "./traps.ts";
 import { type CheckResult, recordTrips, tripEscalation, type TripRun, type TripwireConfig, runnableTripwires } from "./tripwires.ts";
 import { TrafficStore } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest, RunStats } from "./types.ts";
@@ -146,6 +147,8 @@ export class Worker {
     this.store.setHidden(app.hidden_columns);
     // A grant that names a table or column the schema doesn't have refuses every write it was meant for.
     for (const problem of grantProblems(app, (t) => this.store.tableInfo(t))) log.error("grants.problem", { problem });
+    // A trap column the schema doesn't have can't keep what a copier was shown (src/traps.ts).
+    for (const problem of trapProblems(app, (t) => this.store.tableInfo(t))) log.error("traps.problem", { problem });
     // A tripwire whose table or SQL doesn't fit the schema, or would write, can't run: it is
     // left out of every commit, and said so.
     const tw = runnableTripwires(app, (t) => !!this.store.tableInfo(t), (sql) => this.store.compileCheck(sql));
@@ -188,7 +191,7 @@ export class Worker {
         maxTurns,
         systemPrompt,
         tools: toolsFor(kind, this.cfg, this.app),
-        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app), duressOn(this.app)),
+        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app), trapsOn(this.app), duressOn(this.app)),
       };
       this.profiles.set(key, p);
     }
@@ -346,11 +349,12 @@ export class Worker {
     let message: string;
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
-    let access: { decoy_allowed?: boolean; alert?: { visitor?: string[] } } | undefined; // computed by the gateway when the request was queued
+    let access: { decoy_allowed?: boolean; alert?: { visitor?: string[] }; copying?: { trap_street?: boolean } } | undefined; // computed by the gateway when the request was queued
     let desk: DeskEvidence | undefined; // the same, on a support desk route (src/support.ts)
     let deskRun: DeskRun | undefined; // what the desk's tools asked for in this run
     let reflexRun: ReflexRun | undefined; // what learn_reflex asked for in this run (src/reflex.ts)
     let duress: DuressRun | undefined; // where this request could be handed up, and whether it was (src/duress.ts)
+    let trapRun: TrapRun | undefined; // on a route with trap streets: whether this is one, and what mark_copier asked for (src/traps.ts)
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
@@ -359,7 +363,10 @@ export class Worker {
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
-      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id), this.checks);
+      // The platform picked this request for a trap street (the gateway did, from a secret the
+      // model never sees): only then may the route's trap column be written (src/grants.ts).
+      if (trapRoute(route)) trapRun = { copying: !!access?.copying, trap_street: access?.copying?.trap_street === true, item: itemOf(route, req) };
+      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id, { trapStreet: trapRun?.trap_street === true }), this.checks);
       profile = this.profileFor("http", route, level);
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
@@ -394,7 +401,10 @@ export class Worker {
     // line since the request went back in the queue, not since it arrived.
     const upNow = !!duress?.prior && !trace.steps.some((s) => s.kind === "attempt" && s.model);
     trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - (upNow ? duress!.prior!.up_at : job.created_at)), ...(upNow ? { model: profile.model } : {}) });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, duress };
+    // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
+    // the owner sees its steps, size or cost.
+    if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
+    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun, duress };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -428,7 +438,12 @@ export class Worker {
       let response = sanitizeResponse(res.output);
       let decoyed = false;
       let wrote = 0;
-      if (wantsDecoy(res.output, response)) {
+      const isDecoy = wantsDecoy(res.output, response);
+      // An answer the agent says it made up for a copier (src/traps.ts): served only on an item
+      // the platform picked for a trap street, on a route that has them; anywhere else refused.
+      const trap = isDecoy ? ({ declared: false } as const) : finishTrap(res.output, response, trapRun);
+      let trapDone: { planted: number; marked: boolean } = { planted: 0, marked: false };
+      if (isDecoy) {
         decoyed = true;
         // A decoy (src/decoy.ts). Whether it is served or replaced by a plain 404, nothing it
         // wrote is committed: a made-up answer never changes real data.
@@ -436,6 +451,12 @@ export class Worker {
         trace.add({ kind: "decoy", served: d.served, canaries: d.served ? d.canaries : [], discarded: tx.pendingWrites().length, ...(d.served ? {} : { why: d.why }) });
         if (!d.served) log.warn("decoy.refused", { job: job.id, route: job.route, why: d.why });
         response = d.response;
+      } else if (trap.declared && !trap.served) {
+        // A made-up answer where the platform didn't pick one: thrown away with everything the run
+        // wrote, like a refused decoy, and a 502, so whoever asked can simply try again.
+        trace.add({ kind: "trap", copier: !!trapRun?.copying, trap_street: !!trapRun?.trap_street, marked: false, planted: 0, refused: trap.why, discarded: tx.pendingWrites().length });
+        log.warn("trap.refused", { job: job.id, route: job.route, why: trap.why });
+        response = trap.response;
       } else if (deskRun) {
         // A support desk ticket (src/support.ts). The desk changes nothing in the app's data,
         // whatever it is talked into: its writes are thrown away, like a decoy's. Answered below
@@ -465,6 +486,8 @@ export class Worker {
         if (writes.length) trace.add({ kind: "commit", writes });
         this.tripwires(job, tx.tripwires, trace, { model: profile.model, effort: profile.effort, level });
         wrote = writes.length;
+        if (trap.declared) response = trap.response; // never cached
+        trapDone = this.trapStreets(job, req, trapRun, trap, trace);
       }
       // A reflex the agent asked for (src/reflex.ts): learned now that the run has answered, if
       // that answer is a plain refusal, so the gateway turns the next one away without a run.
@@ -481,12 +504,13 @@ export class Worker {
         const verdict = verdictOf({ trick: (res.output as { trick?: unknown } | null)?.trick, status: response.status, failed: false, decoy: response.decoy === true, restricted: !!duress.restricted });
         this.decide(duress.prior, response.status, verdict, trace, stats, profile.model);
       }
-      // An answer for a visitor who could be given a decoy is theirs alone, even one the agent
-      // made up without saying so: it never goes in the shared cache.
+      // An answer for a visitor who could be given a decoy, or for a copier on a route with trap
+      // streets, is theirs alone, even one the agent made up without saying so: it never goes in
+      // the shared cache.
       // Nor does an answer from a release that stopped being live while this run was going (a
       // rollback): the cache would hand it out under the release that replaced it.
       // Nor one to a request a model suspected was a trick (src/duress.ts).
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && !duress?.prior && (!job.release || liveRelease(this.db)?.release === job.release)) {
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && !trapRun?.copying && !duress?.prior && (!job.release || liveRelease(this.db)?.release === job.release)) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);
@@ -505,6 +529,7 @@ export class Worker {
         turns: stats.turns,
         cost_usd: stats.cost_usd,
         cache_read: stats.cache_read_tokens,
+        ...(trapDone.planted || trapDone.marked ? { trap: trapDone } : {}),
       });
     } catch (e) {
       const err = e as EngineError & { stats?: RunStats };
@@ -587,6 +612,29 @@ export class Worker {
     }
     trace.add({ kind: "verdict", verdict, by: model, from: prior.from.model });
     if (verdict === "trick") log.warn("duress.trick", { handup: prior.id, model, why: prior.why });
+  }
+
+  // After a commit on a route with trap streets (src/traps.ts): keep what was made up as
+  // fingerprints, apply mark_copier, and mark the run's steps as a copier's (shown to nobody but
+  // the owner: they would tell a copier which answers to doubt). Never throws.
+  private trapStreets(job: JobRow, req: NormalizedRequest | null, run: TrapRun | undefined, trap: ReturnType<typeof finishTrap>, trace: Trace): { planted: number; marked: boolean } {
+    if (!run) return { planted: 0, marked: false };
+    let planted = 0;
+    let marked = false;
+    try {
+      if (trap.declared && trap.served)
+        planted = recordTraps(this.db, { job_id: job.id, route: job.route, client: job.client, addr: job.addr ?? "", user_id: req?.user?.id ?? null, item: run.item, passages: trap.passages });
+      if (run.mark) {
+        markCopier(this.db, { client: job.client, user_id: req?.user?.id ?? null, addr: job.addr ?? "", job_id: job.id, route: job.route, why: run.mark.why });
+        marked = true;
+      }
+    } catch (e) {
+      log.warn("trap.record_failed", { job: job.id, error: (e as Error).message });
+    }
+    // (a copier's run is marked as one from its start; this is what became of it)
+    if (marked || trap.declared)
+      trace.add({ kind: "trap", copier: run.copying, trap_street: run.trap_street, marked, planted, ...(trap.declared && trap.served && trap.unmatched ? { unmatched: trap.unmatched } : {}) });
+    return { planted, marked };
   }
 
   // What the app's own checks found in a run's committed writes (src/tripwires.ts): counted for

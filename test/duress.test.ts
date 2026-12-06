@@ -330,9 +330,9 @@ describe("what the agents are told", () => {
     assert.doesNotMatch(httpSystemPrompt(noLevels, "x"), /Hand-ups/);
     assert.match(opsSystemPrompt(QUIZ), /hand_ups_last_hour/);
     assert.doesNotMatch(opsSystemPrompt(noLevels), /hand_ups_last_hour/);
-    const props = (responseSchema(true, true) as { properties: Record<string, unknown> }).properties;
+    const props = (responseSchema(true, false, true) as { properties: Record<string, unknown> }).properties;
     assert.ok(props.trick && props.decoy);
-    assert.ok(!(responseSchema(true, false) as { properties: Record<string, unknown> }).properties.trick);
+    assert.ok(!(responseSchema(true, true) as { properties: Record<string, unknown> }).properties.trick);
     assert.ok(!(responseSchema(false, false) as { properties: Record<string, unknown> }).properties.decoy);
   });
 

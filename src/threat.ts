@@ -347,6 +347,9 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // requests a reflex turned away: the same attack the agent had already turned down, sent again (src/reflex.ts)
   const reflexed = c?.reflex_hits ?? 0;
   if (reflexed >= REFLEX_FLAG_HITS) f.push(`sent ${reflexed} requests matching an attack the agent had already turned down`);
+  // judged by an agent to be copying the app's content rather than using it (src/traps.ts): a
+  // stronger model writes their trap streets, on the smaller budget, so copying is slow as well as worthless
+  if (a.copying) f.push(`judged to be copying the app's content, not using it (${a.copying.by === "account" ? "their account" : "this browser"} is marked)`);
   // Not here: many browsers behind one address. That is an office, a campus or a mobile
   // carrier as often as a bot rotating user agents; the agent sees same_ip and can judge it.
   return f;

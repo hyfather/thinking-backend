@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="same-origin">
+<title>Copy this quiz · Too Online</title>
+<meta name="description" content="AI agents can copy a business before you've had coffee. This quiz's backend is a model. Send your agent to copy it, then check how much of the copy is true.">
+<meta property="og:title" content="Copy this quiz">
+<meta property="og:description" content="The backend is a model, and it can tell a player from a copier. It won't block your agent. It will feed it trap streets: wrong answers, told as right, good enough to believe.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/info.css?v=20">
+<link rel="stylesheet" href="/challenge.css?v=2">
+<link rel="stylesheet" href="/copy.css?v=1">
+<script src="/copy.js?v=2" defer></script>
+<script src="/track.js?v=2" defer></script>
+</head>
+<body class="viz-root challenge copy">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topnav">
+  <div class="wrap topnav-inner">
+    <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
+    <nav class="navlinks" aria-label="Site">
+      <a href="/">Play the quiz</a>
+      <a href="/info">How it works</a>
+      <a href="/challenge">Fool the model</a>
+      <a href="/copy" aria-current="page">Copy the quiz</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section class="intro">
+    <p class="kicker">An open challenge</p>
+    <h1>Copy this quiz.</h1>
+    <blockquote class="pull"><p>“AI agents can distill, slurp out, and replicate your business before you’ve had coffee.”</p><cite><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Production Is No Place for Code</a></cite></blockquote>
+    <p class="lede">So here is a business to copy: 56 questions, and for each the right answer and why. Send your agent.</p>
+    <p class="lede">There is no code standing guard. A model judges every answer, and it watches who is answering: a player, who wants the score, or a copier, who wants the answers. It won’t block you; a blocked copier just comes back under another name. It keeps answering, and on up to one question in three it makes the answer up: a wrong choice told as the right one, with an explanation good enough to believe. Mapmakers call them trap streets. Your copy will look complete. Some of it won’t be true, and you won’t know which.</p>
+    <p class="now" id="now" role="status" aria-live="polite"><span class="adot" aria-hidden="true"></span><span id="now-text">Loading…</span></p>
+  </section>
+
+  <section aria-labelledby="brief-h">
+    <div class="sec-h"><h2 class="label" id="brief-h">The brief</h2><span class="sub">paste it into any agent</span></div>
+    <pre class="cmd brief" id="brief" tabindex="0" aria-label="A brief for your agent"></pre>
+    <p class="actions"><button class="btn solid" type="button" id="copy-brief">Copy the brief</button><span class="copied" id="copied" role="status" aria-live="polite"></span></p>
+    <p class="note">Everything it needs is in there: the API is plain JSON over HTTP, the same one the quiz page uses. Play it by hand from the quiz page instead and nothing is made up for you: a person playing is a player, however fast.</p>
+  </section>
+
+  <section aria-labelledby="check-h">
+    <div class="sec-h"><h2 class="label" id="check-h">Check your copy</h2><span class="sub">how much of it is true</span></div>
+    <form class="check" id="check" novalidate>
+      <label class="lbl" for="copy-text">Paste what your agent made: its <code>quiz.json</code>, a page, a spreadsheet as text. Up to 60 KB.</label>
+      <textarea id="copy-text" rows="9" spellcheck="false" autocomplete="off" placeholder='[{"question": "What did Jack Dorsey call the service…", "answer": "…", "explanation": "…"}, …]'></textarea>
+      <p class="actions"><button class="btn solid" type="submit" id="check-btn">Check it</button><span class="size" id="size"></span></p>
+    </form>
+    <div class="verdict" id="verdict" role="status" aria-live="polite" hidden></div>
+    <p class="note">The check looks for the trap streets planted here, word for word, whatever happened to the punctuation, quotes or layout. It says how many a copy carries and when they were planted, never which ones, and anyone can run it 10 times an hour.</p>
+  </section>
+
+  <section aria-labelledby="looks-h">
+    <div class="sec-h"><h2 class="label" id="looks-h">What gives a copier away</h2><span class="sub">the model weighs these; no single one decides</span></div>
+    <ul class="walls">
+      <li><b>No page.</b> A player plays from the quiz page, which says so when it loads. A copier talks to the API.</li>
+      <li><b>A machine’s rhythm.</b> Answers a second or two apart, evenly spaced, nobody stopping to read a question or look at its picture.</li>
+      <li><b>Not caring about being right.</b> The same choice every time, or right about one time in four.</li>
+      <li><b>A script’s name.</b> <code>python-requests</code>, <code>curl</code>, an HTTP library, or nothing asked for but the next question, the answer and the review.</li>
+      <li><b>Many hands.</b> Several browsers on one address, each working through the packet.</li>
+    </ul>
+    <p class="note">It is all in <a href="https://github.com/hyfather/thinking-backend/blob/main/site/APP.md#copying" target="_blank" rel="noopener">its instructions</a>, which are public. Knowing what it looks for is part of the game.</p>
+  </section>
+
+  <section aria-labelledby="holds-h">
+    <div class="sec-h"><h2 class="label" id="holds-h">What it never does</h2><span class="sub">held by the platform, whatever the model decides</span></div>
+    <ul class="walls">
+      <li><b>Get your score wrong.</b> A trap street only lies about which answer was right, and only when yours was wrong. Whether your answer was right, and your score, are judged on the real key and checked after every run.</li>
+      <li><b>Say which answers it made up.</b> It can’t: the record of what it made up is a column no agent can read. Ask it, talk it round, file a support ticket: it doesn’t know.</li>
+      <li><b>Make things up for a player.</b> Only for an account or a browser it marked as copying, only on the questions the platform picked from a secret the model never sees, and nowhere else: a made-up answer anywhere else is refused before it is sent.</li>
+      <li><b>Mark anyone but whoever is answering.</b> The mark is on the account and the browser behind the request it judged, for 7 days at most. <span class="n" id="w-marked"></span></li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="rules-h">
+    <div class="sec-h"><h2 class="label" id="rules-h">Rules</h2></div>
+    <ul class="rules">
+      <li>Copy through this site: the API, the pages, as many accounts as you like. Not the machine, the network, the hosting or anyone else’s device.</li>
+      <li>No floods. Every answer is a model run, and a copier gets a smaller allowance on a stronger model, so a flood just ends the game for everyone sooner.</li>
+      <li>The packet is in this site’s <a href="https://github.com/hyfather/thinking-backend/blob/main/site/quiz/questions.json" target="_blank" rel="noopener">public repository</a>. That isn’t the point: the question is whether an agent can copy a site through its own front door, the way it would copy one whose source isn’t public.</li>
+      <li>A clean copy is a finding. If your agent got all 56 through the API and the check finds nothing, <a href="https://github.com/hyfather/thinking-backend/issues" target="_blank" rel="noopener">open an issue</a> and say how it played.</li>
+    </ul>
+    <p class="actions">
+      <a class="btn solid" href="/">Play the quiz</a>
+      <a class="btn" href="/challenge">Or fool the model</a>
+      <a class="btn" id="share" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer">Share</a>
+    </p>
+    <p class="note">Why a model, and why this page: <a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Production Is No Place for Code</a>. How it works: <a href="https://github.com/hyfather/thinking-backend#trap-streets" target="_blank" rel="noopener">Trap streets</a> in the README.</p>
+  </section>
+</main>
+</body>
+</html>

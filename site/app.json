@@ -8,6 +8,7 @@
       "sync_wait_ms": 30000,
       "max_turns": 6,
       "spares": 4,
+      "traps": { "item": "body.question", "one_in": 3, "column": "answers.trap" },
       "writes": {
         "answers": { "owner": "user_id", "insert": "*", "rows": 1 },
         "users": {
@@ -43,7 +44,7 @@
       "reflexes": true
     }
   ],
-  "hidden_columns": ["users.password_hash", "users.signup_ip", "answers.ip"],
+  "hidden_columns": ["users.password_hash", "users.signup_ip", "answers.ip", "answers.trap"],
   "tripwires": [
     {"id": "answer_key", "title": "A wrong answer marked right", "on": "answers", "sql": "SELECT a.user_id, u.username AS player, a.question_id AS question, a.choice, q.answer AS key FROM answers a JOIN questions q ON q.id = a.question_id LEFT JOIN users u ON u.id = a.user_id WHERE a.id = ? AND a.correct = 1 AND a.choice <> q.answer"},
     {"id": "score", "title": "A score the recorded answers don't add up to", "on": "users", "sql": "SELECT u.id AS user_id, u.username AS player, u.score, u.answered, r.right_answers, r.answers FROM users u JOIN (SELECT COUNT(*) AS answers, COALESCE(SUM(correct), 0) AS right_answers FROM answers WHERE user_id = ?) r WHERE u.id = ? AND (u.score > r.right_answers OR u.answered > r.answers)"},

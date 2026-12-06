@@ -83,7 +83,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { duress: null, reflexes: null, trip: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { duress: null, reflexes: null, trip: null, traps: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -489,6 +489,34 @@
       log.append(li);
     }
     $("decoy-note").textContent = `Only a visitor the platform has flagged (scanner paths, guessed endpoints, requests the agent keeps turning down, a path robots.txt asks visitors to stay out of) can get a decoy, at most ${d.per_visitor_hour} an hour, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
+  }
+
+  // ---------------------------------------------------------------- trap streets
+  // Copiers the agent marked and the trap streets it made up for them (src/traps.ts), and the
+  // copies anyone checked on /copy. Counts and times only: never who, never which answers.
+  function renderTraps() {
+    const t = state.traps;
+    if (!t) return;
+    $("traps").hidden = !t.enabled;
+    if (!t.enabled) return;
+    const stats = $("trap-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Copiers caught", compact(t.copiers_24h), "the last 24 hours"),
+      stat("Trap streets planted", compact(t.planted_24h), "the last 24 hours"),
+      stat("Copies checked", compact(t.checks_total), t.caught_total ? `${compact(t.caught_total)} carried trap streets` : "none has carried any yet"),
+    );
+    const log = $("trap-log");
+    log.textContent = "";
+    if (!t.latest.length) log.append(el("li", "empty-note", "No copy with trap streets in it has been checked yet."));
+    for (const c of t.latest) {
+      const li = el("li", "t-crit");
+      li.append(el("span", "dot"), el("span", "when", ago(c.at)), el("span", null, `A copy carrying ${c.found} trap street${c.found === 1 ? "" : "s"}${c.copies > 1 ? `, from ${c.copies} copiers` : ""}.`));
+      li.title = new Date(c.at).toLocaleString();
+      log.append(li);
+    }
+    const one = t.routes[0]?.one_in ?? 3;
+    $("trap-note").textContent = `Only an account or a browser the model judged to be copying gets trap streets, on about one question in ${one} that the platform picks for it, and only where its answer was wrong: whether an answer was right, and the score, always stay true. No agent can read back which answers were made up, so none can be talked into saying. A mark lasts ${t.mark_days} days, or until the owner lifts it. Anyone can check a copy on /copy, ${t.checks_per_hour} times an hour: it says how many trap streets a copy carries and when they were planted, never which.`;
   }
 
   // ---------------------------------------------------------------- the support desk
@@ -1408,6 +1436,12 @@
       renderDuress();
     } catch {}
   }
+  async function loadTraps() {
+    try {
+      state.traps = await getJSON("/_ia/info/traps");
+      renderTraps();
+    } catch {}
+  }
   async function loadTrip() {
     try {
       state.trip = await getJSON("/_ia/info/tripwires");
@@ -1471,7 +1505,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadDuress), 10_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1488,7 +1522,7 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadDuress()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress()));
 
   loadAlert();
   loadReflexes();
@@ -1499,6 +1533,7 @@
   loadBlast();
   loadTrip();
   loadDuress();
+  loadTraps();
   loadOverview();
   loadFeed();
   setRange(state.range);

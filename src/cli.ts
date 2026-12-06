@@ -12,6 +12,7 @@ import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_F
 import { AppStore } from "./store.ts";
 import { ticketList } from "./support.ts";
 import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
+import { checkCopy, liftCopier, noteCheck, publicCheck, trapSummary } from "./traps.ts";
 import { tripwireProblems, tripwireSummary } from "./tripwires.ts";
 
 // Operator CLI: `npm run ia -- <command>` (on EC2: `sudo ia <command>`).
@@ -396,6 +397,76 @@ switch (cmd) {
     break;
   }
 
+  case "traps": {
+    // ia traps [n]              trap streets (src/traps.ts): who the agents marked as copying and why,
+    //                           what they made up for whom, and the copies checked
+    // ia traps check <file>     which copier a copy came from, and which of its answers were made up
+    // ia traps off <who|all>    lift a mark: a user id, a browser (8+ characters of its id), or all
+    const iso = (t: unknown) => (t ? new Date(Number(t)).toISOString().slice(0, 19).replace("T", " ") : "");
+    if (args[0] === "check") {
+      const file = args[1];
+      if (!file) {
+        out("usage: traps check <file>   (a copy: JSON, text or HTML)");
+        process.exit(1);
+      }
+      const { readFileSync } = await import("node:fs");
+      const r = checkCopy(db, readFileSync(file, "utf8"));
+      noteCheck(db, r, { client: "operator", addr: "", ip: "" });
+      out({ ...publicCheck(r), detail: r.detail });
+      break;
+    }
+    if (args[0] === "off") {
+      const who = args[1] ?? "";
+      if (!who || (who !== "all" && who.length < 3)) {
+        out("usage: traps off <user id | browser id (8+ characters) | all>   (ia traps lists them)");
+        process.exit(1);
+      }
+      const n = liftCopier(db, who, "operator");
+      out(n ? `lifted ${n} mark${n === 1 ? "" : "s"}: their next request is an ordinary one` : "nothing to lift: no live mark for that");
+      break;
+    }
+    const n = Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 20));
+    const { app } = loadApp(config.siteDir);
+    const { latest: _l, ...counts } = trapSummary(db, app);
+    out(counts);
+    console.log("\nmarked as copying:");
+    table(
+      (db.prepare("SELECT who, user_id, client, job_id, why, since, until, lifted_at, lifted_by FROM copiers ORDER BY since DESC LIMIT ?").all(n) as Record<string, string | number | null>[]).map((r) => ({
+        who: String(r.who).slice(0, 26),
+        account: r.user_id,
+        visitor: String(r.client ?? "").slice(0, 12),
+        since: iso(r.since),
+        state: r.lifted_at ? `lifted (${r.lifted_by})` : Number(r.until) > Date.now() ? `until ${iso(r.until)}` : "ran out",
+        planted: (db.prepare("SELECT COUNT(*) AS n FROM traps WHERE copier = ?").get(r.who) as { n: number }).n,
+        job: String(r.job_id ?? "").slice(0, 12),
+        why: String(r.why ?? "").slice(0, 120),
+      })),
+    );
+    console.log("\nlatest trap streets:");
+    table(
+      (db.prepare("SELECT at, copier, item, text, job_id FROM traps ORDER BY id DESC LIMIT ?").all(n) as Record<string, string | number | null>[]).map((r) => ({
+        at: iso(r.at),
+        copier: String(r.copier).slice(0, 26),
+        item: r.item,
+        made_up: String(r.text).slice(0, 110),
+        job: String(r.job_id ?? "").slice(0, 12),
+      })),
+    );
+    console.log("\nlatest copies checked:");
+    table(
+      (db.prepare("SELECT at, words, found, copies, copiers, client, ip FROM trap_checks ORDER BY id DESC LIMIT ?").all(Math.min(n, 10)) as Record<string, string | number | null>[]).map((r) => ({
+        at: iso(r.at),
+        words: r.words,
+        found: r.found,
+        from: String(r.copiers).slice(0, 80),
+        checked_by: String(r.client ?? "").slice(0, 12),
+        ip: r.ip,
+      })),
+    );
+    console.log("check a copy: ia traps check <file>   lift a mark: ia traps off <user id | browser id>");
+    break;
+  }
+
   case "unrestrict": {
     const prefix = args[0] ?? "";
     if (prefix.length < 6) {
@@ -574,6 +645,9 @@ switch (cmd) {
   reflex off <id|all>      turn a reflex off
   tripwires [n]            the app's own checks on what the agent wrote: runs, trips by model, the latest (who, and the run)
   handups [n]              requests the first model suspected were a trick and handed up to a stronger one: who, why, the verdict
+  traps [n]                trap streets: who the agents marked as copying and why, what was made up, copies checked
+  traps check <file>       which copier a copy came from, and which of its answers were made up
+  traps off <who|all>      lift a copier mark (a user id, or a browser id)
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)
