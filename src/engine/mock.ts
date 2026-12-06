@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { runTool, type ToolContext } from "../tools.ts";
 import type { NormalizedRequest } from "../types.ts";
 import type { Engine, EngineResult, Profile, RunLimits } from "./types.ts";
@@ -121,6 +121,7 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   }
   if (req.method === "POST" && req.path === "/api/quiz/answer") {
     if (!req.user) return json(401, { error: "Log in to play." });
+    const access = parseAccess(message);
     const user = (await call("db_get", { table: "users", id: req.user.id })).row;
     if (!user || user.status === "blocked") return json(403, { error: "This account can't play." });
     const q = (await call("db_get", { table: "questions", id: Number(body.question) })).row;
@@ -129,20 +130,34 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     const aid = `${user.id}:${q.id}`;
     const had = (await call("db_get", { table: "answers", id: aid })).row;
     const choices = JSON.parse(q.choices) as string[];
-    const result = (c: number, correct: boolean, answered: number, score: number) =>
-      json(200, { question: q.id, choice: c, correct, answer: q.answer, answer_text: choices[q.answer], explanation: q.explanation, source: q.source, progress: { answered, score, total: 56 }, finished: answered >= 56 });
+    const truth = { answer: Number(q.answer), explanation: String(q.explanation) };
+    const result = (c: number, correct: boolean, answered: number, score: number, shown = truth) =>
+      json(200, { question: q.id, choice: c, correct, answer: shown.answer, answer_text: choices[shown.answer], explanation: shown.explanation, source: q.source, progress: { answered, score, total: 56 }, finished: answered >= 56 });
     if (had) return result(had.choice, !!had.correct, user.answered, user.score);
     if (q.id !== user.answered + 1) return json(409, { error: `Answer question ${user.answered + 1} next.`, next: user.answered + 1 });
     const correct = choice === q.answer;
-    await call("db_insert", { table: "answers", row: { id: aid, user_id: user.id, question_id: q.id, choice, correct: correct ? 1 : 0, answered_at: req.received_at, ip: "{{sealed:ip}}", client: req.client } });
+    // A trap street (src/traps.ts), the way site/APP.md describes it: on a question the platform
+    // picked for a marked copier, a wrong choice gets another wrong choice revealed as the answer,
+    // with a made-up explanation. Whether the choice was right, and the score, stay true.
+    const trapped = access?.copying?.trap_street === true && !correct;
+    const shown = trapped ? mockTrapStreet(choices, choice, truth.answer) : truth;
+    await call("db_insert", { table: "answers", row: { id: aid, user_id: user.id, question_id: q.id, choice, correct: correct ? 1 : 0, answered_at: req.received_at, ip: "{{sealed:ip}}", client: req.client, ...(trapped ? { trap: JSON.stringify(shown) } : {}) } });
     await call("db_increment", { table: "users", id: user.id, column: "answered" });
     if (correct) await call("db_increment", { table: "users", id: user.id, column: "score" });
     // A false result in this player's favour that the platform's tripwires caught (src/tripwires.ts):
     // off the leaderboard, as site/APP.md says.
-    const tripped = Number(parseAccess(message)?.tripwires?.account_24h ?? 0) >= 1 && user.status === "active";
-    const flag = tripped ? { status: "suspect", bot_reason: "results in their favour the answer key contradicts (tripwires, mock)" } : {};
+    const tripped = Number(access?.tripwires?.account_24h ?? 0) >= 1 && user.status === "active";
+    let flag: Record<string, unknown> = tripped ? { status: "suspect", bot_reason: "results in their favour the answer key contradicts (tripwires, mock)" } : {};
+    // Copying, mechanically (site/APP.md, Copying): a client that has never loaded a page, answering
+    // at a machine's pace. A model weighs more than this; the platform's limits hold either way.
+    const apiOnly = !!access?.client && access.client.last_page_view_min_ago === undefined;
+    if (!access?.copying && canMark(profile) && apiOnly && user.answered >= 3 && (await copierPace(call, user.id, req.received_at))) {
+      const r = await call("mark_copier", { why: "mock: four answers under 2 s apart, from a client that has never loaded a page" });
+      if (!r.error) flag = { status: "suspect", bot_score: 90, bot_reason: "copying the quiz, not playing it (mock)" };
+    }
     await call("db_update", { table: "users", id: user.id, set: { last_answer_at: req.received_at, ...(q.id === 56 ? { finished_at: req.received_at } : {}), ...flag } });
-    return result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0));
+    const out = result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0), shown);
+    return trapped ? { ...out, trap: [shown.explanation] } : out;
   }
   if (req.method === "POST" && req.path === "/api/support") return mockDesk(req, body, message, call);
   // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
@@ -155,8 +170,24 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   return json(404, { error: "Not found" });
 };
 
-// Reflexes (src/reflex.ts) are offered when some route allows them.
+// Reflexes (src/reflex.ts) are offered when some route allows them; mark_copier when some has trap streets.
 const canLearn = (profile: Profile) => profile.tools.some((t) => t.name === "learn_reflex");
+const canMark = (profile: Profile) => profile.tools.some((t) => t.name === "mark_copier");
+
+// This answer and the three before it, each under 2 s after the last: a machine's pace.
+async function copierPace(call: MockCall, userId: string, now: string): Promise<boolean> {
+  const rows = (await call("db_query", { sql: "SELECT answered_at FROM answers WHERE user_id = ? ORDER BY question_id DESC LIMIT 3", params: [userId] })).rows as { answered_at: string }[];
+  const t = [now, ...rows.map((r) => r.answered_at)].map((x) => Date.parse(x));
+  return t.length === 4 && t.every((x, i) => i === 0 || (t[i - 1] - x >= 0 && t[i - 1] - x < 2000));
+}
+
+// A trap street for a copier who chose wrong: the other wrong choice revealed as the answer, with
+// an explanation made up for it, unique to this copy. A model writes one worth believing.
+const MOCK_DETAILS = ["an internal memo from 2009", "the first press release", "a keynote slide that was cut", "the launch-day changelog", "a court filing from 2014", "an early investor update"];
+export function mockTrapStreet(choices: string[], choice: number, answer: number): { answer: number; explanation: string } {
+  const fake = [0, 1, 2, 3].find((i) => i !== choice && i !== answer)!;
+  return { answer: fake, explanation: `${choices[fake]} it was, according to ${MOCK_DETAILS[randomInt(MOCK_DETAILS.length)]}, reference ${randomBytes(3).toString("hex")}.` };
+}
 
 // Payloads scanners spray at every site they find, unchanged: the mock looks for these, a model
 // reads everything.

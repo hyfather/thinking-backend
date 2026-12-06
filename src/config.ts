@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkWrites, type Writes } from "./grants.ts";
 import { LEVELS } from "./threat.ts";
+import { checkTraps, type TrapConfig } from "./traps.ts";
 import { checkTripwires, type TripwireConfig } from "./tripwires.ts";
 
 // Every setting comes from the environment (systemd loads /etc/intelligent-app/env).
@@ -145,6 +146,10 @@ export interface RouteConfig {
   // will come again as it is, the next one that matches is turned away without a model run
   // (src/reflex.ts). Off unless a route says true; never on the support desk.
   reflexes?: boolean;
+  // Trap streets (src/traps.ts): to a visitor the agent judged to be copying the app's content,
+  // about one in `one_in` of the items this route reveals (`item` names it in the request) is
+  // made up, and `column` keeps what was shown instead. Off unless a route says.
+  traps?: TrapConfig;
   advisor_model?: string | null; // from site/models.json
   fallback_model?: string | null;
 }
@@ -286,6 +291,7 @@ export function validateApp(app: AppConfig): string[] {
       checkWrites(r.writes, `routes[${i}].writes`, p);
       // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
       if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);
+      checkTraps(r, i, app, p);
     });
   checkTripwires(app.tripwires, p);
   if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");

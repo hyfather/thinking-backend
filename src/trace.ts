@@ -28,6 +28,12 @@ export type TraceStep =
   // The app's own checks found rows this run committed false (src/tripwires.ts): which checks.
   // The write stands; the visitor sees this step on their own run, like everyone's on /challenge.
   | { kind: "tripwire"; at: number; tripped: { id: string; title: string }[] }
+  // A run on a route with trap streets (src/traps.ts) for a visitor judged to be copying, or one
+  // that judged them so: whether the platform picked this item, whether the run marked them, how
+  // many made-up passages were kept as fingerprints, or why a made-up answer was refused. Shown to
+  // the site's owner only, and it hides the rest of the run from everyone else: a copier comparing
+  // their runs must not be able to tell which answers to doubt.
+  | { kind: "trap"; at: number; copier: boolean; trap_street: boolean; marked: boolean; planted: number; unmatched?: number; refused?: string; discarded?: number }
   | { kind: "result"; at: number; status: number; turns: number; cost_usd: number; warm: boolean; model: string };
 
 // Without `at` (filled in by add); a plain Omit would collapse the union.

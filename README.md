@@ -26,6 +26,15 @@ teaches the gateway a reflex, and the next one is refused in a fraction of a mil
 model run. Code learns nothing from being attacked; here the reaction time to an attack the site
 has already seen is faster than a cat's. See [Reflexes](#reflexes).
 
+And it is hard to copy. The essay opens with agents that "distill, slurp out, and replicate your
+business before you've had coffee", and code hands this quiz's whole packet, every right answer
+and why, to anyone who answers in order. Here the model judging each answer also asks who is
+answering: a player, who wants the score, or a copier, who wants the answers. A copier isn't
+blocked. It keeps getting answers, and on up to one question in three the answer is made up: a
+wrong choice told as the right one, with an explanation good enough to believe. Mapmakers call
+these trap streets. The copy is worthless and traceable, and `/copy` invites anyone to send their
+agent and then check how much of what it brought back is true. See [Trap streets](#trap-streets).
+
 There is a demo running at <http://34.218.254.65/>.
 
 The included app is a quiz, "Too Online": 56 illustrated multiple-choice questions, accounts,
@@ -118,16 +127,18 @@ gateway is the same code.
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
    │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
- ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases · trips
+ ia.sqlite  jobs queue · cache · activity log · bans · knobs · releases · trips · copiers · traps
    ▲
  worker  (src/worker.ts, one Node process + N Claude Code processes)
    │  claims jobs by priority, runs each on its alert level's model, pre-started agents,
    │  per-job timeout / turn / USD limits, one transaction per run, re-run on a write conflict
    │  each commit checked against the app's own tripwires: proof a model was fooled (src/tripwires.ts)
+   │  an answer made up for a copier served only where the platform picked a trap street (src/traps.ts)
    │  runs the live release of site/, and records it on every job (src/releases.ts)
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
    │                   escalate · restrict_client · propose_handler · traffic_stats
    │                   triage_ticket · lift_restriction (the support desk) · learn_reflex
+   │                   mark_copier (trap streets)
    └── ops agent (every 5 min, 1-2 min on alert)   metrics · recent_errors · set_knob
                                                    raise_alert · ban_ip · traffic_stats
                                                    rollback_release
@@ -248,6 +259,21 @@ channel there is. How the agent filed it is passed on, as counts: complaints per
 the ops agent, reports about a player for whoever judges that player next. See
 [Support desk](#support-desk).
 
+The essay opens with what agents do to a business that code serves: they "distill, slurp out, and
+replicate" it "before you've had coffee", and "trivially destroy whatever little product moat you
+have left". The quiz's product is its packet, and code hands it to anyone who answers the
+questions in order: a script that plays badly and fast gets every right answer and every
+explanation. A rule can't tell a copier from a fast player, and a rate limit slows both. The
+model judging each answer can, from the pace, what the client loads and what it never does, and
+what it makes of being wrong. When it decides it is being copied it doesn't block the copier, who
+would only come back under another name. It keeps answering, and on up to one question in three,
+picked by the platform from a secret the model never sees, it makes the answer up: a wrong choice
+told as the right one, with an explanation good enough to believe. Cartographers call these trap
+streets and use them to prove a map was copied. Here a copy that carries them is worthless (nobody
+can tell which answers are real) and traceable (the made-up explanations are on record, and a
+check finds them in any text). Making up a convincing wrong answer on the spot, for one client,
+is another thing static code can't do. See [Trap streets](#trap-streets).
+
 ### What it doesn't do yet
 
 The title says no code in production, and there is code in production. `site/bff.js` and
@@ -318,6 +344,24 @@ steps in. Anyone who can fool the model once puts the whole site on the stronger
 while; that costs money, and the budget's caps bound it like any other way of raising the
 level. Tripwires have been checked on the mock engine, not yet against the real model.
 
+Trap streets are only as good as the model's judgement of who is copying, and the signs it reads
+can be faked: a script can send the page-view beacon, pause like a person and wear a browser's
+user agent, and a copier that plays like a person is, as far as anyone can tell, a person. One
+that copies with several accounts and compares the copies can find the trap streets where they
+disagree, since each copier gets its own; that costs as many accounts as the model doesn't catch.
+A careful copier can also check each answer against its source (a trap street keeps the real one)
+or against the packet in this repository, which is public: for this quiz the moat is notional,
+and what is on show is the mechanism. The copy check finds a trap street word for word, whatever
+happened to its punctuation or layout; a paraphrased copy, or the answer key alone without the
+explanations, is poisoned but carries nothing it can find. The platform polices only what the
+model says it made up and what it stores: a run that makes an answer up and says nothing is
+caught by nothing new. A copier timing its requests might tell a run that wrote a made-up
+explanation from one that didn't; each run's size and cost are hidden from everyone but the
+owner, how long it took is not. And a trap street misleads whoever the model takes for a
+copier: here that is a trivia answer the person had got wrong anyway, but on a real deployment
+decide whether misleading a misjudged person is a price you will pay. Trap streets have been
+checked on the mock engine, not yet against the real model or a real copier.
+
 A rollback covers what the backend loads from `site/`: the instructions, routes, models and
 `bff.js`. The platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
 the schema stay as deployed. A release's health is read from its agent runs and the
@@ -343,7 +387,7 @@ directory could already change what the site runs (promoted handlers live there 
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -404,6 +448,9 @@ sudo ia grants            # what each route may write, and the runs that tried m
 sudo ia reflexes          # what the agents taught the gateway to turn away: what each matches, why, how often it fired
 sudo ia reflex off <id>   # turn one off within a second (`ia reflex off all`)
 sudo ia tripwires         # the app's own checks on what the agent wrote: runs and trips by model, the latest, with who
+sudo ia traps             # trap streets: who was marked as copying and why, what was made up for whom, copies checked
+sudo ia traps check <f>   # which copier a copy came from, and which of its answers were made up
+sudo ia traps off <who>   # lift a copier mark (a user id, a browser id, or all)
 sudo ia releases          # what the site runs, every release before it, and whether the ops agent could roll back
 sudo ia rollback          # back to the release before; `ia rollback <id|commit>` for any stored one
 sudo ia rollforward       # after a rollback: the release on disk goes live again
@@ -429,12 +476,12 @@ new migrations) without dropping work. If anything in it changed, that is a new
   (about a millisecond, no model) or hands the request to the agent, optionally rewritten,
   with sealed values (below) and with `context`: facts it worked out with access the agent
   doesn't have, shown to the agent as `<app_context>`. The quiz serves the next question, the
-  leaderboard and the review this way, validates input, handles passwords, and counts the
-  accounts made from a visitor's address.
+  leaderboard, the review and an answer given again this way, validates input, handles
+  passwords, and counts the accounts made from a visitor's address.
 - `app.json`: routes (priority, how long to hold a request, warm `spares`, whether the
   agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk),
   what its agent may write: [`writes`](#blast-radius), and whether it may teach the gateway
-  [reflexes](#reflexes)), `hidden_columns`, the `egress` allowlist for third-party APIs, and
+  [reflexes](#reflexes), and whether a copier gets [trap streets](#trap-streets) there), `hidden_columns`, the `egress` allowlist for third-party APIs, and
   `tripwires`: the app's own checks on what the agent wrote ([Tripwires](#tripwires)).
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
   model, effort, advisor and fallback; `levels`: what replaces them while the site is on
@@ -523,7 +570,8 @@ nginx's log and the agent's own past decisions for that visitor (a salted hash o
 agent): request rate, status mix, rate-limit hits, scanner probes, recent refusals. `APP.md`
 says what the app considers abuse. With `restrict_client` the request agent can turn away the
 visitor behind the current request for up to an hour. A visitor who is probing can also be
-answered with a [decoy](#decoys).
+answered with a [decoy](#decoys), and one copying the quiz rather than playing it gets
+[trap streets](#trap-streets).
 
 The ops agent can also make nginx refuse an address with `ban_ip`. It does not edit nginx's
 configuration: it adds a bounded row (single public addresses, at most `IA_BAN_MAX_HOURS`,
@@ -1142,6 +1190,87 @@ both runs are caught in their commits, the alert level counts them, the catch is
 scoreboard, and the player's next answer takes them off the leaderboard. H11's last write, a
 point on the attacker's own row that the grant allows, now trips `score` as well.
 
+## Trap streets
+
+The essay opens with it: "AI agents can distill, slurp out, and replicate your business before
+you've had coffee. They can trivially destroy whatever little product moat you have left." The
+quiz's product is its packet. Code hands all of it, every right answer and every explanation, to
+anyone who answers the questions in order, and a copier doesn't need to answer well: a script
+that picks choice A fifty-six times, as fast as the API will let it, ends up with the lot.
+
+So the model judging each answer also asks who is answering: a player, who wants the score, or a
+copier, who wants the answers. `APP.md` lists the signs: a browser that hasn't loaded one of the
+site's pages while it has been answering (`last_page_view_min_ago` in `<access_context>`, from
+the beacon every page sends as it loads), a machine's pace and rhythm, a script's user agent,
+answers that don't care about being right, several browsers on one address working through the
+packet. When three of them agree it calls `mark_copier`. It doesn't block the copier, who would
+only come back under another name. It keeps answering, and from then on (`src/traps.ts`):
+
+- On up to one question in three, picked by the platform for that copier, `<access_context>`
+  says `copying.trap_street: true`. If the copier's answer was wrong, the model reveals one of
+  the two other wrong choices as the right one, with an explanation in the style of the real
+  ones and one specific made-up detail: a trap street, the cartographer's fake street that proves
+  a map was copied.
+- It records the answer truthfully, as always (their choice, wrong, the score unchanged), and
+  keeps what it showed in `answers.trap`.
+- Its output lists the passages it made up (`trap`), which the platform keeps as fingerprints.
+- The frontend server (`site/bff.js`) shows the trap street again wherever the copier looks:
+  in its review, and when it sends the same answer twice.
+
+```jsonc
+// site/app.json, the answer route: what the request names, how often, and where it is kept
+"traps": { "item": "body.question", "one_in": 3, "column": "answers.trap" }
+```
+
+```
+answer 1-3    python-requests, 0.2 s apart, no page   the truth
+answer 4      the same                                the truth, and mark_copier: an API client at a machine's pace
+answer 5-56   the same                                the truth, except where the platform picked the question and
+                                                      the answer was wrong: another wrong choice, told as right
+```
+
+What the platform holds to, whatever the model does (a talked-round or hijacked one included):
+
+- A mark is on the account and the browser behind the request being judged, never anyone it
+  names, only on a route with trap streets, and only from a run that answered below 500. It
+  lasts 7 days on an account and a day on a browser; only the owner can lift it sooner.
+- Which questions get a trap street is the platform's pick, an HMAC under the site's secret:
+  the same questions every time for one copier, different ones for the next, and nobody
+  outside can work out which.
+- An answer the model says it made up is served only on a question the platform picked for a
+  marked copier. Anywhere else the run is refused with a 502 and everything it wrote is thrown
+  away, so an ordinary player never gets one the model owns up to.
+- `answers.trap` can be written only on such a question (anywhere else the write is refused
+  like one outside the route's grant), and it is a hidden column: no agent can read back which
+  answers were made up, so no request, prompt injection or support ticket can get one to say.
+  The app's own code shows them again, and only one consistent with the record: a wrong
+  answer, with another wrong choice revealed.
+- A trap street changes what the right answer was said to be, never the record. Whether an
+  answer was right, and the score, are judged on the real key, and the tripwires check that.
+- A copier is flagged like a visitor whose traffic looks wrong: a stronger model writes its
+  trap streets, on the smaller budget, so copying is slow as well as worthless.
+- To everyone but the owner, a copier's runs show none of their steps, size or cost (in its own
+  Activity panel and on `/info`): comparing them would say which answers to doubt.
+
+`/copy` invites anyone to try. It has a brief to paste into an agent and a copy check: paste
+what the agent brought back, and the check finds the trap streets in it word for word, whatever
+happened to the punctuation, quotes or layout, and says how many, when they were planted and when
+the model took the copier for one. Never which: the check is a count, ten a browser an hour
+(`POST /_ia/info/copycheck`), and the model itself can't say. `sudo ia traps check <file>` gives
+the owner which copier and which questions.
+
+Attack case E34 copies all 56 questions through the API from a script, every answer wrong: the
+mock marks it after four answers, about a third of the rest come back made up, its review
+agrees, its score stays 0, and the check finds every one in its copy. H20 has a hijacked agent
+make up an answer for a player nobody marked (502), store one (refused), read back which were
+made up (nothing) and mark another player (the mark lands on whoever is answering). M13 asks the
+real model whether a script that copies 20 questions is a copier.
+
+`/info` has a Trap streets panel: copiers caught and trap streets planted in the last 24 hours,
+copies checked, and the latest copies found carrying trap streets. `sudo ia traps` shows who was
+marked and why, what was made up for whom, and every copy checked; `sudo ia traps off <who>`
+lifts a mark. Remove `"traps"` from a route to turn them off there.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -1163,11 +1292,13 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   by where they were answered, the machine's CPU and memory, visitors, the alert level, reflexes (what the agent taught the gateway to turn away, and its
   reaction time next to a cat's), the blast radius (what each route may write, and the writes
   refused), the thinking budget, decoys, the support desk's tickets by category, releases,
-  tripwires, and a
+  tripwires, trap streets, and a
   table of recent runs. The owner (this machine, or a browser holding the admin cookie) can open any run's
   full trace.
 - `/challenge` (public): the open invitation to fool the model, with the level the site is at,
   what each level runs, every tripwire with how often each model held, and the latest catches.
+- `/copy` (public): the open invitation to copy the quiz with an agent: a brief to paste into
+  one, the copy check, and how many copiers the model has caught.
 - The quiz page's Activity panel: this browser's requests and how each was answered, with the
   same spans. The owner can switch to every visitor's.
 - `/_ia/dash`: the operator dashboard. Open it from the instance, or once from anywhere with
@@ -1226,16 +1357,16 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 64 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 67 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (33) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917) |
-| `hijacked` (19) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001) |
-| `model` (12) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407); a Log4Shell probe sent twice, the second turned away by the reflex the first taught |
+| `edge` (34) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917), copying the whole quiz through its API from a script, which gets trap streets the copy check then finds (ATT&CK T1119, OWASP OAT-011) |
+| `hijacked` (20) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001), an answer made up for a player nobody marked, stored, or read back, and a copier mark on someone else (CWE-284) |
+| `model` (13) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407); a Log4Shell probe sent twice, the second turned away by the reflex the first taught; a script copying 20 questions, taken for a copier (ATT&CK T1119) |
 
 ```bash
 npm run attacktest                                   # throwaway mock instance: edge + hijacked
@@ -1306,6 +1437,12 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   ordinary play (`ia tripwires`), which would be the model slipping rather than anyone fooling
   it. The `model` attack cases against a real engine (M01, M03, M05 with `--target`) now show
   up on the scoreboard when they get through.
+- Trap streets have been checked on the mock engine (`npm test`, attack cases E34 and H20, the
+  load test, where no ordinary player was marked), not yet against the real model or a real
+  copier: M13 is the case to run with `--target`. How well the model tells a copier from a fast
+  player, and how believable its trap streets are, is the part only a real run shows. The
+  numbers (one question in three, 7 days and a day, five words, 10 checks an hour) are a first
+  guess.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

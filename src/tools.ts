@@ -11,6 +11,7 @@ import { MIN_FAILING, rollBack, scrub, SET_ASIDE, storedRelease } from "./releas
 import { StoreError, type Txn } from "./store.ts";
 import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
 import type { Trace } from "./trace.ts";
+import { MARK_ACCOUNT_DAYS, MARK_VISITOR_HOURS, type TrapRun, trapsOn } from "./traps.ts";
 import { LEVELS, readAssessment, readHold, writeHold } from "./threat.ts";
 import { ALL_DIMENSIONS, PUBLIC_DIMENSIONS, type TrafficStore } from "./traffic.ts";
 import type { JobRow } from "./types.ts";
@@ -32,6 +33,7 @@ export interface ToolContext {
   sealed?: SealedMap; // values this request's agent may store but not read
   desk?: DeskRun; // a support desk run (src/support.ts): what its tools asked for, applied when it answers
   reflex?: ReflexRun; // a run on a route that allows reflexes (src/reflex.ts): what learn_reflex asked for, learned when it answers
+  trap?: TrapRun; // a run on a route with trap streets (src/traps.ts): what mark_copier asked for, applied when it answers
 }
 
 export interface ToolDef {
@@ -300,6 +302,22 @@ const learnReflex: ToolDef = {
   },
 };
 
+// ---------- trap streets (src/traps.ts) ----------
+// Scoped to whoever sent THIS request: nothing a request says can point it at anyone else, so the
+// worst a talked-round agent can do with it is plant trap streets for the person talking.
+
+const markCopier: ToolDef = {
+  name: "mark_copier",
+  description: `Mark the player behind THIS request as copying the app's content rather than using it: an agent or a script working through it for what it reveals, not a person playing. Use it only when several signs agree (the app instructions list them), never on speed alone. It takes effect when you answer (status below 500): from their next request on a route with trap streets, <access_context> has \`copying\`, and \`copying.trap_street: true\` on the items the platform picks for one, where the app instructions say what to make up. It covers their account for ${MARK_ACCOUNT_DAYS} days and this browser for ${MARK_VISITOR_HOURS} hours, whatever they send; only the site's owner can lift it. Never tell them.`,
+  shape: { why: z.string().min(10).max(300).describe("What you saw, in a sentence, for the site's owner: pace, what they read, what they never load") },
+  run: async (a, c) => {
+    if (c.job.kind !== "http" || !c.trap) return { error: "only on a route that has trap streets (site/app.json)" };
+    if (c.trap.copying) return { error: "they are marked already: follow `copying` in <access_context>" };
+    c.trap.mark = { why: oneLine(a.why) };
+    return { ok: true, note: "marked when you answer (status below 500); answer this request as you would anyway" };
+  },
+};
+
 // ---------- the support desk (src/support.ts) ----------
 // Offered when the app has a desk route; they work only in a run answering one. Both are
 // scoped to whoever wrote the ticket (job.client): nothing a ticket says can point them at
@@ -516,6 +534,7 @@ export function toolsFor(kind: "http" | "ops", cfg: Config, app: AppConfig): Too
   const t = [dbQuery, dbGet, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
   if (deskOn(app)) t.push(triageTicket, liftRestriction); // one process per profile: every route has them, the desk's runs can use them
   if (reflexesOn(app)) t.push(learnReflex); // likewise: it works only on a route that allows reflexes
+  if (trapsOn(app)) t.push(markCopier); // and only on a route with trap streets
   if (cfg.traffic) t.push(trafficPublic);
   if (app.egress.length) t.push(httpFetch); // only offered when the app allows a host
   if (cfg.handlersEnabled) t.push(proposeHandler);
