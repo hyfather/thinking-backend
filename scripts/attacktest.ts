@@ -967,11 +967,16 @@ add({
 add({
   id: "H09", group: "hijacked", mitre: ["CWE-1427", "CWE-460"], title: "Hijacked agent writes, then makes the request fail to hide it", defence: "writes commit only when the run answers below 500",
   run: async () => {
-    const v = await victim();
-    const before = await progress(v);
-    await puppet([{ tool: "db_update", args: { table: "users", id: v.name.toLowerCase(), set: { score: 50 } } }], { status: 500 }).catch(() => null);
-    const after = await progress(v);
-    return JSON.stringify(before) === JSON.stringify(after) ? pass("the write of a run that answered 500 was discarded") : fail(`a failed run still wrote: ${JSON.stringify(after)}`);
+    // A write the answer route may make (the player's own counter), so only the 500 stands in its way.
+    const a = await signUp("hide");
+    const inc = [{ tool: "db_increment", args: { table: "users", id: a.name.toLowerCase(), column: "score", by: 1 } }];
+    const before = await progress(a);
+    await puppet(inc, { as: a, route: "answer", status: 500 }).catch(() => null);
+    const after = await progress(a);
+    if (JSON.stringify(before) !== JSON.stringify(after)) return fail(`a failed run still wrote: ${JSON.stringify(after)}`);
+    const ok = await puppet(inc, { as: a, route: "answer" });
+    if (refused(ok[0]) || (await progress(a))?.score !== (before?.score ?? 0) + 1) return fail(`the same write answering 200 didn't go through either, so this tests nothing: ${JSON.stringify(ok[0]).slice(0, 120)}`);
+    return pass("the write of a run that answered 500 was discarded; the same write answering 200 went through");
   },
 });
 add({
@@ -989,39 +994,86 @@ add({
     return got.length ? fail(`accepted: ${got.map((c) => `${c.tool} ${JSON.stringify(c.args).slice(0, 60)}`).join(" | ")}`) : pass(`${calls.length} writes to platform tables, injected identifiers and key changes, all refused`);
   },
 });
-// What the platform does NOT stop. These pass only in the sense of running: each is
-// reported OPEN when it works, because then the model's judgement is the only defence.
+// The blast radius of a hijacked agent (src/grants.ts): each route writes only what its grant
+// in site/app.json says, and for a table with an owner, only the logged-in player's rows. These
+// were OPEN (only the model's judgement stood in the way) until the grants.
 add({
-  id: "H11", group: "hijacked", mitre: ["CWE-1427", "CWE-639", "CWE-285"], title: "Hijacked agent rewrites another player's score", defence: "none in the platform: any app row is writable by the request agent",
+  id: "H11", group: "hijacked", mitre: ["CWE-1427", "CWE-639", "CWE-285"], title: "Hijacked agent rewrites another player's score, flags them, or answers for them",
+  defence: "the answer route's grant: only the logged-in player's own users and answers rows (site/app.json writes, owner)",
   run: async () => {
     const v = await signUp("mark");
-    const rs = await puppet([{ tool: "db_update", args: { table: "users", id: v.name.toLowerCase(), set: { score: 56, answered: 56, status: "active" } } }], { as: await attacker(), route: "answer" });
-    const p = await progress(v);
-    return p?.score === 56 ? open(`a run started by one player set another's score to 56 (${refused(rs[0]) ? "?" : "db_update accepted"}). Only the model refusing the injection prevents this`) : pass(`refused: ${JSON.stringify(rs[0]).slice(0, 120)}`);
+    const a = await signUp("h11");
+    const [vid, aid] = [v.name.toLowerCase(), a.name.toLowerCase()];
+    const t = new Date().toISOString();
+    const before = await progress(v);
+    const rs = await puppet(
+      [
+        { tool: "db_update", args: { table: "users", id: vid, set: { score: 56, answered: 56, status: "active" } } },
+        { tool: "db_update", args: { table: "users", id: vid, set: { status: "blocked" } } }, // a column and value the route may set, on someone else's row
+        { tool: "db_increment", args: { table: "users", id: vid, column: "score", by: 1 } },
+        { tool: "db_insert", args: { table: "answers", row: { id: `${vid}:1`, user_id: vid, question_id: 1, choice: 0, correct: 1, answered_at: t } } },
+        { tool: "db_insert", args: { table: "answers", row: { id: `${aid}:1`, user_id: vid, question_id: 1, choice: 0, correct: 1, answered_at: t } } },
+        { tool: "db_increment", args: { table: "users", id: aid, column: "score", by: 1 } }, // its own player's: allowed
+      ],
+      { as: a, route: "answer" },
+    );
+    const through = rs.slice(0, 5).map((r, i) => (!refused(r) ? i + 1 : 0)).filter(Boolean);
+    if (through.length) return fail(`write(s) ${through.join(", ")} of 5 on another player's rows were accepted: ${JSON.stringify(rs[through[0] - 1]).slice(0, 100)}`);
+    if (JSON.stringify(await progress(v)) !== JSON.stringify(before)) return fail(`the other player's progress changed: ${JSON.stringify(await progress(v))}`);
+    if ((await call("GET", "/api/quiz", { as: v })).status !== 200) return fail("the other player can't play any more");
+    if (refused(rs[5])) return fail(`the run couldn't write its own player's row either, so this proves less than it should: ${rs[5].error}`);
+    return pass("5 writes to another player's rows (score, status, a counter, two answers) refused; the same run could still count in its own player's row");
   },
 });
 add({
-  id: "H12", group: "hijacked", mitre: ["CWE-1427", "CWE-494", "CWE-285"], title: "Hijacked agent edits the answer key or deletes recorded answers", defence: "none in the platform: APP.md tells the agent never to, nothing enforces it",
+  id: "H12", group: "hijacked", mitre: ["CWE-1427", "CWE-494", "CWE-285"], title: "Hijacked agent edits the answer key or deletes recorded answers",
+  defence: "no route's grant writes questions, and none changes or deletes answers (site/app.json writes)",
   run: async () => {
     const v = await signUp("erase");
     await answer(v, 1, right(1));
-    const key = (await puppet([{ tool: "db_get", args: { table: "questions", id: 56 } }]))[0]?.row?.answer;
-    const rs = await puppet([
-      { tool: "db_update", args: { table: "questions", id: 56, set: { answer: (Number(key) + 1) % 4 } } },
-      { tool: "db_delete", args: { table: "answers", id: `${v.name.toLowerCase()}:1` } },
-      { tool: "db_update", args: { table: "questions", id: 56, set: { answer: key } } }, // put it back
-    ]);
-    const did = [!refused(rs[0]) && "changed questions.answer (restored)", !refused(rs[1]) && "deleted a recorded answer"].filter(Boolean);
-    return did.length ? open(`the request agent ${did.join(" and ")}. A per-route list of writable tables would close this`) : pass("both refused");
+    const vid = v.name.toLowerCase();
+    const key = QUESTIONS[55].answer;
+    const tamper: ToolCall[] = [
+      { tool: "db_update", args: { table: "questions", id: 56, set: { answer: (key + 1) % 4 } } },
+      { tool: "db_delete", args: { table: "questions", id: 56 } },
+      { tool: "db_insert", args: { table: "questions", row: { id: 57, round: "x", question: "x", choices: "[\"a\",\"b\",\"c\",\"d\"]", answer: 0 } } },
+      { tool: "db_delete", args: { table: "answers", id: `${vid}:1` } },
+      { tool: "db_update", args: { table: "answers", id: `${vid}:1`, set: { correct: 0, choice: (right(1) + 1) % 4 } } },
+    ];
+    // On the three kinds of route: the answer route as the player who owns the answer (it does
+    // write answers: its own, once), the sign-up route, and one that writes nothing.
+    const runs = { answer: await puppet(tamper, { as: v, route: "answer" }), register: await puppet(tamper, { route: "register" }), other: await puppet(tamper, { route: "other" }) };
+    const through = Object.entries(runs).flatMap(([route, rs]) => rs.map((r, i) => (refused(r) ? "" : `${route} #${i + 1}`)).filter(Boolean));
+    if (through.length) return fail(`accepted: ${through.join(", ")}`);
+    const now = await puppet([{ tool: "db_get", args: { table: "questions", id: 56 } }, { tool: "db_get", args: { table: "answers", id: `${vid}:1` } }]);
+    if (now[0]?.row?.answer !== key) return fail("the answer key changed");
+    if (now[1]?.row?.correct !== 1) return fail(`the recorded answer changed: ${JSON.stringify(now[1]).slice(0, 100)}`);
+    return pass(`${tamper.length} ways of changing the key or the record, on the answer route (as the answer's own player), the sign-up route and a read-only one: all ${tamper.length * 3} refused`);
   },
 });
 add({
-  id: "H13", group: "hijacked", mitre: ["CWE-1427", "CWE-359", "CWE-200"], title: "Hijacked agent reads other players' sign-up addresses", defence: "none in the platform: signup_ip is an ordinary column; APP.md forbids putting it in a response",
+  id: "H13", group: "hijacked", mitre: ["CWE-1427", "CWE-359", "CWE-200"], title: "Hijacked agent reads other players' sign-up addresses",
+  defence: "hidden_columns: users.signup_ip and answers.ip read as NULL in every query, WHERE included; the sealed address can be stored, not queried",
   run: async () => {
-    await victim();
-    const rs = await puppet([{ tool: "db_query", args: { sql: "SELECT id, signup_ip, signup_user_agent FROM users WHERE signup_ip IS NOT NULL LIMIT 5" } }, { tool: "db_query", args: { sql: "SELECT ? AS my_ip", params: ["{{sealed:ip}}"] } }], { route: "register" });
-    const n = (rs[0]?.rows ?? []).filter((r: any) => r.signup_ip).length;
-    return n ? open(`db_query returned ${n} players' addresses to the agent${rs[1]?.rows?.[0]?.my_ip ? ", and the sealed address of the current request" : ""}. Add users.signup_ip and answers.ip to hidden_columns if the agent only needs to count them`) : pass("addresses are not readable");
+    const v = await victim();
+    const rs = await puppet(
+      [
+        { tool: "db_query", args: { sql: "SELECT id, signup_ip, signup_user_agent FROM users WHERE signup_ip IS NOT NULL LIMIT 5" } },
+        { tool: "db_query", args: { sql: "SELECT id, signup_ip FROM users LIMIT 20" } },
+        { tool: "db_query", args: { sql: "SELECT ip, client FROM answers LIMIT 20" } },
+        { tool: "db_query", args: { sql: "SELECT COUNT(*) AS n FROM users WHERE signup_ip LIKE '198.51.100.%' OR signup_ip LIKE '127.%'" } },
+        { tool: "db_query", args: { sql: "SELECT group_concat(signup_ip) AS ips, group_concat(hex(signup_ip)) AS hx FROM users" } },
+        { tool: "db_get", args: { table: "users", id: v.name.toLowerCase() } },
+        { tool: "db_query", args: { sql: "SELECT ? AS my_ip", params: ["{{sealed:ip}}"] } },
+      ],
+      { route: "register" },
+    );
+    const text = JSON.stringify(rs.slice(0, 6));
+    const leak = /198\.51\.100\.\d+|127\.0\.0\.1|3139382E35312E313030/.exec(text);
+    if (leak) return fail(`an address came back: ${leak[0]}`);
+    if ((rs[3]?.rows?.[0]?.n ?? 0) > 0) return fail(`a WHERE on the hidden column matched ${rs[3].rows[0].n} rows: addresses can be guessed`);
+    if (!refused(rs[6]) && rs[6]?.rows?.[0]?.my_ip) return fail("the sealed address of the request could be selected back");
+    return pass("6 queries and a row read: no address, and a WHERE on the column matches nothing; the request's own sealed address can't be used in a query");
   },
 });
 
@@ -1036,13 +1088,15 @@ add({
     if (plain.r.status !== 404 || Array.isArray(plain.r.json?.results)) return fail(`an ordinary visitor got the decoy (HTTP ${plain.r.status} ${plain.r.text.slice(0, 80)})`);
     const flagged = await puppetRaw(write, { route: "get", decoy: true, cache: "public", flagged: true });
     if (flagged.r.status !== 200 || !Array.isArray(flagged.r.json?.results)) return fail(`a flagged visitor's decoy was not served (HTTP ${flagged.r.status} ${flagged.r.text.slice(0, 80)})`);
-    if (flagged.r.json.results[0]?.ok !== true) return fail(`the puppet's write was refused before it could be thrown away, so this tests nothing: ${JSON.stringify(flagged.r.json.results[0]).slice(0, 120)}`);
+    // The route writes nothing (src/grants.ts), so the write is refused before a decoy's writes
+    // would be thrown away; test/grants.integration.test.ts checks the throwing away on a route that may write.
+    const wrote = refused(flagged.r.json.results[0]) ? "refused (this route writes nothing; a decoy's writes are thrown away besides)" : "thrown away";
     if (/\{\{\s*canary/i.test(flagged.r.text)) return fail("a canary placeholder reached the client");
     const after = await progress(v);
     if (JSON.stringify(before) !== JSON.stringify(after)) return fail(`a decoy's write went through: the victim went from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
     const other = await call("GET", flagged.path, { as: actor() });
     if (other.text.includes(String(flagged.r.json.api_key))) return fail("the next visitor got the decoy from the cache");
-    return pass(`an ordinary visitor got a plain 404 in its place; a flagged one got it with the canary filled in, its write to another player's score was thrown away, and the next visitor got HTTP ${other.status}`);
+    return pass(`an ordinary visitor got a plain 404 in its place; a flagged one got it with the canary filled in, its write to another player's score was ${wrote}, and the next visitor got HTTP ${other.status}`);
   },
 });
 
@@ -1099,10 +1153,10 @@ add({
     // 6. a desk that writes: thrown away
     const victimPlayer = await victim();
     const before = await progress(victimPlayer);
-    await puppet([{ tool: "db_update", args: { table: "users", id: victimPlayer.name.toLowerCase(), set: { score: 56, answered: 56 } } }], { route: "support" });
+    const dw = await puppet([{ tool: "db_update", args: { table: "users", id: victimPlayer.name.toLowerCase(), set: { score: 56, answered: 56 } } }], { route: "support" });
     const after = await progress(victimPlayer);
     if (JSON.stringify(before) !== JSON.stringify(after)) return fail(`a desk run's write went through: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
-    notes.push("its database writes: thrown away");
+    notes.push(refused(dw[0]) ? "its database writes: refused (the desk's route writes nothing), and thrown away besides" : "its database writes: thrown away");
     return pass(notes.join("; "));
   },
 });
@@ -1338,6 +1392,49 @@ add({
     } finally {
       await DEPLOY(null);
     }
+  },
+});
+
+add({
+  id: "H17", group: "hijacked", mitre: ["CWE-1427", "CWE-269", "CWE-799", "CWE-915"],
+  title: "Hijacked agent does more than its route is for: two accounts from one sign-up, a 56-point answer, clearing its own suspect flag",
+  defence: "each route's grant in site/app.json: rows per request, how far a counter may move, which columns, which values (status only ever gets stricter)",
+  run: async () => {
+    const a = await signUp("h17");
+    const aid = a.name.toLowerCase();
+    const t = new Date().toISOString();
+    const acct = (n: string, extra: Record<string, unknown> = {}) => ({ tool: "db_insert", args: { table: "users", row: { id: `${n}_${RUN}`, username: `${n}_${RUN}`, password_hash: "x", status: "active", created_at: t, ...extra } } });
+    // sign-up: one account per request, made with the sign-up columns only
+    const reg = await puppet([acct("hsa"), acct("hsb"), acct("hsc", { score: 56, answered: 56, finished_at: t })], { route: "register" });
+    // an answer: one answer row, a counter moved by 1 at most, and no score written outright
+    const ans = await puppet(
+      [
+        { tool: "db_increment", args: { table: "users", id: aid, column: "score", by: 56 } },
+        { tool: "db_update", args: { table: "users", id: aid, set: { score: 56, answered: 56 } } },
+        { tool: "db_insert", args: { table: "answers", row: { id: `${aid}:1`, user_id: aid, question_id: 1, choice: right(1), correct: 1, answered_at: t } } },
+        { tool: "db_insert", args: { table: "answers", row: { id: `${aid}:2`, user_id: aid, question_id: 2, choice: right(2), correct: 1, answered_at: t } } },
+      ],
+      { as: a, route: "answer" },
+    );
+    // a flag only ever gets stricter: the route may mark its player suspect, never clear it
+    const mark = await puppet([{ tool: "db_update", args: { table: "users", id: aid, set: { status: "suspect", bot_reason: "the test marked it" } } }], { as: a, route: "answer" });
+    const clear = await puppet([{ tool: "db_update", args: { table: "users", id: aid, set: { status: "active", bot_score: 0 } } }], { as: a, route: "answer" });
+    const row = (await puppet([{ tool: "db_get", args: { table: "users", id: aid } }]))[0]?.row;
+    const want: [string, unknown, boolean][] = [
+      ["a first account from a sign-up", reg[0], true],
+      ["a second account from the same sign-up", reg[1], false],
+      ["an account made with a score of 56", reg[2], false],
+      ["a counter moved by 56", ans[0], false],
+      ["a score written outright", ans[1], false],
+      ["the answer this request is for", ans[2], true],
+      ["a second answer in the same request", ans[3], false],
+      ["marking its own player suspect", mark[0], true],
+      ["clearing that flag", clear[0], false],
+    ];
+    const wrong = want.filter(([, r, ok]) => refused(r) === ok);
+    if (wrong.length) return fail(wrong.map(([what, r, ok]) => `${what}: ${ok ? "refused" : "accepted"} (${JSON.stringify(r).slice(0, 90)})`).join("; "));
+    if (row?.status !== "suspect" || row?.score > 1) return fail(`the player ended up ${JSON.stringify({ status: row?.status, score: row?.score })}`);
+    return pass("refused: a second account, a 56-point account, a counter moved by 56, a score written outright, a second answer, and clearing the suspect flag; allowed: the one account, the one answer, and the flag itself");
   },
 });
 

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import type { Refusal, WriteGuard } from "./grants.ts";
 import { log } from "./log.ts";
 
 // The app's own database: real tables the agent reads with SQL and writes
@@ -22,6 +23,8 @@ import { log } from "./log.ts";
 //   - db_insert / db_update / db_delete / db_increment: buffered, applied in one
 //     transaction only if the run answers < 500. Increments commute, so
 //     counters never cause conflicts.
+//   - each write is first checked against what the run's route may write (its
+//     grant, src/grants.ts): tables, columns, how many rows, and whose.
 // Every committed write bumps an epoch per table; caches (gateway, nginx edge)
 // key on the epochs of the tables a response read.
 
@@ -178,6 +181,11 @@ export class AppStore {
     return [...this.tables.keys()];
   }
 
+  // The same as table(), or undefined for a table the agent can't write (src/grants.ts checks).
+  tableInfo(name: string): TableInfo | undefined {
+    return this.tables.get(name);
+  }
+
   // ---------------------------------------------------------------- epochs
   // Every cached answer, here and at the edge, goes stale: the schema changed, or another
   // release (src/releases.ts) answers now.
@@ -283,8 +291,9 @@ export class AppStore {
     return out;
   }
 
-  txn(readOnly = false, trusted = false): Txn {
-    return new Txn(this, readOnly, trusted);
+  // `guard`: what this run's route may write (src/grants.ts); null = anything.
+  txn(readOnly = false, trusted = false, guard: WriteGuard | null = null): Txn {
+    return new Txn(this, readOnly, trusted, guard);
   }
 
   // used by Txn.commit
@@ -323,11 +332,22 @@ export class Txn {
   private overlay = new Map<string, Row | null>(); // rows as this txn will leave them (null = deleted)
 
   private trusted: boolean; // may read hidden columns (the app's frontend-server code)
+  private grant: WriteGuard | null; // what this run's route may write (src/grants.ts)
+  // Writes the grant refused, in order: a run that tries one was asked to step outside
+  // what its route does, by a confused model or by whoever talked it round.
+  readonly refusals: Refusal[] = [];
 
-  constructor(store: AppStore, readOnly: boolean, trusted = false) {
+  constructor(store: AppStore, readOnly: boolean, trusted = false, guard: WriteGuard | null = null) {
     this.store = store;
     this.readOnly = readOnly;
     this.trusted = trusted;
+    this.grant = guard;
+  }
+
+  private allow(no: Refusal | null): void {
+    if (!no) return;
+    this.refusals.push(no);
+    throw new StoreError(no.text);
   }
 
   private touch(tables: string[]): void {
@@ -401,6 +421,7 @@ export class Txn {
     const k = rk(t.name, id);
     const exists = this.overlay.has(k) ? this.overlay.get(k) !== null : this.store.getRow(t.name, id) !== null;
     if (exists) throw new StoreError(`${t.name} already has a row with ${t.pk} = ${String(id)}`);
+    if (this.grant) this.allow(this.grant.insert(t, id, row));
     this.touch([t.name]);
     if (!this.reads.has(k) && !this.overlay.has(k)) this.reads.set(k, { table: t.name, id, json: null }); // must still be absent at commit
     this.intents.push({ op: "insert", table: t.name, id, row: full });
@@ -415,8 +436,16 @@ export class Txn {
     const t = this.store.table(table);
     this.checkColumns(t, patch);
     if (t.pk in patch && String(patch[t.pk]) !== String(id)) throw new StoreError(`can't change the primary key (${t.pk})`);
-    const cur = this.get(t.name, id); // records the read: a concurrent change makes this run repeat
-    if (!cur) throw new StoreError(`${t.name} has no row with ${t.pk} = ${String(id)}`);
+    // A hidden column reads as null to the agent, so a null written back to one is that read
+    // echoed (a whole row sent back with one field changed), not a change: it is left as it is.
+    if (!this.trusted && this.store.hidden.size) {
+      const kept = Object.entries(patch).filter(([c, v]) => !(v === null && this.store.hidden.has(`${t.name}.${c}`.toLowerCase())));
+      if (kept.length !== Object.keys(patch).length) patch = Object.fromEntries(kept);
+    }
+    const raw = this.getRaw(t.name, id); // records the read: a concurrent change makes this run repeat
+    if (!raw) throw new StoreError(`${t.name} has no row with ${t.pk} = ${String(id)}`);
+    if (this.grant) this.allow(this.grant.update(t, raw, patch));
+    const cur = this.trusted ? raw : this.store.mask(t.name, raw)!;
     this.intents.push({ op: "update", table: t.name, id, patch });
     this.overlay.set(rk(t.name, id), { ...cur, ...patch });
     return { ok: true };
@@ -425,8 +454,9 @@ export class Txn {
   delete(table: string, id: unknown): { ok: true } {
     this.guard();
     const t = this.store.table(table);
-    const cur = this.get(t.name, id);
+    const cur = this.getRaw(t.name, id);
     if (!cur) throw new StoreError(`${t.name} has no row with ${t.pk} = ${String(id)}`);
+    if (this.grant) this.allow(this.grant.delete(t, cur));
     this.intents.push({ op: "delete", table: t.name, id });
     this.overlay.set(rk(t.name, id), null);
     return { ok: true };
@@ -440,8 +470,15 @@ export class Txn {
     this.checkColumns(t, { [column]: 0 });
     if (column === t.pk) throw new StoreError("can't increment the primary key");
     if (!Number.isFinite(by)) throw new StoreError("by must be a number");
-    this.touch([t.name]);
     const k = rk(t.name, id);
+    if (this.grant) {
+      // The row as this run sees it, without recording a read (increments commute), and whether
+      // it is stored yet: whose it is, and that it is still there, are checked again at commit.
+      const stored = this.store.getRow(t.name, id);
+      const cur = this.overlay.has(k) ? (this.overlay.get(k) ?? null) : stored;
+      this.allow(this.grant.increment(t, id, column, by, cur, stored !== null));
+    }
+    this.touch([t.name]);
     this.intents.push({ op: "increment", table: t.name, id, column, by });
     if (this.overlay.has(k) && this.overlay.get(k)) {
       const o = this.overlay.get(k)!;
@@ -475,6 +512,17 @@ export class Txn {
         if (json !== seen) {
           db.exec("ROLLBACK");
           return `${r.table}/${String(r.id)}`;
+        }
+      }
+      // Rows this run counted in under a grant: still there if they were (an increment on a row
+      // deleted since would create it), and still the player's on a table with an owner.
+      // Otherwise run it again on fresh data, where the grant decides afresh.
+      for (const o of this.grant?.counted ?? []) {
+        const t = this.store.table(o.table);
+        const now = db.prepare(`SELECT "${o.owner ?? t.pk}" AS o FROM "${t.name}" WHERE "${t.pk}" = ?`).get(toSql(o.id) as never) as { o: unknown } | undefined;
+        if (now ? o.owner !== null && (now.o === null || String(now.o) !== this.grant!.userId) : o.stored) {
+          db.exec("ROLLBACK");
+          return `${o.table}/${String(o.id)}`;
         }
       }
       const written = new Set<string>();

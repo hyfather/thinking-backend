@@ -4,8 +4,10 @@
 // undefined to hand it over as it is.
 //
 // The database is read-only here: accounts, answers and scores are written by the agent.
-// What this code does that the agent must never do: handle passwords. It hashes one at
-// registration (the agent stores the hash sealed, unseen) and checks one at login.
+// What this code does that the agent must never do: handle passwords and addresses. It
+// hashes a password at registration (the agent stores the hash sealed, unseen) and checks
+// one at login, and it counts the accounts made from the visitor's address, which the agent
+// can store but never read.
 
 const TOTAL = 56;
 const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
@@ -33,13 +35,19 @@ export default {
     if (typeof password !== "string" || password.length < PASS_MIN || password.length > PASS_MAX) return json(422, { error: `Passwords need at least ${PASS_MIN} characters.`, field: "password" });
     if (db.get("users", username.toLowerCase())) return json(409, { error: "That username is taken.", field: "username" });
     // The agent creates the account. It gets the username; the hash and the address go
-    // along sealed, so it can store them in these columns but never read them.
+    // along sealed, so it can store them in these columns but never read them. What it needs
+    // to know about the address (how many accounts came from it lately, and which) is worked
+    // out here, where addresses can be read.
+    const since = (ms) => new Date(Date.now() - ms).toISOString();
+    const count = (ms) => Number(db.one("SELECT COUNT(*) AS n FROM users WHERE signup_ip = ? AND created_at > ?", [ip, since(ms)]).n);
+    const usernames = db.all("SELECT username FROM users WHERE signup_ip = ? AND created_at > ? ORDER BY created_at DESC LIMIT 10", [ip, since(3_600_000)]).map((u) => u.username);
     return forward({
       body: { username },
       sealed: {
         password_hash: { value: await auth.hashPassword(password), columns: ["users.password_hash"] },
-        ip: { value: ip, columns: ["users.signup_ip"], query: true },
+        ip: { value: ip, columns: ["users.signup_ip"] },
       },
+      context: { same_address: { accounts_1h: count(3_600_000), accounts_24h: count(86_400_000), usernames_1h: usernames } },
     });
   },
 

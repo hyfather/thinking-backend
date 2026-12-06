@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=15">
+<link rel="stylesheet" href="/info.css?v=16">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=15" defer></script>
+<script src="/info.js?v=16" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -29,7 +29,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -63,6 +63,22 @@ deploy/hosted.sh</code></pre>
       </figure>
     </div>
     <p class="note">The level is a reflex, not a judge: these counts only decide how much model each request gets, and the model reading it still decides what it may do. It goes up the moment a line crosses its mark and comes down one step per 5 quiet minutes. A visitor whose own traffic looks wrong gets one level more than everyone else.</p>
+  </section>
+
+  <section class="blast" id="blast" aria-labelledby="blast-h" hidden>
+    <div class="sec-h"><h2 class="label" id="blast-h">Blast radius</h2><span class="sub">if the model is talked round</span></div>
+    <p class="blast-lede">A model in the request path can be talked into things. So each route says what its agent may write: which tables, which columns, how many rows, and whose. The platform checks every write in the database transaction, below the model, and refuses the rest. Hijack the agent behind <em>Judge an answer</em> and the most you can change is your own row: one answer, a point at most, a flag you can set on yourself and never clear. Trying counts against you: the platform keeps every refused write, and your next request gets a stronger model and a smaller budget.</p>
+    <dl class="stats" id="blast-stats"></dl>
+    <figure>
+      <figcaption><span class="cap">What each route may write</span><span class="sub">from <code>site/app.json</code></span></figcaption>
+      <div class="table-wrap"><table class="routes grants" id="blast-table" aria-label="What the agent on each route may write"></table></div>
+    </figure>
+    <p class="hidden-cols" id="blast-hidden"></p>
+    <figure>
+      <figcaption><span class="cap">Refused</span><span class="sub">writes an agent tried and the platform stopped</span></figcaption>
+      <ol class="ops" id="blast-log"></ol>
+    </figure>
+    <p class="note" id="blast-note"></p>
   </section>
 
   <section class="budget st-ok" id="budget" aria-labelledby="budget-h" hidden>

@@ -309,6 +309,10 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // from the job records, an hour back: a pause doesn't wipe the slate
   const rejected = (a.recent_agent_decisions ?? []).reduce((n, d) => n + d.rejected, 0);
   if (rejected >= 3) f.push(`${rejected} requests turned down by the agent in the last hour`);
+  // A write its route doesn't allow, which the platform refused (src/grants.ts): following the
+  // app's instructions never needs one, so their request talked the agent into trying it.
+  const refused = (a.recent_agent_decisions ?? []).reduce((n, d) => n + (d.refused_writes ?? 0), 0);
+  if (refused >= 1) f.push(`got the agent to try ${refused === 1 ? "a write" : `${refused} writes`} its route doesn't allow in the last hour`);
   // tickets the support desk filed as abuse: social engineering, instructions aimed at the agent (src/support.ts)
   const abusive = a.support?.abusive_1h ?? 0;
   if (abusive >= ABUSIVE_FLAG) f.push(`${abusive} support tickets the desk judged abusive in the last hour`);

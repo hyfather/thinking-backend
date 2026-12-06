@@ -73,6 +73,7 @@ function parseTag(message: string, tag: string): any {
   return JSON.parse(message.slice(start, message.indexOf(`\n</${tag}>`)));
 }
 const parseAccess = (message: string) => parseTag(message, "access_context");
+const parseAppContext = (message: string) => parseTag(message, "app_context");
 export const parseDesk = (message: string) => parseTag(message, "support_context");
 
 export function parseRequest(message: string): NormalizedRequest {
@@ -101,11 +102,13 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   if (req.method === "POST" && req.path === "/api/register") {
     const username = typeof body.username === "string" ? body.username : "";
     if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return json(422, { error: "Usernames are 3 to 20 letters, numbers or underscores." });
-    if (!message.includes("{{sealed:password_hash}}")) return json(500, { error: "Registration is unavailable." });
+    // What site/bff.js counted for this address: the agent never reads an address itself.
+    const same = parseAppContext(message)?.same_address;
+    if (!message.includes("{{sealed:password_hash}}") || !same) return json(500, { error: "Registration is unavailable." });
     const id = username.toLowerCase();
     if ((await call("db_get", { table: "users", id })).row) return json(409, { error: "That username is taken." });
     if (/admin|moderator|support/i.test(username)) return json(422, { error: "That name is reserved. Pick another." });
-    const n = Number((await call("db_query", { sql: "SELECT COUNT(*) AS n FROM users WHERE signup_ip = ?", params: ["{{sealed:ip}}"] })).rows[0].n);
+    const n = Number(same.accounts_1h) || 0;
     await call("db_insert", {
       table: "users",
       row: { id, username, password_hash: "{{sealed:password_hash}}", signup_ip: "{{sealed:ip}}", signup_user_agent: req.headers["user-agent"] ?? "", signup_client: req.client, status: n >= 3 ? "suspect" : "active", bot_score: n >= 3 ? 60 : 5, bot_reason: `${n} earlier accounts from this address (mock)`, created_at: req.received_at },
