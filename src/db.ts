@@ -239,6 +239,32 @@ CREATE TABLE IF NOT EXISTS release_log (
   by      TEXT NOT NULL,                 -- disk (a deploy) | ops:<job id> | operator
   reason  TEXT NOT NULL DEFAULT ''
 );
+
+-- Reflexes (src/reflex.ts): what the request agent taught the gateway to turn away without a
+-- model run, from a request it had just turned down as an attack.
+CREATE TABLE IF NOT EXISTS reflexes (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  route       TEXT NOT NULL,             -- the app.json route it was learned on, and the only one it applies to
+  field       TEXT NOT NULL,             -- path | body | body:<field> | query:<name> | header:<name>
+  op          TEXT NOT NULL,             -- equals | contains | prefix
+  value       TEXT NOT NULL,             -- normalized (NFKC, lower case); an attacker wrote it: the owner's eyes only
+  status      INTEGER NOT NULL,          -- the 4xx the agent answered with
+  reply       TEXT NOT NULL,             -- the error message whoever matches next gets
+  why         TEXT NOT NULL DEFAULT '',  -- the agent's reason, for the owner
+  client      TEXT NOT NULL,             -- the visitor whose request taught it
+  addr        TEXT NOT NULL DEFAULT '',  -- their address, as the budget counts it (src/budget.ts addrKey)
+  job_id      TEXT NOT NULL,
+  release     TEXT,                      -- the release that learned it: it applies only while that one is live
+  created_at  INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL,
+  retired_at  INTEGER,                   -- the owner turned it off
+  retired_by  TEXT,
+  hits        INTEGER NOT NULL DEFAULT 0, -- requests it turned away
+  last_hit_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS reflexes_live ON reflexes(release, expires_at);
+CREATE INDEX IF NOT EXISTS reflexes_client ON reflexes(client, created_at);
+CREATE INDEX IF NOT EXISTS reflexes_addr ON reflexes(addr, created_at);
 `;
 
 export type DB = DatabaseSync;
@@ -318,6 +344,8 @@ function migrate(db: DB): void {
   // The HTTP status it answered with, so counting a release's 5xx needn't parse every response.
   addColumn(db, "jobs", "status", "INTEGER");
   db.exec("UPDATE restrictions SET by = 'canary' WHERE by = '' AND reason LIKE 'sent back the canary%'");
+  // Requests a reflex turned away (src/reflex.ts), counted for /info and the ops agent.
+  db.exec("CREATE INDEX IF NOT EXISTS activity_reflex ON activity(at) WHERE handled_by = 'reflex'");
 }
 
 function addColumn(db: DB, table: string, column: string, type: string): void {

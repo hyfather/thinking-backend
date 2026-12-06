@@ -27,9 +27,10 @@ import { AccessTracker } from "./access.ts";
 // point a second), /_ia/obs/prometheus and the dashboard at /_ia/dash.
 
 // Where a request was answered, cheapest first.
-export const TIERS = ["edge", "static", "bff", "cache", "handler", "coalesced", "agent", "pending", "poll", "limited", "blocked", "shed", "error"] as const;
+// reflex: turned away by a reflex the agent learned (src/reflex.ts), without a model run.
+export const TIERS = ["edge", "static", "bff", "cache", "handler", "reflex", "coalesced", "agent", "pending", "poll", "limited", "blocked", "shed", "error"] as const;
 export type Tier = (typeof TIERS)[number];
-const ORIGIN_TIERS = new Set<Tier>(["bff", "cache", "handler", "coalesced", "agent", "pending", "blocked", "shed", "error"]);
+const ORIGIN_TIERS = new Set<Tier>(["bff", "cache", "handler", "reflex", "coalesced", "agent", "pending", "blocked", "shed", "error"]);
 
 // Latency histogram bucket upper bounds, ms (Prometheus-style, cumulative on export).
 export const BUCKETS = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 25, 50, 75, 100, 150, 250, 500, 750, 1000, 1500, 2500, 5000, 7500, 10000, 15000, 30000, 60000];

@@ -140,6 +140,10 @@ export interface RouteConfig {
   // What the agent answering this route may write: tables, columns, how many rows, and whose
   // (src/grants.ts). Absent: nothing, once any route says what it writes.
   writes?: Writes;
+  // The agent may teach the gateway a reflex here: when it turns a request down as an attack that
+  // will come again as it is, the next one that matches is turned away without a model run
+  // (src/reflex.ts). Off unless a route says true; never on the support desk.
+  reflexes?: boolean;
   advisor_model?: string | null; // from site/models.json
   fallback_model?: string | null;
 }
@@ -271,6 +275,9 @@ export function validateApp(app: AppConfig): string[] {
       // A desk route answers whoever writes, blocked visitors included: one exact path, a write.
       if (r.support === true && !/^(POST|PUT) \/[^*\s]*$/.test(r.match ?? "")) p.push(`routes[${i}].support: only on one exact POST or PUT path, like "POST /api/support"`);
       if (r.support === true && r.decoys === true) p.push(`routes[${i}]: a support route can't also allow decoys`);
+      if (r.reflexes !== undefined && typeof r.reflexes !== "boolean") p.push(`routes[${i}].reflexes: true or false`);
+      // The desk is where a blocked visitor is heard, and where a reflex's mistakes get corrected.
+      if (r.support === true && r.reflexes === true) p.push(`routes[${i}]: a support route can't have reflexes: it is where their mistakes get heard`);
       checkWrites(r.writes, `routes[${i}].writes`, p);
       // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
       if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);

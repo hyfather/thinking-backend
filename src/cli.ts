@@ -6,6 +6,7 @@ import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db
 import { grantsSummary } from "./grants.ts";
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
+import { reflexList, retireReflex } from "./reflex.ts";
 import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_FILES, type ReleaseFile, rollBack, rollbackCheck, rollForward, servingNow, storedRelease, who } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { ticketList } from "./support.ts";
@@ -298,6 +299,42 @@ switch (cmd) {
     break;
   }
 
+  case "reflexes": {
+    // ia reflexes [n]   what the agents taught the gateway to turn away without a model run
+    // (src/reflex.ts): what each matches, why, how often it fired, and when it runs out
+    const now = Date.now();
+    const iso = (t: unknown) => (t ? new Date(Number(t)).toISOString().slice(0, 19).replace("T", " ") : "");
+    table(
+      reflexList(db, Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 30))).map((r) => ({
+        id: r.id,
+        state: r.retired_at ? `off (${r.retired_by})` : Number(r.expires_at) > now ? (r.release === (liveRelease(db)?.release ?? diskReleaseId(db)) ? "live" : "other release") : "expired",
+        route: r.route,
+        matches: `${r.field} ${r.op} ${JSON.stringify(r.value)}`.slice(0, 90),
+        answers: `${r.status} ${JSON.stringify(r.reply)}`.slice(0, 60),
+        hits: r.hits,
+        learned: iso(r.created_at),
+        until: iso(r.expires_at),
+        visitor: r.visitor,
+        job: r.job,
+        why: String(r.why).slice(0, 120),
+      })),
+    );
+    console.log("turn one off: ia reflex off <id>   (all of them: ia reflex off all)");
+    break;
+  }
+
+  case "reflex": {
+    // ia reflex off <id|all> [why]
+    const [verb, which] = args;
+    if (verb !== "off" || !(which === "all" || /^\d+$/.test(which ?? ""))) {
+      out("usage: reflex off <id> | reflex off all   (ia reflexes lists them)");
+      process.exit(1);
+    }
+    const n = retireReflex(db, which === "all" ? "all" : Number(which), "operator");
+    out(n ? `turned off ${n} reflex${n === 1 ? "" : "es"} (the gateway stops using ${n === 1 ? "it" : "them"} within 1 s)` : "nothing to turn off: no live reflex with that id");
+    break;
+  }
+
   case "unrestrict": {
     const prefix = args[0] ?? "";
     if (prefix.length < 6) {
@@ -472,6 +509,8 @@ switch (cmd) {
   tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals
   decoys [n]               decoys served, their canary tokens, which ones came back
   grants [n]               what each route may write, and the runs that tried more (who, and what)
+  reflexes [n]             attacks the agents taught the gateway to turn away without a model run
+  reflex off <id|all>      turn a reflex off
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)

@@ -9,7 +9,8 @@
 // /_ia/info/budget (what the site spends on models, against what its owner allows) and
 // /_ia/info/support (the support desk's tickets by category, and appeals: counts only) and
 // /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason) and
-// /_ia/info/grants (what the agent on each route may write, and the writes it was refused).
+// /_ia/info/grants (what the agent on each route may write, and the writes it was refused) and
+// /_ia/info/reflexes (attacks the agent turned down once, turned away by the gateway the next time).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -58,6 +59,7 @@
     traffic_stats: () => "read visitor statistics",
     triage_ticket: () => "filed the ticket",
     lift_restriction: () => "lifted a block",
+    learn_reflex: () => "taught the gateway a reflex",
   };
 
   // ---- tiers (fixed slot order: colour follows the entity) ----
@@ -65,18 +67,18 @@
     { name: "Agent", slot: 1, of: ["agent", "coalesced", "pending"] },
     { name: "Edge cache", slot: 2, of: ["edge"] },
     { name: "Frontend server", slot: 3, of: ["bff"] },
-    { name: "Gateway cache & handlers", slot: 4, of: ["cache", "handler"] },
+    { name: "Gateway cache, handlers & reflexes", slot: 4, of: ["cache", "handler", "reflex"] },
     { name: "Static files", slot: 5, of: ["static"] },
   ];
-  const API = ["edge", "bff", "cache", "handler", "agent", "coalesced", "pending"];
-  const NO_MODEL = ["edge", "bff", "cache", "handler"];
+  const API = ["edge", "bff", "cache", "handler", "reflex", "agent", "coalesced", "pending"];
+  const NO_MODEL = ["edge", "bff", "cache", "handler", "reflex"];
   const sum = (p, keys) => keys.reduce((a, k) => a + (p.req[k] || 0), 0);
   const S = (n) => css("--series-" + n);
   const RANGE_NAME = { 300: "the last 5 minutes", 3600: "the last hour", 86400: "the last 24 hours", 604800: "the last 7 days", 2592000: "the last 30 days" };
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { reflexes: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -265,6 +267,70 @@
       ? "No route in this app's site/app.json says what it writes, so every route may write anything, as before grants. Add \"writes\" to each route to turn them on."
       : `Grants are set per route in site/app.json and checked for the agent's tools and for any code a person promotes alike. A value that changes nothing passes: a column's own default on a new row, or what a row already holds. A route that doesn't say writes nothing. Only what following the app's instructions can't explain is held against a visitor (another player's rows, a table, an operation or a value the route doesn't have, a counter moved too far), and never a ticket to the support desk, which flags abuse its own way.${g.problems.length ? ` Misconfigured: ${g.problems.join("; ")}.` : ""}`;
     reveal("blast");
+  }
+
+  // ---------------------------------------------------------------- reflexes
+  // Attacks the model turned down once, turned away by the gateway the next time without a run
+  // (src/reflex.ts): how many, how fast next to the essay's cat and person, and what each live
+  // one looks at. Never what it matches (an attacker wrote that), never who.
+  const OP_WORD = { equals: "is", contains: "contains", prefix: "starts with" };
+  const WHERE_WORD = { path: "the path", body: "the body", query: "a query parameter", "body field": "a body field" };
+  const whereWord = (w) => WHERE_WORD[w] ?? (w.startsWith("header:") ? `the ${w.slice(7)} header` : w);
+  const fine = (v) => (v == null || !isFinite(v) ? "–" : v < 0.1 ? Math.max(1, Math.round(v * 1000)) + " µs" : v < 10 ? v.toFixed(v < 1 ? 2 : 1) + " ms" : ms(v));
+  const left = (t) => {
+    const m = Math.max(0, t - Date.now());
+    return m < 5400_000 ? `${Math.max(1, Math.round(m / 60_000))} min left` : `${Math.round(m / 3600_000)} h left`;
+  };
+  function renderReflexes() {
+    const x = state.reflexes;
+    if (!x) return;
+    $("reflexes").hidden = !x.enabled;
+    if (!x.enabled) return;
+    const stats = $("reflex-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Learned", compact(x.learned_24h), x.live ? `${compact(x.live)} live now` : "none live now"),
+      stat("Turned away", compact(x.hits_24h), x.hits_24h ? `requests from ${compact(x.visitors_24h)} visitor${x.visitors_24h === 1 ? "" : "s"}, not one model run` : "nothing has matched one yet"),
+      stat("Model time not spent", usd(x.saved_usd_24h), `at ${usd(x.run_usd)} a run, the recent average`),
+    );
+    // How long each takes from stimulus to response, on a log scale from 10 µs to 10 s.
+    const r = x.reaction;
+    const rows = [
+      { who: "Reflex", v: r.reflex_ms, cls: "me" },
+      { who: "Cat", v: r.cat },
+      { who: "Person", v: r.person },
+      { who: "The model", v: r.model_ms, cls: "model" },
+    ];
+    const lo = Math.log10(0.01), hi = Math.log10(10_000);
+    const react = $("reflex-react");
+    react.textContent = "";
+    for (const row of rows) {
+      const li = el("li", row.cls ?? "");
+      const bar = el("span", "bar");
+      const fill = el("i");
+      fill.style.width = (row.v == null ? 0 : Math.min(100, Math.max(1.5, ((Math.log10(Math.max(row.v, 0.01)) - lo) / (hi - lo)) * 100))) + "%";
+      bar.append(fill);
+      li.append(el("span", "who", row.who), bar, el("span", "v", row.v == null ? "–" : fine(row.v)));
+      react.append(li);
+    }
+    $("reflex-react-note").textContent =
+      (r.reflex_ms == null ? "No reflex has fired since this server started. " : `Reflex: request in to refusal out at the gateway, the median of the last ${r.samples}; matching takes ${fine(r.match_us / 1000)} of it. `) +
+      `Cat and person: the essay's figures. The model: how long turning one of these down takes it${r.model_ms == null ? " (none in the last 24 hours)" : ""}.`;
+    const log = $("reflex-log");
+    log.textContent = "";
+    if (!x.list.length) log.append(el("li", "empty-note", "None live. The next attack the model turns down that will come again teaches one."));
+    for (const it of x.list.slice(0, 12)) {
+      const li = el("li", it.hits ? "t-good" : "");
+      const text = el("span");
+      text.append(`${it.route === "* /api/*" ? "Any path the app doesn't have" : label(it.route)}: ${whereWord(it.where)} ${OP_WORD[it.op] ?? it.op} `, x.admin && it.value != null ? el("code", null, it.value) : `something ${it.length} characters long`, ` → ${it.status}. Turned away ${compact(it.hits)}, ${left(it.expires_at)}.`);
+      if (x.admin && it.why) text.append(" ", el("em", null, it.why));
+      li.append(el("span", "dot"), el("span", "when", ago(it.learned_at)), text);
+      li.title = `learned ${new Date(it.learned_at).toLocaleString()}` + (it.last_hit_at ? `, last matched ${new Date(it.last_hit_at).toLocaleString()}` : "");
+      log.append(li);
+    }
+    const l = x.limits;
+    $("reflex-note").textContent = `A reflex only refuses. It is learned only from a request the model turned down (4xx) without changing anything, on routes the app allows (${x.routes.join(", ")}, set in site/app.json), never the support desk. It must match the request that taught it and none answered normally on its route in the last ${l.backtest_days} days, and it can't be about something every browser sends. At most ${l.per_route} live per route, ${l.per_visitor_hour} learned from one visitor in an hour; each lasts ${l.max_minutes / 60} hours at most, and stops when the site's release changes. A visitor whose requests match ${l.flag_hits} gets a stronger model and a smaller budget for a while; their other requests still reach the model, and may get a decoy.`;
+    reveal("reflexes");
   }
 
   // ---------------------------------------------------------------- decoys
@@ -794,7 +860,7 @@
       { k: "nginx", v: lastN ? String(lastN.nginx.active) : "–", d: lastN ? "connections" : "" },
       { k: "Edge cache", sw: S(2), v: compact(r(["edge"])) + "/s", d: "" },
       { k: "Frontend server", sw: S(3), v: compact(r(["bff"])) + "/s", d: "" },
-      { k: "Gateway cache", sw: S(4), v: compact(r(["cache", "handler"])) + "/s", d: "" },
+      { k: "Gateway cache", sw: S(4), v: compact(r(["cache", "handler", "reflex"])) + "/s", d: "" },
       { k: "Agents", sw: S(1), v: lastQ ? `${busy} / ${lastQ.queue.concurrency}` : "–", d: lastQ ? `${lastQ.queue.queued} queued` : "" },
     ];
     const pipe = $("pipe");
@@ -1195,6 +1261,12 @@
       renderBudget();
     } catch {}
   }
+  async function loadReflexes() {
+    try {
+      state.reflexes = await getJSON("/_ia/info/reflexes");
+      renderReflexes();
+    } catch {}
+  }
   async function loadDecoys() {
     try {
       state.decoys = await getJSON("/_ia/info/decoys");
@@ -1258,7 +1330,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1275,9 +1347,10 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast()));
 
   loadAlert();
+  loadReflexes();
   loadBudget();
   loadDecoys();
   loadSupport();
