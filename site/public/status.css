@@ -80,15 +80,16 @@
 .rs-stop.rs-upstop .rs-label { color: var(--rs-up); }
 
 /* where the time went: one bar, a segment per span in order, growing while the run goes on */
+/* only once answered: while a request is out the rail and the steps say what is happening, and
+   where the time went is drawn when there is a whole run to draw */
 .rs-split { margin: 10px 0 0; }
+.rs.rs-live .rs-split, .rs.rs-live .rs-more, .rs.rs-live .rs-detail { display: none; }
 .rs-bar { display: flex; gap: 2px; height: 10px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--rs-line) 50%, transparent); }
-.rs:not(.rs-open) .rs-bar { cursor: zoom-in; }
 .rs-seg { flex: 0 0 0; min-width: 2px; background: var(--rs-queue); transition: flex-grow .25s linear, opacity .15s ease, filter .15s ease; }
 .rs-seg.rs-k-model { background: var(--rs-think); }
 .rs-seg.rs-k-calls { background: var(--rs-tool); }
 .rs-seg.rs-k-save { background: var(--rs-save); }
 .rs-seg.rs-refused { background: repeating-linear-gradient(135deg, var(--rs-tool) 0 4px, var(--rs-no) 4px 6px); }
-.rs-seg.rs-open { background-image: linear-gradient(90deg, transparent, color-mix(in srgb, #fff 35%, transparent), transparent); background-size: 200% 100%; animation: rs-shimmer 1.4s linear infinite; }
 .rs-bar:has(.rs-hl) .rs-seg:not(.rs-hl) { opacity: .35; }
 .rs-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 12.5px; color: var(--rs-muted); }
 .rs-key { display: inline-flex; align-items: baseline; gap: 5px; font-variant-numeric: tabular-nums; }
@@ -101,12 +102,13 @@
 
 /* the steps, newest last: while live only the latest few; settled they move into the inspector */
 .rs-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
-.rs.rs-settled .rs-steps, .rs.rs-open .rs-steps { display: none; }
+.rs.rs-settled .rs-steps { display: none; }
 .rs-step { display: grid; grid-template-columns: 5.2ch minmax(0, 1fr); gap: 10px; font-size: 13px; color: var(--rs-muted); animation: rs-in .35s ease both; }
 .rs-steps .rs-step:last-child { color: var(--rs-fg); }
 .rs.rs-live .rs-step:nth-last-child(n + 5) { display: none; }
 .rs-at { font: 11.5px/19px var(--rs-mono); text-align: right; font-variant-numeric: tabular-nums; }
 .rs-refused .rs-text, .rs-error .rs-text, .rs-caught .rs-text { color: var(--rs-no); }
+.rs-failed .rs-text, .rs-call.rs-failed .rs-rname { color: var(--rs-warn); }
 .rs-handed_up .rs-text { color: var(--rs-up); font-weight: 600; }
 .rs-answer .rs-text { color: var(--rs-fg); }
 
@@ -151,7 +153,6 @@
 .rs-k-save .rs-bar1 { background: var(--rs-save); }
 .rs-call .rs-bar1 { height: 6px; margin-top: -3px; background: color-mix(in srgb, var(--rs-tool) 70%, transparent); }
 .rs-call.rs-err .rs-bar1 { background: var(--rs-no); }
-.rs-row.rs-open .rs-bar1 { background-image: linear-gradient(90deg, transparent, color-mix(in srgb, #fff 40%, transparent), transparent); background-size: 200% 100%; animation: rs-shimmer 1.4s linear infinite; }
 .rs-pin { position: absolute; top: 50%; width: 9px; height: 9px; margin: -5px 0 0 -5px; transform: rotate(45deg); background: var(--rs-fg); border-radius: 1px; }
 .rs-markrow .rs-rlabel { color: var(--rs-muted); font-style: italic; }
 .rs-upmark .rs-pin { background: var(--rs-up); }
@@ -206,9 +207,8 @@
 @keyframes rs-pulse { 50% { opacity: .4; } }
 @keyframes rs-ring { from { transform: scale(.6); opacity: .8; } to { transform: scale(1.6); opacity: 0; } }
 @keyframes rs-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
-@keyframes rs-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .rs.rs-live .rs-dot, .rs.rs-live .rs-dot::after, .rs-step, .rs-detail, .rs-seg.rs-open, .rs-row.rs-open .rs-bar1 { animation: none; }
+  .rs.rs-live .rs-dot, .rs.rs-live .rs-dot::after, .rs-step, .rs-detail { animation: none; }
   .rs-seg, .rs-bar1 { transition: none; }
 }
 /* a narrow panel (a phone, /challenge's column): more of the row for the words */

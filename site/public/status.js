@@ -14,10 +14,9 @@
 //   create({ what, open }) -> { el, sending(), progress(p), done(result), fail(text), clear() }
 //     A panel for one request that stays under the answer. While the request is out: a headline
 //     with a running clock, a rail of the stages it has been through (sent, in line, reading,
-//     working, handed up, answered), a bar of where the time is going (in line, the model
-//     thinking, tool calls) that grows as it goes, and the steps in words. Once answered it
-//     settles into who answered and where the time went, and opens (a click, or `open`) into an
-//     inspector: a timeline of every model response and tool call, the steps, the run's numbers
+//     working, handed up, answered) and the steps in words. Once answered it settles into who
+//     answered and where the time went (in line, Haiku thinking, tool calls), with the inspector
+//     open: a timeline of every model response and tool call, the steps, the run's numbers
 //     (turns, tokens, cost), and the runs before it in this browser to compare.
 (() => {
   const JOB_URL = /^\/_ia\/jobs\/[a-f0-9]{32}$/;
@@ -129,6 +128,19 @@
   const num = (n) => (n == null ? "–" : n >= 10_000 ? (n / 1000).toFixed(n >= 100_000 ? 0 : 1) + "k" : n.toLocaleString("en-US"));
   const usd = (c) => (c == null ? "–" : c === 0 ? "$0" : c < 0.0001 ? "<$0.0001" : c < 0.01 ? "$" + c.toFixed(4) : "$" + c.toFixed(3));
   const short = (m) => prettyModel(m).replace(/^Claude /, "");
+  // The name the copy uses for a model: "Haiku", "Opus"; another provider's by its own name.
+  const nick = (m, engine) => {
+    if (!m) return null;
+    if (m === "mock") return "The mock engine";
+    const x = /^claude-([a-z]+)-/.exec(m);
+    const n = x ? x[1][0].toUpperCase() + x[1].slice(1) : prettyModel(m).replace(/^.*\//, "");
+    return engine === "mock" ? `${n} (mock)` : n;
+  };
+  // The one model a run's spans name, or null when it had two (a hand-up) or none.
+  const soleModel = (spans) => {
+    const ms = new Set((spans ?? []).map((s) => s.model).filter(Boolean));
+    return ms.size === 1 ? [...ms][0] : null;
+  };
 
   // What each kind of span is called, and the sentence the inspector says about it.
   const KIND = {
@@ -168,24 +180,30 @@
 
   // A model span's name: the first one reads the request, the last one (nothing after it but
   // marks) writes the response; the first after a hand-up reads it again from scratch.
-  function modelRole(spans, i) {
+  function modelRole(spans, i, engine) {
     const s = spans[i];
-    if (s.n == null) return s.open ? "Model at work" : "Model run";
+    const who = nick(s.model, engine) ?? "The model";
+    const role = roleOf(spans, i);
+    return role === "at work" ? `${who} at work` : `${who} ${role}`;
+  }
+  function roleOf(spans, i) {
+    const s = spans[i];
+    if (s.n == null) return "at work";
     const before = spans.slice(0, i);
     const prevModel = [...before].reverse().find((x) => x.k === "model" || x.k === "calls");
     const upMark = [...before].reverse().find((x) => x.k === "mark" && /^handed up/.test(x.what));
     const freshAfterUp = upMark && !before.slice(before.indexOf(upMark)).some((x) => x.k === "model" || x.k === "calls");
     const last = !spans.slice(i + 1).some((x) => x.k === "model" || x.k === "calls");
-    if (s.open) return freshAfterUp ? "Reading it from scratch" : !prevModel ? "Reading your request" : "Thinking";
-    if (freshAfterUp) return last ? "Read it from scratch and answered" : "Reading it from scratch";
-    if (!prevModel) return last ? "Read your request and answered" : "Reading your request";
-    return last ? "Writing the response" : "Thinking";
+    if (s.open) return freshAfterUp ? "reading it from scratch" : !prevModel ? "reading your request" : "thinking";
+    if (freshAfterUp) return last ? "read it from scratch and answered" : "reading it from scratch";
+    if (!prevModel) return last ? "read your request and answered" : "reading your request";
+    return last ? "writing the response" : "thinking";
   }
 
   // What the inspector says about a span.
-  function explain(spans, i, total) {
+  function explain(spans, i, total, d = {}) {
     const s = spans[i];
-    const who = s.model ? prettyModel(s.model) : "The model";
+    const who = nick(s.model ?? d.model, d.engine) ?? "The model";
     const share = s.k === "mark" ? "" : ` · ${pct(s.ms, total)}% of the run`;
     if (s.label) return { head: `${s.label} · ${dur(s.ms)}${share}`, body: s.note ?? "" };
     if (s.k === "queue") {
@@ -193,36 +211,38 @@
       return { head: `In line · ${dur(s.ms)}${share}`, body: after ? "Handed up, the request waited for an agent running the stronger model to be free." : "Waiting for a free agent. Agents are started ahead of time, so this is usually short." };
     }
     if (s.k === "model") {
-      const role = modelRole(spans, i);
+      const role = roleOf(spans, i);
       const body =
         s.n == null
           ? `${who} ran. What it did on the way isn't shown for this run.`
-          : role === "Reading your request"
-            ? `${who} read your HTTP request and the app's instructions, and decided what to look up first. No code chose this; the model did.`
-            : role === "Writing the response" || /answered$/.test(role)
+          : role === "reading your request"
+            ? `${who} read your HTTP request and the app's instructions, and decided what to look up first. No code chose this; ${who} did.`
+            : role === "writing the response" || /answered$/.test(role)
               ? `${who} wrote the HTTP response itself: status, headers and body, as structured output.`
               : /scratch/.test(role)
                 ? `${who} read the request again without the first model's conclusions, and decided what to do.`
                 : `${who} read what its last tool calls returned and decided what to do next.`;
-      return { head: `${role} · ${dur(s.ms)}${share}${s.n ? ` · model response ${s.n}` : ""}`, body };
+      return { head: `${modelRole(spans, i, d.engine)} · ${dur(s.ms)}${share}${s.n ? ` · response ${s.n}` : ""}`, body };
     }
     if (s.k === "save") {
-      return { head: `Saving and checking · ${dur(s.ms)}${share}`, body: "The platform's own code, not a model: it committed what the model wrote in one transaction, ran the app's checks on it and recorded the run." };
+      return { head: `Saving and checking · ${dur(s.ms)}${share}`, body: `The platform's own code, not ${who}: it committed what ${who} wrote in one transaction, ran the app's checks on it and recorded the run.` };
     }
     if (s.k === "calls") {
-      const refused = s.calls.filter((c) => c.err).length;
+      const refused = s.calls.filter((c) => c.refused ?? c.err).length;
+      const failed = s.calls.filter((c) => c.err && c.refused === false).length;
       return {
         head: `${plural(s.calls.length, "tool call")} · ${dur(s.ms)}${share}`,
-        body: `${who} asked for ${s.calls.length === 1 ? "this call" : "these calls"} in one go; the tools themselves ran for ${dur(s.exec)}${refused ? `. The platform refused ${plural(refused, "of them", "of them")}: the route's grant doesn't allow ${refused === 1 ? "it" : "them"}` : ""}.`,
+        body: `${who} asked for ${s.calls.length === 1 ? "this call" : "these calls"} in one go; the tools themselves ran for ${dur(s.exec)}${refused ? `. The platform refused ${plural(refused, "of them", "of them")}: the route's grant doesn't allow ${refused === 1 ? "it" : "them"}` : ""}${failed ? `. ${plural(failed, "call")} returned an error, which ${who} read and worked around` : ""}.`,
       };
     }
     return { head: s.what[0].toUpperCase() + s.what.slice(1), body: `At ${secs(s.at)} into the request.` };
   }
-  function explainCall(c, s) {
+  function explainCall(c, s, d = {}) {
     const where = c.ns ? ` on ${c.ns}` : "";
+    const who = nick(s.model ?? d.model, d.engine) ?? "the model";
     return {
       head: `${c.text} · ${dur(c.ms)}`,
-      body: `${c.name}${where}, called by ${s.model ? prettyModel(s.model) : "the model"}${c.err ? ". The platform refused it: the route's grant doesn't allow that write, so the most a talked-round model can change is limited by code, not by the model" : ". Tools are the model's entire reach: no shell, no files, no network beyond them"}.`,
+      body: `${c.name}${where}, called by ${who}${c.err && c.refused === false ? `. It returned an error (no such row, say), which ${who} read before deciding what to do next` : c.err ? `. The platform refused it: the route's grant doesn't allow that write, so what a talked-round ${who} can change is limited by code, not by ${who}` : `. These tools are ${who}'s entire reach: no shell, no files, no network beyond them`}.`,
     };
   }
 
@@ -343,7 +363,7 @@
       }
       const s = d.spans[i];
       const total = totalOf(d);
-      const t = callIdx >= 0 && s.k === "calls" ? explainCall(s.calls[callIdx], s) : explain(d.spans, i, total);
+      const t = callIdx >= 0 && s.k === "calls" ? explainCall(s.calls[callIdx], s, d) : explain(d.spans, i, total, d);
       inspect.replaceChildren(el("b", null, t.head), el("span", null, t.body));
     }
 
@@ -354,7 +374,7 @@
       refs.splice(0, refs.length, ...refs.filter((r) => r.mode !== "bar"));
       split.hidden = !spans.length;
       for (const { s, i } of spans) {
-        const seg = el("span", "rs-seg rs-k-" + s.k + (s.open ? " rs-open" : "") + (s.k === "calls" && s.calls.some((c) => c.err) ? " rs-refused" : ""));
+        const seg = el("span", "rs-seg rs-k-" + s.k + (s.k === "calls" && s.calls.some((c) => c.refused ?? c.err) ? " rs-refused" : ""));
         seg.dataset.i = String(i);
         seg.addEventListener("pointerenter", () => highlight(i));
         seg.addEventListener("pointerleave", () => highlight(pinned));
@@ -376,7 +396,9 @@
           .filter((k) => (k === "save" ? sum[k] >= total * 0.01 : sum[k] > 0 || (k === "model" && d.spans.some((s) => s.k === "model"))))
           .map((k) => {
             const item = el("span", "rs-key rs-k-" + k);
-            item.append(el("i"), el("span", null, `${d.client && k === "model" ? "With a model" : KIND[k].legend}${k === "calls" && calls ? ` (${calls})` : ""} `), el("b", null, dur(sum[k])), el("span", "rs-pct", ` ${pct(sum[k], total)}%`));
+            const one = nick(soleModel(d.spans) ?? d.model, d.engine);
+            const label = k !== "model" ? KIND[k].legend : d.client ? `${one ?? "Model"} at work` : one ? `${one} thinking` : KIND[k].legend;
+            item.append(el("i"), el("span", null, `${label}${k === "calls" && calls ? ` (${calls})` : ""} `), el("b", null, dur(sum[k])), el("span", "rs-pct", ` ${pct(sum[k], total)}%`));
             return item;
           }),
       );
@@ -478,7 +500,7 @@
         li.dataset.i = String(i);
         const lab = el("button", "rs-rlabel");
         lab.type = "button";
-        const name = s.label ? s.label : s.k === "model" ? modelRole(d.spans, i) : s.k === "calls" ? plural(s.calls.length, "tool call") : KIND[s.k].label;
+        const name = s.label ? s.label : s.k === "model" ? modelRole(d.spans, i, d.engine) : s.k === "calls" ? plural(s.calls.length, "tool call") : KIND[s.k].label;
         const durEl = el("span", "rs-rdur", s.open ? "…" : dur(s.ms));
         lab.append(el("span", "rs-swatch"), el("span", "rs-rname", name), durEl);
         if (s.k === "model" && s.model && (d.spans.some((x) => x.model && x.model !== s.model))) lab.title = prettyModel(s.model);
@@ -491,7 +513,7 @@
         rows.append(li);
         if (s.k === "calls") {
           s.calls.forEach((c, ci) => {
-            const cl = el("li", "rs-row rs-call" + (c.err ? " rs-err" : ""));
+            const cl = el("li", "rs-row rs-call" + (c.err && c.refused !== false ? " rs-err" : c.err ? " rs-failed" : ""));
             cl.dataset.i = String(i);
             const cb = el("button", "rs-rlabel");
             cb.type = "button";
@@ -550,11 +572,11 @@
       const t = d.time ?? {};
       const total = totalOf(d);
       const p = el("p", "rs-contrast");
-      const who = d.model ? prettyModel(d.model) : "A model";
+      const who = nick(d.model, d.engine) ?? "A model";
       if (d.client) {
         p.append(
           el("b", null, live && d === data ? "No code path is deciding this. " : "No code path decided this. "),
-          `${who} ${live && d === data ? "is reading" : "read"} your HTTP request and ${live && d === data ? "will write" : "wrote"} the response itself. This backend doesn't report the model's steps, so this timeline is what the page saw: ${dur(t.queue_ms)} waiting, ${dur(t.model_ms)} with a model.`,
+          `${who} ${live && d === data ? "is reading" : "read"} your HTTP request and ${live && d === data ? "will write" : "wrote"} the response itself. This backend doesn't report ${d.model ? who + "'s" : "the model's"} steps, so this timeline is only what the page saw${t.queue_ms ? `: ${dur(t.queue_ms)} in line, ${dur(t.model_ms)} with ${d.model ? who : "a model"}` : ""}.`,
         );
         return p;
       }
@@ -568,7 +590,7 @@
       }
       p.append(
         el("b", null, "No code path decided this. "),
-        `A coded backend runs the same function for every request, in milliseconds. Here ${who} read the request, chose ${t.calls ? plural(t.calls, "tool call") : "no tool calls"} of its own over ${plural(t.responses, "model response")}, and wrote the response itself. ${pct(t.model_ms, total)}% of the ${secs(total)} was the model thinking${t.calls ? `; the tools themselves ran for ${dur(t.exec_ms)}` : ""}.`,
+        `A coded backend runs the same function for every request, in milliseconds. Here ${who} read the request, chose ${t.calls ? plural(t.calls, "tool call") : "no tool calls"} of its own over ${plural(t.responses, "response")}, and wrote the response itself. ${pct(t.model_ms, total)}% of the ${secs(total)} was ${soleModel(d.spans) ? nick(soleModel(d.spans), d.engine) : "the models"} thinking${t.calls ? `; the tools themselves ran for ${dur(t.exec_ms)}` : ""}.`,
       );
       return p;
     }
@@ -683,41 +705,33 @@
 
     // The page's own timeline: a span per run of stages it saw, a model's while it read or worked.
     function observed(end, open, modelRan) {
-      const KIND_OF = { sent: "queue", queued: "queue", retrying: "queue", handed_up: "queue", reading: "model", working: "model", saving: "model" };
-      const who = seenModel ?? "A model";
+      // The time before the backend's first reply belongs to whatever that reply said it was
+      // doing (it holds a request up to a second before replying): in line, or a model at work.
+      const KIND_OF = { queued: "queue", retrying: "queue", handed_up: "queue", reading: "model", working: "model", saving: "model" };
+      const who = nick(seenRaw, seenEngine) ?? "A model";
       const spans = [];
       for (const [i, x] of seen.entries()) {
         const until = seen[i + 1]?.at ?? end;
-        // answered with no word in between: the model had it all along
-        const k = x.stage === "sent" && seen.length === 1 && modelRan ? "model" : (KIND_OF[x.stage] ?? "model");
+        const k = KIND_OF[x.stage] ?? (x.stage === "sent" && seen[1] ? (KIND_OF[seen[1].stage] ?? "model") : modelRan ? "model" : "queue");
         const last = spans.at(-1);
-        if (last && last.k === k && last.stage === x.stage) {
+        if (last && last.k === k) {
           last.ms = until - last.at;
           continue;
         }
-        const label =
-          k === "model"
-            ? x.stage === "sent"
-              ? "Model run"
-              : "Model at work"
-            : x.stage === "sent"
-              ? "Waiting for the first word"
-              : x.stage === "handed_up"
-                ? "Handed up, waiting"
-                : x.stage === "retrying"
-                  ? "Back in line"
-                  : "In line";
-        const note =
-          k === "model"
-            ? x.stage === "sent"
-              ? `${who} read your HTTP request and wrote the response within the backend's first reply. This backend doesn't report the model's steps.`
-              : `${who} had the request: reading it, calling tools and writing the response. This backend doesn't report those steps one by one, so this is what the page saw.`
-            : x.stage === "sent"
-              ? "The backend holds a request for up to a second before it says it is working on it; a model may already be reading it."
-              : x.stage === "handed_up"
+        const up = x.stage === "handed_up";
+        spans.push({
+          k,
+          at: x.at,
+          ms: Math.max(0, until - x.at),
+          label: k === "model" ? `${who} at work` : up ? "Handed up, waiting" : "In line",
+          note:
+            k === "model"
+              ? `${who} had the request: reading it, calling tools and writing the response. This backend doesn't report those steps one by one, so this is only what the page saw.`
+              : up
                 ? "The first model suspected a trick and handed the request up; it waited for a stronger one."
-                : "Waiting for a free agent.";
-        spans.push({ k, at: x.at, ms: Math.max(0, until - x.at), stage: x.stage, label, note, client: true });
+                : "Waiting for a free agent, as the backend reported it.",
+          client: true,
+        });
       }
       if (open && spans.length) spans.at(-1).open = true;
       const time = { queue_ms: 0, model_ms: 0, save_ms: 0, tools_ms: 0, exec_ms: 0, responses: 0, calls: 0, refused: 0 };
@@ -786,7 +800,7 @@
       },
       progress(p) {
         if (!p) return;
-        if (p.model) seenModel = p.engine === "mock" ? `${prettyModel(p.model)} (mock)` : prettyModel(p.model);
+        if (p.model) seenModel = nick(p.model, p.engine);
         if (p.model) (seenRaw = p.model), (seenEngine = p.engine ?? "claude");
         if (t0 && p.stage && seen.at(-1)?.stage !== p.stage) {
           seen.push({ stage: p.stage, at: Date.now() - t0 });
@@ -834,7 +848,7 @@
         if (modelRan && elapsedMs != null && (!data || data.client)) data = { ...observed(elapsedMs, false, true), status: r.status || null, job: r.job ?? "page-" + t0, what: o.what ?? "", at: Date.now() };
         else if (data) data = { ...data, elapsed_ms: elapsedMs ?? data.elapsed_ms, spans: (data.spans ?? []).map((s) => (s.open ? { ...s, open: false, ms: Math.max(0, (elapsedMs ?? 0) - s.at) } : s)) };
         clock.textContent = elapsedMs != null ? secs(elapsedMs) : "";
-        const meta = el("span", "rs-meta", [r.status ? `HTTP ${r.status}` : null, r.ran?.ms != null ? `model run ${secs(r.ran.ms)}` : null, r.ran?.turns ? plural(r.ran.turns, "turn") : null].filter(Boolean).join(" · "));
+        const meta = el("span", "rs-meta", [r.status ? `HTTP ${r.status}` : null, data?.time?.calls ? plural(data.time.calls, "tool call") : null].filter(Boolean).join(" · "));
         foot.replaceChildren(meta);
         if (modelless && line) foot.append(el("span", "rs-why", line));
         if (window.IA?.activity?.open && r.ran) {
@@ -845,7 +859,7 @@
           foot.append(b);
         }
         if (data?.spans?.length) take(data);
-        if (o.open && data?.spans?.length) setOpen(true);
+        if (data?.spans?.length) setOpen(true);
         if (data?.client && data.spans.length) history.add({ ...data, title: title.textContent });
         // The whole run, now that it has answered: every span and step, its size and its cost.
         if (r.job && r.ran) {
@@ -858,10 +872,9 @@
               take(full);
               clock.textContent = secs(totalOf(full));
               const t = full.time ?? {};
-              meta.textContent = [r.status ? `HTTP ${r.status}` : null, t.calls ? plural(t.calls, "tool call") : null, full.turns ? plural(full.turns, "turn") : r.ran?.turns ? plural(r.ran.turns, "turn") : null, full.cost_usd != null && full.engine !== "mock" ? usd(full.cost_usd) : null].filter(Boolean).join(" · ");
+              meta.textContent = [r.status ? `HTTP ${r.status}` : null, t.calls ? plural(t.calls, "tool call") : null, full.cost_usd != null && full.engine !== "mock" ? usd(full.cost_usd) : null].filter(Boolean).join(" · ");
               history.add({ job: r.job, at: full.at, what: full.what, title: title.textContent, model: full.model, engine: full.engine, status: full.status, spans: full.spans, time: full.time, steps: (full.steps ?? []).slice(-30), turns: full.turns, input_tokens: full.input_tokens, output_tokens: full.output_tokens, cache_read_tokens: full.cache_read_tokens, cost_usd: full.cost_usd, warm: full.warm, handed_up: full.handed_up, elapsed_ms: full.elapsed_ms, run_ms: full.run_ms });
-              if (o.open) setOpen(true);
-              else if (!detail.hidden) drawDetail();
+              setOpen(true);
             });
         }
       },
@@ -899,7 +912,7 @@
       // whichever model a real run would get) the one the progress named.
       who(ran) {
         if (!ran) return null;
-        return ran.engine === "mock" ? (seenModel ?? "The mock engine") : prettyModel(ran.model);
+        return ran.engine === "mock" ? (seenModel ?? "The mock engine") : nick(ran.model);
       },
     };
     return api;
