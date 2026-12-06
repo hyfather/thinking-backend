@@ -77,11 +77,12 @@ export function claim(db: DB, worker: string, leaseMs: number, release: string |
 
 export function complete(db: DB, id: string, response: HttpResponse, stats: RunStats | null): void {
   db.prepare(
-    `UPDATE jobs SET state = 'done', response = ?, finished_at = ?, lease_until = NULL,
+    `UPDATE jobs SET state = 'done', response = ?, status = ?, finished_at = ?, lease_until = NULL,
        model = ?, warm = ?, turns = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, model_usage = ?, decoy = ?
      WHERE id = ?`,
   ).run(
     JSON.stringify(response),
+    response.status,
     Date.now(),
     stats?.model ?? null,
     stats ? (stats.warm ? 1 : 0) : null,
@@ -98,11 +99,12 @@ export function complete(db: DB, id: string, response: HttpResponse, stats: RunS
 
 export function fail(db: DB, id: string, error: string, response: HttpResponse, stats: RunStats | null = null): void {
   db.prepare(
-    `UPDATE jobs SET state = 'failed', error = ?, response = ?, finished_at = ?, lease_until = NULL,
+    `UPDATE jobs SET state = 'failed', error = ?, response = ?, status = ?, finished_at = ?, lease_until = NULL,
        model = ?, turns = ?, cost_usd = ?, model_usage = ? WHERE id = ?`,
   ).run(
     error,
     JSON.stringify(response),
+    response.status,
     Date.now(),
     stats?.model ?? null,
     stats?.turns ?? null,

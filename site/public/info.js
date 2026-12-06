@@ -300,7 +300,7 @@
       const last = r.stretches[r.stretches.length - 1];
       const when = el("td", "when-cell", last ? (last.until ? `${hhmm(last.from)}–${hhmm(last.until)}` : `since ${hhmm(last.from)}`) : "");
       if (last) when.title = `${new Date(last.from).toLocaleString()} – ${last.until ? new Date(last.until).toLocaleString() : "now"} (${HOW[last.how]} by ${last.by})`;
-      const trouble = r.runs || r.complaints ? `${r.trouble_pct}%` : "–";
+      const trouble = r.runs ? `${r.trouble_pct}%` : r.complaints ? `${r.complaints} complaints` : "–";
       const tt = el("td", "num" + (r.trouble_pct >= 20 ? " bad" : ""), trouble);
       tt.title = `${r.failed} failed or 5xx, ${r.complaints} complaints`;
       tr.append(name, when, el("td", "num", compact(r.runs)), tt, el("td", "num", secs(r.p50_ms)));
@@ -331,7 +331,7 @@
       log.append(li);
     }
     const R = d.rules;
-    let note = `The ops agent can roll back a release in its first ${R.window_h} hours, once, and only to the one before it: when the trouble (failed runs, 5xx answers, and complaints to the support desk of bugs, disputed answers or slowness) comes from ${R.min_addresses} or more addresses, and the release before did better over at least ${R.min_baseline_runs} requests. Never across a change to the database schema, which only goes forward. The owner hears about every rollback, and only the owner puts the newer release back.`;
+    let note = `The ops agent can roll back a release in its first ${R.window_h} hours, once, and only to the older one live before it. Trouble is failed runs, 5xx answers, and complaints to the support desk of bugs, disputed answers or slowness. Set aside the ${R.set_aside} addresses with the most of it: failed runs or 5xx answers must still reach at least ${R.min_failing} more, and a clearly bigger share of everyone else must be in trouble than on the release before (twice the share, and ${R.margin_pts} points more, over at least ${R.min_baseline_runs} requests). Complaints count, never on their own. Never to a release that ran on another database schema, which only goes forward, or that no longer loads. The owner hears about every rollback, and only the owner puts the newer release back.`;
     if (d.check) note += ` Right now: ${d.check.possible ? `a rollback to ${short(d.check.to)} would go through.` : `no rollback (${d.check.why_not}).`}`;
     $("release-note").textContent = note;
   }

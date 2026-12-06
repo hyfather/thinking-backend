@@ -6,7 +6,7 @@ import type { AppConfig, Config } from "./config.ts";
 import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { newId } from "./queue.ts";
-import { MIN_ADDRESSES, rollBack, storedRelease } from "./releases.ts";
+import { MIN_FAILING, rollBack, scrub, SET_ASIDE, storedRelease } from "./releases.ts";
 import { StoreError, type Txn } from "./store.ts";
 import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
 import type { Trace } from "./trace.ts";
@@ -413,12 +413,12 @@ const raiseAlert: ToolDef = {
 // the release that served before this one, which the owner then hears about.
 const rollbackRelease: ToolDef = {
   name: "rollback_release",
-  description: `Put the site back on the release that served before the current one: its instructions (APP.md), routes, models and app code, never the database schema. For a release deployed in the last 24 hours that <releases> shows is plainly worse for visitors than the one before it. Both processes switch within about 2 seconds, the owner is told, and only the owner can put the newer release back. The platform picks the release, and refuses when the trouble comes from fewer than ${MIN_ADDRESSES} addresses, the schema changed in between, the release is more than a day old or isn't a fresh deploy, or the one before did no better; the error says which.`,
+  description: `Put the site back on the release that served before the current one: its instructions (APP.md), routes, models and app code, never the database schema. For a release deployed in the last 24 hours that <releases> shows is plainly worse for visitors than the one before it. Both processes switch within about 2 seconds, the owner is told, and only the owner can put the newer release back. The platform picks the release and refuses when, with the ${SET_ASIDE} addresses that had the most trouble set aside, fewer than ${MIN_FAILING} others had failed runs or 5xx answers, or the others aren't clearly worse off than on the release before; also when the release before ran on another schema, is newer than this one, or no longer loads, and when this release is more than a day old or isn't a fresh deploy. The error says which.`,
   shape: { reason: z.string().min(20).max(400).describe("What you saw, with numbers, without addresses: it is shown on the public status page") },
   run: async (a, c) => {
     if (c.job.kind !== "ops") return { error: "only the ops agent can roll back a release" };
-    const reason = a.reason.replace(/\s+/g, " ").trim();
-    const r = rollBack(c.db, { by: `ops:${c.job.id}`, reason });
+    const reason = scrub(a.reason);
+    const r = rollBack(c.db, { by: `ops:${c.job.id}`, reason, dirs: c.cfg });
     if (!r.ok) return { error: `can't roll back: ${r.why}` };
     const label = (id: string) => {
       const l = storedRelease(c.db, id)?.label;

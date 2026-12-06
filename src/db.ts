@@ -310,6 +310,8 @@ function migrate(db: DB): void {
   // The release the job ran on (src/releases.ts): how a release is doing is read from these.
   addColumn(db, "jobs", "release", "TEXT");
   db.exec("CREATE INDEX IF NOT EXISTS jobs_release ON jobs(release, finished_at)");
+  // The HTTP status it answered with, so counting a release's 5xx needn't parse every response.
+  addColumn(db, "jobs", "status", "INTEGER");
   db.exec("UPDATE restrictions SET by = 'canary' WHERE by = '' AND reason LIKE 'sent back the canary%'");
 }
 

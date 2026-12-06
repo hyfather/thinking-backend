@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import path from "node:path";
 import type { SealedMap } from "./auth.ts";
 import { expireBans } from "./bans.ts";
 import { budgetForOps, estimateUsd, readBudget, recordSpend } from "./budget.ts";
@@ -14,7 +13,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
 import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
-import { liveRelease, noteDisk, readRelease, releaseDir, releasesForOps, sweepDirs } from "./releases.ts";
+import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
 import { toolsFor } from "./tools.ts";
@@ -73,7 +72,7 @@ export class Worker {
   // wouldn't load (not tried again until the live release changes).
   private diskRelease = "";
   serving = "";
-  private unloadable: string | null = null;
+  private unloadable: { id: string; at: number } | null = null; // tried again a minute later, or when the live one changes
   // The page-view log (traffic.duckdb). This process is its only writer; null = off or failed to open.
   traffic: TrafficStore | null = null;
 
@@ -109,7 +108,8 @@ export class Worker {
   follow(): void {
     try {
       const live = liveRelease(this.db)?.release ?? this.diskRelease;
-      if (live !== this.serving && live !== this.unloadable) this.loadConfig();
+      const u = this.unloadable;
+      if (live !== this.serving && (!u || u.id !== live || Date.now() - u.at > 60_000)) this.loadConfig();
     } catch (e) {
       log.error("release.follow_failed", { error: (e as Error).message });
     }
@@ -122,12 +122,14 @@ export class Worker {
     let loaded: { app: AppConfig; instructions: string };
     let release = want;
     try {
-      const dir = releaseDir(this.db, this.cfg, want);
-      loaded = loadApp(dir, dir === this.cfg.siteDir ? undefined : path.join(dir, "models.json"));
+      loaded = loadRelease(this.db, this.cfg, want);
+      this.unloadable = null;
     } catch (e) {
-      this.unloadable = want;
+      this.unloadable = { id: want, at: Date.now() };
       log.error("release.load_failed", { release: want, error: (e as Error).message });
-      event(this.db, "error", "release.load_failed", { release: want, by: "worker", error: (e as Error).message.slice(0, 300) });
+      try {
+        event(this.db, "error", "release.load_failed", { release: want, by: "worker", error: (e as Error).message.slice(0, 300) });
+      } catch {}
       if (this.serving) return;
       loaded = loadApp(this.cfg.siteDir);
       release = this.diskRelease;
@@ -198,7 +200,15 @@ export class Worker {
     this.timers.push(setInterval(() => recoverExpired(this.db, this.cfg.maxAttempts), 10_000));
     this.timers.push(setInterval(() => prune(this.db, this.cfg.retainDays * 86_400_000), 10 * 60_000));
     this.timers.push(setInterval(() => this.follow(), 2_000));
-    this.timers.push(setInterval(() => sweepDirs(this.db, this.cfg.dataDir), 3600_000));
+    this.timers.push(
+      setInterval(() => {
+        try {
+          sweepDirs(this.db, this.cfg.dataDir);
+        } catch (e) {
+          log.warn("release.sweep_failed", { error: (e as Error).message });
+        }
+      }, 3600_000),
+    );
     if (this.cfg.opsIntervalS > 0) {
       // The first check comes one interval after start, at the level the site is at now.
       this.ops = { lastAt: Date.now(), lastLevel: this.alertNow().level };
@@ -420,7 +430,9 @@ export class Worker {
       traceResult(response.status);
       // An answer for a visitor who could be given a decoy is theirs alone, even one the agent
       // made up without saying so: it never goes in the shared cache.
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true) {
+      // Nor does an answer from a release that stopped being live while this run was going (a
+      // rollback): the cache would hand it out under the release that replaced it.
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && (!job.release || liveRelease(this.db)?.release === job.release)) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);

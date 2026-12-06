@@ -306,8 +306,12 @@
     const rlb = $("releases").tBodies[0];
     rlb.textContent = "";
     if (rel) {
+      const sv = rel.serving ?? {};
+      const behind = [["gateway", sv.gateway], ["worker", sv.worker]].filter(([, id]) => id && rel.live && id !== rel.live.id).map(([p, id]) => `the ${p} still runs ${id}`);
       $("rel-check").textContent = rel.live
-        ? `Live: ${rel.live.id}${rel.live.label ? ` (${rel.live.label})` : ""}, ${rel.live.how} by ${rel.live.by}. ` + (rel.check.possible ? `The ops agent could roll back now, to ${rel.check.to}.` : `The ops agent can't roll back now: ${rel.check.why_not}.`)
+        ? `Live: ${rel.live.id}${rel.live.label ? ` (${rel.live.label})` : ""}, ${rel.live.how} by ${rel.live.by}. ` +
+          (behind.length ? `Not every process has it: ${behind.join(", ")} (see release.load_failed below). ` : "") +
+          (rel.check.possible ? `The ops agent could roll back now, to ${rel.check.to}.` : `The ops agent can't roll back now: ${rel.check.why_not}.`)
         : "";
       if (!rel.changes.length) rlb.append(emptyRow(5, "Nothing deployed yet"));
       for (const c of rel.changes) {

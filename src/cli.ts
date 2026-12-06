@@ -5,7 +5,7 @@ import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
-import { comparison, diskReleaseId, liveRelease, periods, RELEASE_FILES, type ReleaseFile, rollBack, rollbackCheck, rollForward, storedRelease, who } from "./releases.ts";
+import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_FILES, type ReleaseFile, rollBack, rollbackCheck, rollForward, servingNow, storedRelease, who } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { ticketList } from "./support.ts";
 import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
@@ -349,6 +349,13 @@ switch (cmd) {
     }
     const chk = rollbackCheck(db);
     out(`\nthe ops agent ${chk.ok ? `could roll back now, to ${chk.to}` : `can't roll back now: ${chk.why}`}`);
+    // Which release each process actually runs: a release that won't load leaves one behind.
+    const sv = servingNow(db);
+    const fresh = (x: { release: string; at: number } | null) => (x && Date.now() - x.at < 30_000 ? x.release : null);
+    const g = fresh(sv.gateway);
+    const w = fresh(sv.worker);
+    out(`running: gateway ${g ?? "(no recent heartbeat)"}, worker ${w ?? "(no recent heartbeat)"}`);
+    if ((g && g !== live?.release) || (w && w !== live?.release)) out(`WARNING: not every process runs the live release ${live?.release}: see \`ia events\` for release.load_failed`);
     const changes = all.slice(-8).reverse().filter((p) => p.how !== "deploy");
     if (changes.length) {
       console.log("\nrollbacks and rollforwards:");
@@ -361,10 +368,10 @@ switch (cmd) {
   case "release": {
     // ia release <id|label> [APP.md|app.json|models.json|bff.js]: what a stored release ran
     const [want, file] = args;
-    const row = want ? (db.prepare("SELECT id FROM releases WHERE id LIKE ? OR label = ? ORDER BY first_seen DESC LIMIT 1").get(`${want.replace(/[^0-9a-f]/g, "") || "-"}%`, want) as { id: string } | undefined) : undefined;
-    const r = row ? storedRelease(db, row.id) : null;
+    const found = want ? findRelease(db, want) : { error: "no release given" };
+    const r = "id" in found ? storedRelease(db, found.id) : null;
     if (!r) {
-      out("usage: release <id or label> [APP.md|app.json|models.json|bff.js]   (ia releases lists them)");
+      out(`${"error" in found ? `${found.error}. ` : ""}usage: release <id, its start, or label> [APP.md|app.json|models.json|bff.js]   (ia releases lists them)`);
       process.exitCode = 1;
       break;
     }
@@ -382,10 +389,11 @@ switch (cmd) {
   case "rollback": {
     // ia rollback                    back to the release before the live one
     // ia rollback <id|label> [why]   to any stored release
+    // The first word names a release only if it is one; the rest is the reason (shown on /info).
     const [first, ...rest] = args;
-    const named = first && (/^[0-9a-f]{4,12}$/.test(first) || db.prepare("SELECT 1 FROM releases WHERE label = ?").get(first));
+    const named = !!first && "id" in findRelease(db, first);
     const reason = (named ? rest : args).join(" ") || "rolled back by the operator";
-    const r = rollBack(db, { by: "operator", reason, to: named ? first : null });
+    const r = rollBack(db, { by: "operator", reason, to: named ? first : null, dirs: config });
     if (!r.ok) {
       out(`not rolled back: ${r.why}`);
       process.exitCode = 1;
@@ -397,7 +405,7 @@ switch (cmd) {
   }
 
   case "rollforward": {
-    const r = rollForward(db, { by: "operator", reason: args.join(" ") || "rolled forward by the operator" });
+    const r = rollForward(db, { by: "operator", reason: args.join(" ") || "rolled forward by the operator", dirs: config });
     if (!r.ok) {
       out(`nothing to do: ${r.why}`);
       process.exitCode = 1;
@@ -431,8 +439,8 @@ switch (cmd) {
   migrate                  apply pending site/migrations now
   releases                 what the site runs, every release before it, and the way back
   release <id> [file]      one stored release, or one of its files (APP.md, app.json, models.json, bff.js)
-  rollback [<id>] [why]    put the site back on the previous release (or a stored one)
-  rollforward [why]        put the release on disk back live, after a rollback
+  rollback [<id>] [why]    put the site back on the previous release (or a stored one); the why is shown on /info
+  rollforward [why]        put the release on disk back live, after a rollback; the why is shown on /info
   escalations              tickets the agent handed to humans
   restrictions             visitors the agent temporarily blocked
   tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals

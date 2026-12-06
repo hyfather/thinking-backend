@@ -8,7 +8,7 @@ import { Bff, type Forward } from "./bff.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
 import { cacheGet, cacheInvalidateAll, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
-import { type DB, event, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
+import { type DB, event, getKnobs, heartbeat, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
 import { browserCrossSite, CanaryIndex, type CanaryHit, decoyAllowed, decoySummary, findCanary, requestParts, robotsTraps, tripCanary } from "./decoy.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
@@ -18,7 +18,7 @@ import { HandlerTable } from "./handlers.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
-import { liveRelease, noteDisk, readRelease, releaseDir, releasesSummary, rollbackCheck, who } from "./releases.ts";
+import { liveRelease, loadRelease, noteDisk, readRelease, releasesSummary, rollbackCheck, servingNow, who } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSummary, ticketList, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
@@ -98,33 +98,44 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // release is live, checked every 2 s: after a rollback, a stored copy of an earlier one.
   let diskRelease = "";
   let serving = "";
-  let unloadable: string | null = null; // a release that wouldn't load: not tried again until the live one changes
+  // A release that wouldn't load: tried again a minute later, or when the live one changes.
+  let unloadable: { id: string; at: number } | null = null;
   const noteDiskRelease = () => {
     const r = readRelease(cfg.siteDir);
     diskRelease = r.id;
     noteDisk(db, r);
   };
-  const follow = () => {
-    let want = diskRelease;
+  // Answers cached here and at the edge belong to the release that gave them. Which one that was
+  // is kept in the database, so a gateway that starts after the live release changed (a restart,
+  // a redeploy) drops them too. Retried every tick until it works.
+  let cachesFor: string | null = null;
+  const ensureCachesFor = () => {
+    if (!serving || cachesFor === serving) return;
     try {
-      want = liveRelease(db)?.release ?? diskRelease;
-      if (want === serving || want === unloadable) return;
-      const dir = releaseDir(db, cfg, want);
-      const next = dir === cfg.siteDir && !serving && initialApp ? initialApp : loadApp(dir, dir === cfg.siteDir ? undefined : path.join(dir, "models.json")).app;
-      store.setHidden(next.hidden_columns);
-      app = next;
-      bff.use(dir);
-      bffReady = bff.load();
-      if (serving) {
-        // Answers the other release gave, cached here or at the edge, are not this one's.
+      const row = db.prepare("SELECT value FROM meta WHERE name = 'cache_release'").get() as { value: string } | undefined;
+      if (row && row.value !== serving) {
         cacheInvalidateAll(db);
         store.bumpAll();
-        log.warn("release.serving", { release: want, was: serving, by: "gateway" });
       }
-      serving = want;
-      unloadable = null;
+      if (row?.value !== serving) db.prepare("INSERT INTO meta (name, value) VALUES ('cache_release', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(serving);
+      cachesFor = serving;
     } catch (e) {
-      unloadable = want;
+      log.warn("release.cache_invalidate_failed", { error: (e as Error).message });
+    }
+  };
+  // Switch to the live release when it changed (`force`: load it again anyway, a reload).
+  // Everything that can fail happens before anything is switched.
+  const follow = (force = false) => {
+    let want = diskRelease;
+    let loaded: { dir: string; app: AppConfig };
+    try {
+      want = liveRelease(db)?.release ?? diskRelease;
+      const retry = !unloadable || unloadable.id !== want || Date.now() - unloadable.at > 60_000;
+      if ((want === serving && !force) || !retry) return ensureCachesFor();
+      const r = loadRelease(db, cfg, want);
+      loaded = { dir: r.dir, app: r.dir === cfg.siteDir && !serving && initialApp ? initialApp : r.app };
+    } catch (e) {
+      unloadable = { id: want, at: Date.now() };
       log.error("release.load_failed", { release: want, error: (e as Error).message });
       try {
         event(db, "error", "release.load_failed", { release: want, by: "gateway", error: (e as Error).message.slice(0, 300) });
@@ -134,12 +145,32 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         bff.use(cfg.siteDir);
         bffReady = bff.load();
         serving = diskRelease;
+        noteServing();
       }
+      return ensureCachesFor();
     }
+    store.setHidden(loaded.app.hidden_columns);
+    app = loaded.app;
+    bff.use(loaded.dir);
+    bffReady = bff.load();
+    if (serving && serving !== want) log.warn("release.serving", { release: want, was: serving, by: "gateway" });
+    serving = want;
+    unloadable = null;
+    noteServing();
+    ensureCachesFor();
   };
+  // Which release this gateway runs, for `ia releases` and the dashboard (the worker's is in its heartbeat).
+  function noteServing() {
+    try {
+      heartbeat(db, "gateway_release", { release: serving, pid: process.pid });
+    } catch {}
+  }
   noteDiskRelease();
   follow();
-  const releaseTimer = setInterval(follow, 2_000);
+  const releaseTimer = setInterval(() => {
+    follow();
+    noteServing();
+  }, 2_000);
   const defaults = knobDefaults(cfg);
   const edge: Edge =
     cfg.edgeProvider === "vercel"
@@ -295,10 +326,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       restrictions,
       tickets: ticketList(db, 15), // the support desk, in full: the owner's view (src/support.ts)
       // what the site runs and every change of it, with whether the ops agent could roll back now (src/releases.ts)
-      releases: (() => {
-        const c = rollbackCheck(db);
-        return { ...releasesSummary(db), check: c.ok ? { possible: true, to: c.to } : { possible: false, why_not: c.why }, serving: { gateway: serving } };
-      })(),
+      releases: releaseInfo(true),
       alert: { ...alerts.current, why_text: publicWhy(alerts.current) },
       budget: budget.current,
       database: store.stats(),
@@ -681,13 +709,21 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   }
 
   // ---- /_ia/info/releases: what the site runs, every change of it and why. Counts, never who. ----
-  let releaseMemo: { at: number; v: ReturnType<typeof releasesSummary> } | null = null;
+  // Built at most every 15 s (and again when the live release changes): it counts over the job
+  // records, and every open /info page asks for it.
+  let releaseMemo: { at: number; live: string; v: ReturnType<typeof releasesSummary> } | null = null;
+  let checkMemo: { at: number; v: object } | null = null;
   function releaseInfo(admin: boolean) {
-    if (!releaseMemo || Date.now() - releaseMemo.at > 2000) releaseMemo = { at: Date.now(), v: releasesSummary(db) };
+    if (!releaseMemo || Date.now() - releaseMemo.at > 15_000 || releaseMemo.live !== serving) releaseMemo = { at: Date.now(), live: serving, v: releasesSummary(db) };
     if (!admin) return releaseMemo.v;
-    // The owner also sees whether the ops agent could roll back right now, and why not.
-    const c = rollbackCheck(db);
-    return { ...releaseMemo.v, check: c.ok ? { possible: true, to: c.to } : { possible: false, why_not: c.why }, serving: { gateway: serving } };
+    // The owner also sees whether the ops agent could roll back right now and why not, and which
+    // release each process actually runs.
+    if (!checkMemo || Date.now() - checkMemo.at > 5_000) {
+      const c = rollbackCheck(db);
+      checkMemo = { at: Date.now(), v: c.ok ? { possible: true, to: c.to } : { possible: false, why_not: c.why } };
+    }
+    const sv = servingNow(db);
+    return { ...releaseMemo.v, check: checkMemo.v, serving: { gateway: serving, worker: sv.worker?.release ?? null } };
   }
 
   async function serveInfo(req: http.IncomingMessage, res: http.ServerResponse, url: URL, head: boolean): Promise<boolean> {
@@ -1051,6 +1087,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const fresh: Record<string, string> = wrote && !edge.synced ? { "set-cookie": FRESH_COOKIE } : {};
       const route = req ? matchRoute(app, req.method, req.path) : null;
       const staleOk = req ? route?.stale_ok : true;
+      // An answer from a release that is no longer the one this gateway runs (it was still running
+      // when the site rolled back) goes to whoever asked, and no further.
+      if (job.release && serving && job.release !== serving && r.cache === "public") r = { ...r, cache: "none" };
       r = forEdge(route, r);
       return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }
@@ -1472,15 +1511,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       await store.migrate(db);
       noteDiskRelease();
       unloadable = null;
-      // The same release as before still re-reads bff.js (it may import nothing, but a reload
-      // has always meant "read site/ again").
-      if ((liveRelease(db)?.release ?? diskRelease) === serving) {
-        const dir = releaseDir(db, cfg, serving);
-        const next = loadApp(dir, dir === cfg.siteDir ? undefined : path.join(dir, "models.json")).app;
-        store.setHidden(next.hidden_columns);
-        app = next;
-        bffReady = bff.load();
-      } else follow();
+      follow(true); // a reload reads the live release again, changed or not
     },
     ready: () => bffReady,
     // The release this gateway runs (src/releases.ts), and a check for a new live one now (tests).

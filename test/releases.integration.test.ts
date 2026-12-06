@@ -36,7 +36,7 @@ const { createGateway } = await import("../src/gateway.ts");
 const { AppStore } = await import("../src/store.ts");
 const { Worker } = await import("../src/worker.ts");
 const { MockEngine, quiz, parseRequest } = await import("../src/engine/mock.ts");
-const { liveRelease, rollForward } = await import("../src/releases.ts");
+const { liveRelease, rollBack, rollForward } = await import("../src/releases.ts");
 
 // The quiz as the mock plays it, except: a release whose instructions say BREAK-EVERYTHING
 // answers every request with a 500 (a bad change of instructions); one that says CRASH-ON-INPUT
@@ -45,6 +45,7 @@ const { liveRelease, rollForward } = await import("../src/releases.ts");
 // mock's, or, when `triggerHappy`, one that rolls back at any sign of trouble.
 let triggerHappy = false;
 let opsSummary = "";
+let slowGate: Promise<void> | null = null; // the next GET /api/cached waits for this
 const engine = new MockEngine(async (p) => {
   if (p.profile.kind === "ops") {
     if (triggerHappy) {
@@ -61,6 +62,11 @@ const engine = new MockEngine(async (p) => {
   if (p.profile.systemPrompt.includes("CRASH-ON-INPUT") && /crash-me/.test(req.headers["user-agent"] ?? "")) throw new Error("crashed on the attacker's input");
   if (req.path === "/api/cached") {
     const by = p.profile.systemPrompt.match(/RELEASE-NOTE: (\w+)/)?.[1] ?? "the first";
+    if (slowGate) {
+      const g = slowGate;
+      slowGate = null;
+      await g;
+    }
     return { status: 200, content_type: "application/json", body: JSON.stringify({ written_by: by }), cache: "public", cache_ttl_s: 300 };
   }
   return quiz(p);
@@ -159,6 +165,23 @@ describe("releases on a running instance", { skip: !supported && "needs Node 24 
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM release_log").get() as { n: number }).n, 2);
   });
 
+  it("an answer still running when the site rolls back goes to whoever asked, and is never cached for the next visitor", async () => {
+    const [v1, v2] = releases;
+    let open!: () => void;
+    slowGate = new Promise<void>((r) => (open = r));
+    const slow = send("GET", "/api/cached?caught=1", "198.51.100.30");
+    await until("the slow run to start", () => !!db.prepare("SELECT 1 FROM jobs WHERE state = 'running' AND json_extract(request, '$.path') = '/api/cached'").get());
+    assert.equal(rollBack(db, { by: "operator", reason: "testing a run caught mid-way" }).ok, true);
+    await both(v1);
+    open();
+    const r = await slow;
+    assert.deepEqual(r.json, { written_by: "second" }, "the run finishes on the release it started on");
+    const next = await send("GET", "/api/cached?caught=1", "198.51.100.31");
+    assert.deepEqual([next.json, next.headers.get("x-ia-path")], [{ written_by: "the first" }, "agent"], "not v2's answer from the cache");
+    assert.equal(rollForward(db, { by: "operator", reason: "back to the release on disk" }).ok, true);
+    await both(v2);
+  });
+
   it("a release that breaks answers for many visitors is rolled back by the ops agent, and the owner is told", async () => {
     const v2 = releases[1];
     for (const r of await traffic(6, "fine")) assert.equal(r.status, 404); // v2's baseline
@@ -182,12 +205,17 @@ describe("releases on a running instance", { skip: !supported && "needs Node 24 
     assert.equal(liveRelease(db)!.release, v2);
   });
 
-  it("a restart keeps the rollback: the release on disk stays out until the owner says otherwise", async () => {
+  it("a restart keeps the rollback, and drops answers cached under another release", async () => {
     const v2 = releases[1];
+    // the caches say they hold another release's answers (as after a rollback during a restart)
+    db.prepare("INSERT INTO cache (key, response, expires_at, deps) VALUES ('stale', '{}', ?, '{}')").run(Date.now() + 3600_000);
+    db.prepare("UPDATE meta SET value = 'aaaaaaaaaaaa' WHERE name = 'cache_release'").run();
     const store2 = await AppStore.open(config.dataDir, config.siteDir, db);
     const w2 = new Worker(db, store2, config, engine);
     const g2 = createGateway({ db, store: store2, cfg: config });
     try {
+      assert.equal(db.prepare("SELECT 1 FROM cache WHERE key = 'stale'").get(), undefined, "dropped at start");
+      assert.equal((db.prepare("SELECT value FROM meta WHERE name = 'cache_release'").get() as { value: string }).value, v2);
       assert.equal(w2.serving, v2);
       assert.equal(g2.serving(), v2);
       assert.equal(w2["instructions"], `${APP_MD}\nRELEASE-NOTE: second (a harmless change)\n`, "v2's instructions, from its stored copy");
@@ -221,7 +249,7 @@ describe("releases on a running instance", { skip: !supported && "needs Node 24 
     } finally {
       triggerHappy = false;
     }
-    assert.match(opsSummary, /can't roll back: the trouble on this release comes from 1 address; a rollback needs 3 or more/);
+    assert.match(opsSummary, /can't roll back: set aside the 2 addresses with the most trouble, and no other address had a failed run or a 5xx answer/);
     assert.equal(liveRelease(db)!.release, v4);
     assert.equal(gw.serving(), v4);
   });
@@ -231,8 +259,8 @@ describe("releases on a running instance", { skip: !supported && "needs Node 24 
     assert.equal(r.status, 200);
     const d = r.json;
     assert.equal(d.live.id, releases[3]);
-    assert.deepEqual(d.changes.map((c: { how: string }) => c.how), ["deploy", "rollforward", "rollback", "deploy", "deploy", "deploy"]);
-    const rb = d.changes.find((c: { how: string }) => c.how === "rollback");
+    assert.deepEqual(d.changes.map((c: { how: string }) => c.how), ["deploy", "rollforward", "rollback", "deploy", "rollforward", "rollback", "deploy", "deploy"]);
+    const rb = d.changes.find((c: { how: string; by: string }) => c.how === "rollback" && c.by === "the ops agent");
     assert.equal(rb.by, "the ops agent");
     assert.match(rb.reason, /in trouble across 5 addresses/);
     const broken = d.releases.find((x: { id: string }) => x.id === releases[2]);

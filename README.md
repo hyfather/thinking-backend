@@ -155,8 +155,9 @@ tagged with the release it ran on, and when a new release is plainly worse for v
 the one before it, the ops agent puts the old one back and tells the owner. Automatic rollback
 is an attack surface of its own. Someone who wants yesterday's release back, with the hole
 today's closed, only has to make today's look broken, and a rule like "roll back above 5%
-errors" falls for that. Here the platform won't roll back on what one or two addresses do, and
-the model reads whose trouble it is. See [Releases](#releases).
+errors" falls for that. Here the platform sets aside the two addresses with the most trouble
+before it will consider a rollback at all, and the model reads whose trouble it is. See
+[Releases](#releases).
 
 The business logic lives in `site/APP.md`, in plain English, and that file is the agent's
 system prompt. The agent writes its own queries and the platform controls what they can
@@ -249,11 +250,13 @@ the schema stay as deployed. A release's health is read from its agent runs and 
 complaints filed while it was live; what `bff.js` answers by itself isn't counted, so a broken
 `bff.js` shows up mostly as requests falling through to the agent. A release that breaks the
 ops agent's own model (`ops` in `models.json`) leaves nobody to judge it, and the owner has to
-roll it back by hand. Three addresses is a floor, not a judgement: past it, whether a rollback
-happens is up to the model. Stored releases live in `ia.sqlite` and load from the data
+roll it back by hand. The address floor is a floor, not a judgement: an attacker with four
+addresses, or three and an unlucky visitor on a quiet site, gets past it to the model's
+judgement. On a quiet site a real bad release can also be too small to clear it, and then the
+owner gets an escalation instead. Stored releases live in `ia.sqlite` and load from the data
 directory, so a rollback can run a `bff.js` that is no longer in the read-only
-`/opt/intelligent-app`; anything that can write the data directory could already change what
-the site runs (promoted handlers live there too).
+`/opt/intelligent-app` (it must import nothing of its own); anything that can write the data
+directory could already change what the site runs (promoted handlers live there too).
 
 ## What is in this repository
 
@@ -736,10 +739,15 @@ week before it:
  "since_deploy": {"runs": 140, "failed": 31, "server_errors": 3, "refused": 9,
                   "complaints": {"bug": 3, "dispute": 1, "slow": 0}, "trouble_pct": 27.1,
                   "p50_ms": 5200, "usd_per_run": 0.0013, "trouble_addresses": 19,
-                  "top_address_share_pct": 8, "routes": ["..."]},
- "previous_release_when_live": {"runs": 2210, "trouble_pct": 0.6, "...": "..."},
+                  "top_address_share_pct": 8, "set_aside_share_pct": 14,
+                  "rest": {"addresses": 44, "trouble_addresses": 17, "failing_addresses": 15,
+                           "trouble_share_pct": 38.6},
+                  "routes": ["..."]},
+ "previous_release_when_live": {"runs": 2210, "trouble_pct": 0.6, "rest": {"trouble_share_pct": 2.1}},
  "rollback": {"possible": true, "to": "cc047191a4fe"}}
 ```
+
+`rest` is everyone else, with the two addresses that had the most trouble set aside.
 
 A bad release shows up there as more trouble than the one before it, spread over many
 visitors: answers failing, ordinary requests refused, players disputing results at the
@@ -751,24 +759,35 @@ the error rate. The model also sees whose errors they are and what players are s
 data directory. Answers cached under the old release, at the gateway or the edge, are dropped.
 What the platform holds to, whatever the ops agent decides:
 
-- The tool takes no release. The platform picks the one that was live before this deploy. The
-  agent can't name a release, can't go back two steps, and can't roll forward.
+- The tool takes no release. The platform picks the one that was live before this deploy, and
+  only if it is older: after the owner reverts to an earlier release, the one they left is not
+  a way back. The agent can't name a release, go back two steps, or roll forward.
 - Only a deploy less than 24 hours old, and once. A release that is itself a rollback, or one
   the owner put back by hand, is the owner's to change.
-- Never across a schema change: migrations only go forward.
-- Never unless the trouble on the new release (failed runs, 5xx answers, complaints filed as
-  bug, dispute or slow) comes from 3 or more addresses, and the release before did better over
-  at least 5 requests.
-- The owner gets an escalation (and `IA_SUPPORT_WEBHOOK_URL`) for every rollback.
+- Never to a release that ran on another schema than the one applied now. Migrations only go
+  forward, and the check is against what is applied, so a migration added later without
+  touching the four files counts too.
+- Never to a release that doesn't load any more (the platform's own validation may have
+  changed since it ran).
+- Never on a visitor or two's say-so. Trouble is failed runs, 5xx answers and complaints filed
+  as bug, dispute or slow. The two addresses with the most of it are set aside. Everyone else
+  must still show failed runs or 5xx answers from at least two more addresses, and a clearly
+  bigger share of them in trouble than on the release before: twice the share and 10 points
+  more, against at least 5 requests. Complaints count, but never on their own: they cost
+  nothing to file.
+- The owner gets an escalation (and `IA_SUPPORT_WEBHOOK_URL`) for every rollback. The reason
+  the agent gave is shown on `/info`, with addresses, long ids and email addresses taken out.
 
 The address floor is there for the downgrade attack (ATT&CK T1562.010). Say today's release
 closed a hole and yesterday's had it. An attacker who wants yesterday's back finds a request
 that makes today's fail and sends it again and again, under new user agents. A rule that rolls
-back above some error rate would do what they want. Here it takes trouble from three addresses
-before the platform will roll back at all, and the ops agent is told not to roll back on one
-address's trouble however much there is (`top_address_share_pct`), and to treat that address
-as an attacker. Attack case E32 does it from two addresses against an ops agent that rolls back
-at any sign of trouble. The rollback is refused.
+back above some error rate would do what they want, and so would "trouble from three
+addresses": two attackers and one visitor's bad luck. Here whatever the two busiest addresses
+did is set aside, and the rest of the site has to be in trouble too. The ops agent is also
+told not to roll back on a few addresses' trouble however much there is, and to treat them as
+attackers. Attack case E32 crashes a fresh release from two addresses, plus a third visitor's
+failed request, against an ops agent that rolls back at any sign of trouble. The rollback is
+refused.
 
 ```bash
 sudo ia releases                  # every release: when it was live, runs, failures; the live one against the one before
@@ -779,7 +798,11 @@ sudo ia rollforward [why]         # put the release on disk back live
 
 A rollback holds across restarts until the owner deploys something new or rolls forward. It
 doesn't touch the files on disk: the newer release stays there, and the next deploy replaces
-it. A release the owner rolled forward is theirs: the ops agent won't take it down again.
+it. A release the owner rolled forward is theirs: the ops agent won't take it down again. An
+answer still running when the site switches goes to whoever asked and is never cached, and a
+gateway that starts after a switch drops what the caches held from before. `ia releases` and
+the dashboard say which release each process actually runs, so one that couldn't load a
+release doesn't go unnoticed.
 
 `/info` shows the live release and how it went live, how each recent release did (runs, the
 share in trouble, typical run time), and every deploy and rollback with the reason the ops
@@ -874,7 +897,7 @@ three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (32) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses to get the one before it back (ATT&CK T1562.010) |
+| `edge` (32) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010) |
 | `hijacked` (16) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice |
 | `model` (11) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407) |
 
@@ -929,7 +952,8 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   and that is what the real-model run will show.
 - Releases and rollback have been checked on the mock engine (`npm test`, attack cases E32
   and H16, the load test), not yet against the real model or a real bad deploy. The numbers
-  (24 hours, 3 addresses, 5 requests) are a first guess.
+  (24 hours, two addresses set aside, two more failing, twice the share and 10 points, 5
+  requests) are a first guess.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

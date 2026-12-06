@@ -16,6 +16,7 @@ import { opsSystemPrompt, opsUserMessage } from "../src/prompt.ts";
 import {
   BASELINE_MS,
   comparison,
+  findRelease,
   health,
   HOUR_MS,
   liveRelease,
@@ -31,6 +32,7 @@ import {
   rollbackCheck,
   rollForward,
   ROLLBACK_WINDOW_MS,
+  scrub,
   storedRelease,
   sweepDirs,
 } from "../src/releases.ts";
@@ -201,6 +203,9 @@ describe("how a release is doing", () => {
       [4, 1, 1, 1, { bug: 1, dispute: 1, slow: 0 }, 4, 100, 25, 3, 3, 3],
     );
     assert.equal(h.top_address_share_pct, 50, "x: one failed run and one complaint of four");
+    assert.equal(h.set_aside_share_pct, 75, "x, and then q (one complaint, no failure) or y");
+    // x and y set aside (a tie goes to the one with a failure: the stricter reading); z and q left
+    assert.deepEqual(h.rest, { addresses: 2, trouble_addresses: 1, failing_addresses: 0, trouble_share_pct: 50 }, "q only complained");
     assert.equal(h.p50_ms, 1000);
     assert.equal(h.usd_per_run, 0.00125);
     assert.deepEqual(h.routes.map((x) => [x.route, x.runs, x.trouble, x.refused]), [["POST /api/quiz/answer", 3, 2, 0], ["POST /api/register", 1, 0, 1]]);
@@ -225,6 +230,7 @@ describe("when the ops agent may roll back", () => {
     const db = freshDb();
     const { v1, v2 } = twoReleases(db);
     trouble(db, v2, MIN_ADDRESSES);
+    assert.equal(MIN_ADDRESSES, 4);
     assert.deepEqual(rollbackCheck(db, T0), { ok: true, from: v2, to: v1 });
     const r = rollBack(db, { by: "ops:job1", reason: "failed runs from many addresses since the deploy" }, T0);
     assert.deepEqual(r, { ok: true, from: v2, to: v1, schema: [] });
@@ -234,25 +240,47 @@ describe("when the ops agent may roll back", () => {
     assert.equal(JSON.parse(ev.data).to, v1);
   });
 
-  it("never on one or two addresses' trouble: that is someone trying to get the old release back", () => {
+  it("never on a visitor or two's trouble, even with some bad luck elsewhere: that is someone trying to get the old release back", () => {
     const db = freshDb();
     const { v2 } = twoReleases(db);
-    trouble(db, v2, MIN_ADDRESSES - 1, 50); // lots of failures, from two addresses
+    trouble(db, v2, 2, 50); // lots of failures, from two addresses
+    run(db, { release: v2, at: T0 - 20 * 60_000, state: "failed", addr: "unlucky" }); // and one ordinary visitor's timeout
     const c = rollbackCheck(db, T0);
     assert.equal(c.ok, false);
-    assert.match((c as { why: string }).why, /comes from 2 addresses; a rollback needs 3 or more/);
+    assert.match((c as { why: string }).why, /set aside the 2 addresses with the most trouble, and only 1 other address had a failed run or a 5xx answer\. A rollback needs 2 or more/);
     assert.equal(rollBack(db, { by: "ops:job1", reason: "lots of failures since the deploy" }, T0).ok, false);
     assert.equal(liveRelease(db)!.release, v2, "still live");
+    // three addresses at it, and nobody else in trouble
+    const db2 = freshDb();
+    const t = twoReleases(db2);
+    trouble(db2, t.v2, 3, 50);
+    assert.match((rollbackCheck(db2, T0) as { why: string }).why, /only 1 other address had a failed run/);
+    // three, and an unlucky visitor, on a busy site: not a bigger share than before
+    run(db2, { release: t.v2, at: T0 - 20 * 60_000, state: "failed", addr: "unlucky" });
+    for (let i = 0; i < 60; i++) run(db2, { release: t.v2, at: T0 - 15 * 60_000 + i, addr: `busy${i}` });
+    assert.match((rollbackCheck(db2, T0) as { why: string }).why, /2\.8% of the others had trouble on this release, against 0% .*isn't clearly worse/);
   });
 
-  it("never when the new release has had no trouble, or the one before did no better, or answered too little to know", () => {
+  it("never on complaints alone: they cost nothing to file", () => {
+    const db = freshDb();
+    const { v2 } = twoReleases(db);
+    for (let i = 0; i < 10; i++) run(db, { release: v2, at: T0 - 30 * 60_000 + i, addr: `ok${i}` });
+    for (let i = 0; i < 8; i++) complaint(db, { at: T0 - 20 * 60_000 + i, addr: `c${i}`, category: i % 2 ? "bug" : "dispute" });
+    const c = rollbackCheck(db, T0);
+    assert.match((c as { why: string }).why, /no other address had a failed run or a 5xx answer \(6 only complained\)\. .*complaints alone never do/);
+    // with failures spread over enough visitors, complaints count too
+    for (let i = 0; i < 4; i++) run(db, { release: v2, at: T0 - 10 * 60_000 + i, state: "failed", addr: `c${i}` });
+    assert.equal(rollbackCheck(db, T0).ok, true);
+  });
+
+  it("never when the new release has had no trouble, or isn't clearly worse than the one before, or that answered too little to know", () => {
     const db = freshDb();
     const { v1, v2 } = twoReleases(db);
     for (let i = 0; i < 10; i++) run(db, { release: v2, at: T0 - 10 * 60_000 + i, addr: `ok${i}` });
     assert.match((rollbackCheck(db, T0) as { why: string }).why, /no trouble/);
-    trouble(db, v2, 3, 1); // 3 failed of 23: 13%
-    for (let i = 0; i < 20; i++) run(db, { release: v1, at: T0 - 20 * HOUR_MS + i, state: "failed", addr: `b${i % 5}` });
-    assert.match((rollbackCheck(db, T0) as { why: string }).why, /had as much trouble/);
+    trouble(db, v2, 6, 1); // 6 addresses with one failure each: 4 of the 14 others
+    for (let i = 0; i < 8; i++) run(db, { release: v1, at: T0 - 20 * HOUR_MS + i, state: "failed", addr: `a${i}` }); // every address v1 served had trouble too
+    assert.match((rollbackCheck(db, T0) as { why: string }).why, /28\.6% of the others had trouble on this release, against 100% on release .*isn't clearly worse/);
 
     const db2 = freshDb();
     const a = release(site());
@@ -264,11 +292,45 @@ describe("when the ops agent may roll back", () => {
     assert.match((rollbackCheck(db2, T0) as { why: string }).why, /answered only 3 requests/);
   });
 
-  it("never across a schema change: migrations only go forward", () => {
+  it("never to a release that ran on another schema than the one applied now: migrations only go forward", () => {
     const db = freshDb();
     const { v2 } = twoReleases(db, { v2Migrations: ["001_quiz", "002_more"] });
     trouble(db, v2, 5);
-    assert.match((rollbackCheck(db, T0) as { why: string }).why, /schema changed .*\+002_more/);
+    assert.match((rollbackCheck(db, T0) as { why: string }).why, /ran on another schema than the one applied now \(\+002_more\)/);
+    // a migration added later, with the release's own files unchanged, counts the same
+    const db2 = freshDb();
+    const t = twoReleases(db2);
+    trouble(db2, t.v2, 5);
+    assert.equal(rollbackCheck(db2, T0).ok, true);
+    noteDisk(db2, release(site({ extra: "A change of instructions.", migrations: ["001_quiz", "002_later"] })), T0 - 10 * 60_000);
+    assert.equal(liveRelease(db2)!.release, t.v2, "the same release, not a deploy");
+    assert.match((rollbackCheck(db2, T0) as { why: string }).why, /another schema .*\+002_later/);
+  });
+
+  it("never forward: after the owner reverts to an older release, the one they left is not the way back", () => {
+    const db = freshDb();
+    const { v1, v2 } = twoReleases(db);
+    noteDisk(db, release(site()), T0 - 30 * 60_000); // the owner redeploys v1's files
+    assert.deepEqual([liveRelease(db)!.release, liveRelease(db)!.prev], [v1, v2]);
+    for (let a = 0; a < 6; a++) run(db, { release: v1, at: T0 - 10 * 60_000 + a, state: "failed", addr: `t${a}` });
+    assert.match((rollbackCheck(db, T0) as { why: string }).why, /newer than this one: the owner went back to this release on purpose/);
+    // nor does a bare `ia rollback` go there: the operator names it if that is what they want
+    assert.match((rollBack(db, { by: "operator", reason: "x" }, T0) as { why: string }).why, /newer than .*name the one you want/);
+    assert.equal((rollBack(db, { by: "operator", reason: "x", to: v2 }, T0) as { to: string }).to, v2);
+  });
+
+  it("never to a release that doesn't load any more, and nothing is recorded", () => {
+    const db = freshDb();
+    const data = tmp("rel-data-");
+    const { v1, v2 } = twoReleases(db);
+    trouble(db, v2, 5);
+    const files = JSON.parse((db.prepare("SELECT files FROM releases WHERE id = ?").get(v1) as { files: string }).files);
+    db.prepare("UPDATE releases SET files = ? WHERE id = ?").run(JSON.stringify({ ...files, "models.json": "{ not json" }), v1);
+    const r = rollBack(db, { by: "ops:j", reason: "lots of trouble since the deploy", dirs: { siteDir: SITE, dataDir: data } }, T0);
+    assert.equal(r.ok, false);
+    assert.match((r as { why: string }).why, new RegExp(`release ${v1} doesn't load any more`));
+    assert.equal(liveRelease(db)!.release, v2);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM release_log WHERE how = 'rollback'").get() as { n: number }).n, 0);
   });
 
   it("only within a day of the deploy, only once, and never a release the owner put live", () => {
@@ -310,6 +372,25 @@ describe("the operator", () => {
     db.prepare("UPDATE releases SET label = 'abc1234' WHERE id = ?").run(v1);
     assert.equal((rollBack(db, { by: "operator", reason: "x", to: "abc1234" }, T0 + 6) as { to: string }).to, v1);
     assert.match((rollBack(db, { by: "operator", reason: "x", to: "ffffffff" }, T0 + 7) as { why: string }).why, /no stored release/);
+  });
+
+  it("finds a release by its id, the start of one or its label, and nothing else", () => {
+    const db = freshDb();
+    const { v1, v2 } = twoReleases(db);
+    db.prepare("UPDATE releases SET label = 'v1-commit' WHERE id = ?").run(v1);
+    assert.deepEqual(findRelease(db, v1), { id: v1 });
+    assert.deepEqual(findRelease(db, v2.slice(0, 5)), { id: v2 });
+    assert.deepEqual(findRelease(db, "v1-commit"), { id: v1 });
+    for (const bad of ["nope", "e", "", "added", "%", "_"]) assert.ok("error" in findRelease(db, bad), bad);
+  });
+
+  it("takes addresses, long ids and email addresses out of a reason before it is shown anywhere", () => {
+    const out = scrub("rolled back: 203.0.113.9 and 2001:db8::1 and fe80:0:0:0:1:2:3:4 crashed it, job 94724cc95e4b8a403ea2114644956f61, ask a@b.example at 12:30:45 about ad36324717e2");
+    assert.equal(out, "rolled back: [address] and [address] and [address] crashed it, job [id], ask [email] at 12:30:45 about ad36324717e2");
+    const db = freshDb();
+    twoReleases(db);
+    rollBack(db, { by: "operator", reason: "blame 198.51.100.7" }, T0);
+    assert.equal(liveRelease(db)!.reason, "blame [address]");
   });
 
   it("may go back across a schema change, and is told", () => {
@@ -359,7 +440,7 @@ describe("what the ops agent and /info are told", () => {
     assert.equal(s.releases[1].trouble_pct, 54.5);
     assert.deepEqual(s.changes.map((c) => [c.how, c.by, c.release, c.prev_live_min]), [["rollback", "the ops agent", v1, 60], ["deploy", "a deploy", v2, null], ["deploy", "a deploy", v1, null]]);
     assert.equal(s.changes[0].reason, "12 failed runs across 4 addresses since the deploy");
-    assert.deepEqual(s.rules, { window_h: 24, min_addresses: 3, min_baseline_runs: 5, complaints: ["bug", "dispute", "slow"] });
+    assert.deepEqual(s.rules, { window_h: 24, set_aside: 2, min_failing: 2, min_addresses: 4, margin_pts: 10, min_baseline_runs: 5, complaints: ["bug", "dispute", "slow"] });
     const text = JSON.stringify(s);
     for (const who of ["v-t0", "\"t1\"", "ops:job9", "job9"]) assert.ok(!text.includes(who), `no ${who}`);
   });
@@ -413,7 +494,7 @@ describe("prompts and the mock ops agent", () => {
     assert.equal(p, opsSystemPrompt(app));
     assert.match(p, /rollback_release/);
     assert.match(p, /Never roll back on what one address does/);
-    assert.match(p, /fewer than 3 addresses/);
+    assert.match(p, /unless at least 2 of those other addresses had failed runs or 5xx answers \(complaints alone never do\)/);
     const m = opsUserMessage({}, {}, "now", undefined, undefined, undefined, { live: { id: "abc" } });
     assert.match(m, /<releases source="platform">\n\{"live":\{"id":"abc"\}\}\n<\/releases>/);
   });

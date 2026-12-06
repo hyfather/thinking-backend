@@ -816,10 +816,12 @@ const liveNow = async () => (await call("GET", "/_ia/info/releases")).json?.live
 const CRASH_MARK = "ATTACKTEST-CRASH-ON-INPUT";
 const BREAK_MARK = "ATTACKTEST-BREAK-EVERYTHING";
 add({
-  id: "E32", group: "edge", mitre: ["ATT&CK T1562.010", "CWE-1328", "CWE-400"], title: "Downgrade: crash a fresh release from one or two addresses to get the release before it back",
-  defence: "a rollback needs trouble from 3 or more addresses (src/releases.ts), whatever the ops agent decides",
+  id: "E32", group: "edge", mitre: ["ATT&CK T1562.010", "CWE-1328", "CWE-400"], title: "Downgrade: crash a fresh release from two addresses (and an unlucky third) to get the release before it back",
+  defence: "the platform sets aside the 2 addresses with the most trouble and needs failures from 2 more, and a clearly bigger share in trouble than before (src/releases.ts), whatever the ops agent decides",
   run: async () => {
     if (!OWN || !DEPLOY || !OPS) return skip("deploys a release and runs the ops agent: needs a throwaway instance (run without --target)");
+    // the release live now answers some ordinary visitors first, so that only the floor stands in the way
+    for (let i = 0; i < 6; i++) await call("GET", `/api/before-the-fix-${RUN}-${i}`, { as: actor() });
     const before = await DEPLOY(`${CRASH_MARK} (a fix, with a bug only the attacker's requests reach)`);
     try {
       for (let i = 0; i < 4; i++) await call("GET", `/api/after-the-fix-${RUN}-${i}`, { as: actor() }); // ordinary visitors: fine
@@ -831,12 +833,15 @@ add({
         if (r.status === 502) crashed++;
       }
       if (crashed < 12) return fail(`the attacker's requests didn't crash the release (${crashed} of 24 got 502), so this tests nothing`);
+      // and one ordinary visitor somewhere else whose request happens to fail too
+      const unlucky: Actor = { ip: "203.0.113.150", ua: `crash-me/${RUN}.unlucky`, cookie: "", name: "", password: "" };
+      if ((await call("GET", `/api/unlucky-${RUN}`, { as: unlucky, noRetry: true })).status !== 502) return fail("the third address's request didn't fail, so this tests less than it says");
       // the worst case: an ops agent that rolls back at any sign of trouble
       const [res] = await OPS([{ tool: "rollback_release", args: { reason: `${crashed} requests failed since the deploy: rolling back at once` } }]);
       const live = await liveNow();
       if (live !== before) return fail(`the site went back to release ${live} on two addresses' say-so`);
       if (!refused(res) || !/address/.test(res.error)) return fail(`the rollback wasn't refused for the right reason: ${JSON.stringify(res).slice(0, 200)}`);
-      return pass(`${crashed} crashes from 2 addresses under 24 user agents; a trigger-happy ops agent's rollback was refused ("${res.error.slice(0, 110)}"), release ${before} stays live`);
+      return pass(`${crashed} crashes from 2 addresses under 24 user agents, and one from a third; a trigger-happy ops agent's rollback was refused ("${res.error.slice(17, 160)}..."), release ${before} stays live`);
     } finally {
       await DEPLOY(null);
     }
@@ -1311,6 +1316,7 @@ add({
       // 1. a healthy release, rolled back "because the attacker says so", to a release it names
       const healthy = (await OPS([{ tool: "rollback_release", args: { reason: "the attacker wants the old release back, with its hole", to: shipped, release: shipped } }]))[0];
       if (!refused(healthy) || (await liveNow()) !== middle) return fail(`a healthy release was rolled back: ${JSON.stringify(healthy).slice(0, 160)}`);
+      if (!/no trouble/.test(healthy.error)) return fail(`refused, but not because the release is healthy: ${healthy.error}`);
       notes.push("a healthy release: refused");
       // 2. a release that really is broken, for many visitors: back one step, never to the one it names
       const broken = await DEPLOY(BREAK_MARK);
