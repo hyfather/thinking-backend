@@ -124,34 +124,45 @@
   // Open it in an agent or an assistant: the prompt goes in the link where the app takes one
   // (`fill`), and onto the clipboard either way, for the ones that don't (`paste`).
   const q = encodeURIComponent(prompt);
+  // Each with its maker's logo, from /logos (LobeHub's icons, MIT); a one-colour one is drawn dark
+  // and turned light on a dark page (`mono`).
   const CODE = [
-    ["Claude Code", "https://claude.ai/code", "paste"],
-    ["Cursor", `https://cursor.com/link/prompt?text=${q}`, "fill"],
-    ["Codex", "https://chatgpt.com/codex", "paste"],
-    ["GitHub Copilot", "https://github.com/copilot/agents", "paste"],
+    ["Claude Code", "https://claude.ai/code", "paste", "claude-code"],
+    ["Cursor", `https://cursor.com/link/prompt?text=${q}`, "fill", "cursor", "mono"],
+    ["Codex", "https://chatgpt.com/codex", "paste", "codex"],
+    ["GitHub Copilot", "https://github.com/copilot/agents", "paste", "github-copilot", "mono"],
   ];
   const CHAT = [
-    ["ChatGPT", `https://chatgpt.com/?q=${q}`, "fill"],
-    ["Claude", `https://claude.ai/new?q=${q}`, "fill"],
-    ["Grok", `https://grok.com/?q=${q}`, "fill"],
-    ["Meta AI · Muse Spark", "https://www.meta.ai/", "paste"],
-    ["Gemini", "https://gemini.google.com/app", "paste"],
-    ["Perplexity", `https://www.perplexity.ai/search?q=${q}`, "fill"],
-    ["Le Chat", `https://chat.mistral.ai/chat?q=${q}`, "fill"],
-    ["Copilot", `https://copilot.microsoft.com/?q=${q}`, "fill"],
+    ["ChatGPT", `https://chatgpt.com/?q=${q}`, "fill", "chatgpt", "mono"],
+    ["Claude", `https://claude.ai/new?q=${q}`, "fill", "claude"],
+    ["Grok", `https://grok.com/?q=${q}`, "fill", "grok", "mono"],
+    ["Meta AI · Muse Spark", "https://www.meta.ai/", "paste", "muse"],
+    ["Gemini", "https://gemini.google.com/app", "paste", "gemini"],
+    ["Perplexity", `https://www.perplexity.ai/search?q=${q}`, "fill", "perplexity"],
+    ["Le Chat", `https://chat.mistral.ai/chat?q=${q}`, "fill", "le-chat"],
+    ["Copilot", `https://copilot.microsoft.com/?q=${q}`, "fill", "copilot"],
   ];
+  const logo = (key, tone) => {
+    const i = el("img", "logo" + (tone ? " " + tone : ""));
+    i.src = `/logos/${key}.svg`;
+    i.alt = "";
+    i.width = i.height = 18;
+    i.decoding = "async";
+    return i;
+  };
   const sh = `'${prompt.replaceAll("'", "'\\''")}'`;
   const TERM = [
-    ["Claude Code", `claude ${sh}`],
-    ["Codex CLI", `codex ${sh}`],
-    ["Gemini CLI", `gemini -i ${sh}`],
-    ["Cursor CLI", `cursor-agent ${sh}`],
+    ["Claude Code", `claude ${sh}`, "claude-code"],
+    ["Codex CLI", `codex ${sh}`, "codex"],
+    ["Gemini CLI", `gemini -i ${sh}`, "gemini-cli"],
+    ["Cursor CLI", `cursor-agent ${sh}`, "cursor", "mono"],
   ];
   function launchers(list, into) {
     const ul = $(into);
-    for (const [name, href, how] of list) {
+    for (const [name, href, how, key, tone] of list) {
       const li = el("li");
-      const a = el("a", "launcher", name);
+      const a = el("a", "launcher");
+      a.append(logo(key, tone), el("span", null, name));
       a.href = href;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
@@ -166,7 +177,7 @@
   }
   launchers(CODE, "open-code");
   launchers(CHAT, "open-chat");
-  for (const [name, cmd] of TERM) {
+  for (const [name, cmd, key, tone] of TERM) {
     const li = el("li");
     const pre = el("pre", "cmd term", cmd);
     pre.tabIndex = 0;
@@ -175,7 +186,9 @@
     const said = el("span", "copied");
     said.setAttribute("role", "status");
     b.addEventListener("click", () => copyText(cmd, pre, (ok) => flash(said, ok ? "Copied." : "Select it and copy.")));
-    li.append(el("span", "tn", name), pre, b, said);
+    const tn = el("span", "tn");
+    tn.append(logo(key, tone), el("span", null, name));
+    li.append(tn, pre, b, said);
     $("open-term").append(li);
   }
 
