@@ -329,7 +329,7 @@
       log.append(li);
     }
     const l = x.limits;
-    $("reflex-note").textContent = `A reflex only refuses. It is learned only from a request the model turned down (4xx) without changing anything, on routes the app allows (${x.routes.join(", ")}, set in site/app.json), never the support desk. It must match the request that taught it and none answered normally on its route in the last ${l.backtest_days} days, and it can't be about something every browser sends. At most ${l.per_route} live per route, ${l.per_visitor_hour} learned from one visitor in an hour; each lasts ${l.max_minutes / 60} hours at most, and stops when the site's release changes. A visitor whose requests match ${l.flag_hits} gets a stronger model and a smaller budget for a while; their other requests still reach the model, and may get a decoy.`;
+    $("reflex-note").textContent = `A reflex only refuses. It is learned only from a request the model turned down (4xx) without changing anything, on routes the app allows (${x.routes.join(", ")}, set in site/app.json), never the support desk. It must match the request that taught it and none answered normally on its route in the last ${l.backtest_days} days, and it can't be about something every browser sends. At most ${l.per_route} live per route, ${l.per_visitor_hour} learned from one visitor in an hour; each lasts ${l.max_minutes / 60} hours at most (${l.thin_minutes} minutes on a route with too little history to check it against), and stops when the site's release changes. A visitor whose requests match ${l.flag_hits} gets a stronger model and a smaller budget for a while; their other requests still reach the model, and may get a decoy.`;
     reveal("reflexes");
   }
 

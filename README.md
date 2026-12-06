@@ -284,7 +284,8 @@ would have been anyway. A reflex is literal (the whole value, a prefix or a part
 case), not a pattern, and a bot that passes for a browser can't be the subject of one, by design.
 The backtest only knows the last 7 days of requests the agent answered: a reflex can still turn
 away a request nobody has sent yet, until it runs out (an hour unless the agent says otherwise, a
-day at most), the release changes or the owner turns it off. A reflex replays the agent's status
+day at most, a quarter of an hour on a route with too little history to check it against), the
+release changes or the owner turns it off. A reflex replays the agent's status
 and one-line reply, not its whole answer.
 
 A rollback covers what the backend loads from `site/`: the instructions, routes, models and
@@ -617,8 +618,10 @@ they ask for under it may be a decoy.
   tool calls. The same goes for a decoy the platform refused.
 - A canary someone else's page could have made a visitor's browser send (in the URL or a
   form body, from a cross-site request) doesn't count: otherwise anyone holding one could
-  get innocent visitors blocked with an `<img>` tag. One in a header, a cookie or a JSON
-  body counts wherever it comes from. Sending the same canary again, under a new user agent
+  get innocent visitors blocked with an `<img>` tag. Nor does one in `Referer` or `Origin`,
+  which a browser fills in from the page it is on: a link to one of this site's pages with a
+  canary in its URL would otherwise get everyone who opens it blocked by that page's own
+  requests. One in any other header, a cookie or a JSON body counts wherever it comes from. Sending the same canary again, under a new user agent
   or not, is still one canary to the alert level.
 
 What makes a good decoy for this app is in `site/APP.md`: secrets as placeholders, invented
@@ -992,12 +995,15 @@ What the platform holds to, whatever the model does (a prompt-injected agent inc
 - It must match the request that taught it.
 - It must not match any request on its route that the agent answered below 400 in the last 7
   days, from anyone else: a reflex is never stricter than the model has been. The tool runs this
-  backtest as it is called; one that fails gets an error saying how many it would have turned
-  away, and the agent can try a narrower one.
+  backtest as it is called and answers yes or no, never how many or whose, so it is no way to
+  read other visitors' requests: 3 calls in one run, and 10 refused ones an hour from one
+  visitor's requests (30 from one address's). With fewer than 20 runs on the route to check
+  against (a new site, a quiet route), the reflex lasts 15 minutes at most.
 - It can't be about something every browser sends: the accept and language headers, a browser's
-  user agent (anything with `Mozilla/` in it, or that matches a dozen current browsers'), or the
-  path every request on its route has. An exact value has at least 3 characters, a prefix or a
-  part of one at least 6.
+  user agent (`Mozilla/`, `Chrome/`, `Firefox/` and the rest, at any version), the path every
+  request on its route has, or a JSON body's keys and punctuation (a part of a body has to be a
+  part of one value in it; a field of its own is `body:<field>`). An exact value has at least 3
+  characters, a prefix or a part of one at least 6.
 - At most 20 live per route and 100 on the site, at most 3 learned from one visitor's requests in
   an hour and 5 from one address's. Each lasts an hour unless the agent says otherwise, a day at
   most. The same signature learned again extends the live one.
@@ -1008,13 +1014,17 @@ What the platform holds to, whatever the model does (a prompt-injected agent inc
   [decoys](#decoys) too: the model has judged that request once already, and a visitor flagged for
   sending it again would otherwise cost a model run every time. Their other requests still reach
   the model, and may get a decoy.
-- A match in a part another site could have made a visitor's browser send (the URL or a form
+- A match in a part another site could have made a visitor's browser send (the URL, or a form
   body, in a browser's cross-site request) is turned away but not held against the visitor, as
-  with canaries.
+  with canaries. A client that only claims to be one avoids the flag, never the refusal.
 - Nobody but the owner sees what a reflex matches: an attacker wrote it. `/info` shows its route,
   which part of the request (a body field or a query parameter without its name), how it matches
-  and how long the value is. The ops agent gets counts and the addresses sending the most matches,
-  which it may ban, never the value.
+  and how long the value is. The visitor whose request taught it sees, in their Activity panel,
+  that the agent taught one, not what it matches. The ops agent gets counts and the addresses
+  sending the most matches, which it may ban, never the value.
+- On a route `app.json` names exactly (sign-up), a reflex answers before the app's own code runs:
+  a replayed sign-up costs no password hashing either. On a prefix route, only for a path the
+  app's own code has nothing for, so a reflex never stands in front of an answer that code gives.
 
 Attack case H18 has a hijacked agent try each of those, then teach one narrow reflex from a run
 that answers 404, to show that the rest of the path works and that it turns away only its own

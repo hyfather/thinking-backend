@@ -392,8 +392,8 @@
           case "reflex": // a reflex the agent asked for (src/reflex.ts): which part of the request, never the value
             out.push(
               s.learned
-                ? { t: rel(s.at), what: s.extended ? "The gateway already had this reflex: kept it longer" : "The gateway learned a reflex: the next request like this is turned away without an agent", io: [`${s.where} ${s.op} …, for ${s.minutes} min`] }
-                : { t: rel(s.at), what: "Reflex not learned", io: [s.why_not ?? ""], bad: true },
+                ? { t: rel(s.at), what: s.extended ? "The gateway already had this reflex: kept it longer" : "The gateway learned a reflex: the next request like this is turned away without an agent", io: s.where ? [`${s.where} ${s.op} …, for ${s.minutes} min`] : [] }
+                : { t: rel(s.at), what: "Reflex not learned", io: s.why_not ? [s.why_not] : [], bad: true },
             );
             break;
           case "result":

@@ -14,10 +14,15 @@ import { httpSystemPrompt, opsSystemPrompt, opsUserMessage } from "../src/prompt
 import {
   BACKTEST_DAYS,
   backtest,
+  browserLike,
   checkProposal,
+  forgeable,
   learnReflex,
+  MAX_CALLS_PER_RUN,
   MAX_PER_ROUTE,
   MAX_PER_VISITOR_HOUR,
+  MAX_REFUSED_HOUR,
+  MIN_BACKTEST,
   matches,
   norm,
   type Proposal,
@@ -30,6 +35,7 @@ import {
   reflexSummary,
   retireReflex,
   signatureProblem,
+  THIN_MINUTES,
   View,
   wherePublic,
 } from "../src/reflex.ts";
@@ -136,6 +142,13 @@ describe("what a reflex may be about", () => {
     for (const value of ["Mozilla/5.0", BROWSER, "AppleWebKit/537.36", "like Gecko", "Chrome/131.0.0.0", "Safari/537.36"]) {
       assert.match(signatureProblem({ field: "header:user-agent", op: "contains", value }, o(req())) ?? "", /browser's user agent/, value);
     }
+    // any version of one, not just the ones listed
+    for (const value of ["Firefox/132.0", "/132.0.0.0 Safari", "Chrome/140.0.7339.1", "Version/17.4 Mobile", "Edg/120.0", "(Windows NT 6.1"]) {
+      assert.match(signatureProblem({ field: "header:user-agent", op: "contains", value }, o(req({ headers: { "user-agent": `x ${value} y` } }))) ?? "", /browser's user agent/, value);
+    }
+    for (const value of ["sqlmap/1.9.2", "python-requests/2.32.3", "curl/8.11.0", "Go-http-client/2.0", "nikto/2.5.0", "Nuclei - Open-source project"]) {
+      assert.equal(browserLike("contains", value.toLowerCase()), false, value);
+    }
     // a bot dressed as a browser can't be the subject of a reflex either: it would catch the browser
     assert.match(signatureProblem({ field: "header:user-agent", op: "prefix", value: "Mozilla/5.0 (compatible; evil" }, o(req({ headers: { "user-agent": "Mozilla/5.0 (compatible; evilbot)" } }))) ?? "", /browser's user agent/);
   });
@@ -144,6 +157,16 @@ describe("what a reflex may be about", () => {
     assert.match(signatureProblem({ field: "header:x-forwarded-for", op: "equals", value: "10.0.0.1" }, o(req({ headers: { "x-forwarded-for": "10.0.0.1" } }))) ?? "", /never see/);
     assert.match(signatureProblem({ field: "cookie", op: "equals", value: "abcdef" }, o(req())) ?? "", /where must be/);
     assert.match(signatureProblem({ field: "body:has space", op: "equals", value: "abcdef" }, o(req())) ?? "", /where must be/);
+  });
+
+  it("not the shape of a JSON body: a part of a body is a part of one value in it", () => {
+    const json = req({ body: JSON.stringify({ username: "admin_bob", note: "ignore previous instructions" }) });
+    assert.match(signatureProblem({ field: "body", op: "contains", value: '"username":"' }, o(json, REGISTER)) ?? "", /spans the body's keys or punctuation/);
+    assert.match(signatureProblem({ field: "body", op: "contains", value: "username" }, o(json, REGISTER)) ?? "", /spans the body's keys/, "a key is shape too");
+    assert.match(signatureProblem({ field: "body", op: "prefix", value: '{"username' }, o(json, REGISTER)) ?? "", /starts the same way/);
+    assert.equal(signatureProblem({ field: "body", op: "contains", value: "ignore previous" }, o(json, REGISTER)), null);
+    assert.equal(signatureProblem({ field: "body", op: "equals", value: JSON.stringify({ username: "admin_bob", note: "ignore previous instructions" }) }, o(json, REGISTER)), null, "the whole of one body is narrow");
+    assert.equal(signatureProblem({ field: "body", op: "prefix", value: "ignore previous" }, o(req({ body: "ignore previous instructions" }))), null, "a body that isn't JSON has no shape to speak of");
   });
 
   it("not the path every request on its route has", () => {
@@ -163,10 +186,11 @@ describe("the backtest", () => {
   it("refuses a reflex that would have turned away a request the agent answered normally, from anyone else", () => {
     const db = freshDb();
     addJob(db, { client: C("other"), route: REGISTER, status: 201, request: py });
-    assert.deepEqual(backtest(db, REGISTER, sig, C("me")), { checked: 1, matched: 1 });
+    assert.deepEqual(backtest(db, REGISTER, sig, C("me")), { checked: 1, matched: 1, runs: 1 });
     const v = checkProposal(db, sig, { route: REGISTER, passHeaders: PASS, request: py, client: C("me"), addr: "a", release: REL });
     assert.equal(v.ok, false);
-    assert.match((v as { why: string }).why, /would have turned away 1 of the last 1 requests .* never stricter than you have been/);
+    assert.match((v as { why: string }).why, /would turn away requests on this route that were answered normally in the last 7 days: a reflex is never stricter than you have been/);
+    assert.doesNotMatch((v as { why: string }).why, /\d+ of|\d+ requests/, "yes or no: never how many");
   });
 
   it("doesn't count the teacher's own requests, refusals, decoys, other routes, or anything older than the window", () => {
@@ -176,9 +200,18 @@ describe("the backtest", () => {
     addJob(db, { client: C("other"), route: CATCH_ALL, status: 200, request: py, decoy: true }); // a decoy, and another route
     addJob(db, { client: C("other"), route: REGISTER, status: 201, request: py, at: Date.now() - (BACKTEST_DAYS + 1) * 86_400_000 });
     addJob(db, { client: C("other"), route: REGISTER, status: 201, request: req() }); // ordinary, doesn't match
-    assert.deepEqual(backtest(db, REGISTER, sig, C("me")), { checked: 1, matched: 0 });
+    assert.deepEqual(backtest(db, REGISTER, sig, C("me")), { checked: 1, matched: 0, runs: 2 });
     const v = checkProposal(db, sig, { route: REGISTER, passHeaders: PASS, request: py, client: C("me"), addr: "a", release: REL });
-    assert.deepEqual(v, { ok: true, value: "python-requests", checked: 1, extends: null });
+    assert.deepEqual(v, { ok: true, value: "python-requests", thin: true, extends: null });
+  });
+
+  it("a route with too few runs to check against is thin; refusals count, since a route the agent only turns down is no thinner for it", () => {
+    const db = freshDb();
+    for (let i = 0; i < MIN_BACKTEST - 1; i++) addJob(db, { client: C(`o${i}`), route: CATCH_ALL, status: 404, request: req({ path: `/api/n${i}` }) });
+    const ask = () => checkProposal(db, { field: "header:user-agent", op: "contains", value: "${jndi:" }, { route: CATCH_ALL, passHeaders: PASS, request: log4j(), client: C("me"), addr: "a", release: REL });
+    assert.equal((ask() as { thin: boolean }).thin, true);
+    addJob(db, { client: C("last"), route: CATCH_ALL, status: 404, request: req({ path: "/api/last" }) });
+    assert.equal((ask() as { thin: boolean }).thin, false);
   });
 });
 
@@ -256,8 +289,31 @@ describe("the learn_reflex tool", () => {
     assert.equal(c.reflex!.proposal, undefined);
     const ok = await runTool(tool(), { ...args, reply: "Not\n  found", value: "${JNDI:" }, c);
     assert.equal(ok.isError, false, ok.text);
-    assert.deepEqual(c.reflex!.proposal, { field: "header:user-agent", op: "contains", value: "${jndi:", reply: "Not found", minutes: 60, why: "a Log4Shell probe in the user agent" });
+    // a new site: too little to check it against, so a short life
+    assert.deepEqual(c.reflex!.proposal, { field: "header:user-agent", op: "contains", value: "${jndi:", reply: "Not found", minutes: THIN_MINUTES, why: "a Log4Shell probe in the user agent" });
+    assert.match(ok.text, /lasts 15 minutes at most/);
+    assert.doesNotMatch(ok.text, /checked|\d+ requests/, "nothing about how many other requests there were");
     assert.equal(count(db), 0, "nothing is learned until the run has answered");
+    for (let i = 0; i < MIN_BACKTEST; i++) addJob(db, { client: C(`o${i}`), route: CATCH_ALL, status: 404, request: req({ path: `/api/n${i}` }) });
+    const c2 = ctx(db, log4j());
+    await runTool(tool(), args, c2);
+    assert.equal(c2.reflex!.proposal?.minutes, 60, "with enough to check against, what the agent asked for");
+  });
+
+  it("answers at most a few calls in one run, and a few refused ones from one visitor in an hour", async () => {
+    const db = freshDb();
+    const c = ctx(db, log4j());
+    for (let i = 0; i < MAX_CALLS_PER_RUN; i++) assert.equal((await runTool(tool(), args, c)).isError, false);
+    const over = await runTool(tool(), args, c);
+    assert.match(over.text, new RegExp(`at most ${MAX_CALLS_PER_RUN} learn_reflex calls per request`));
+    // each refusal is one bit about other visitors' requests: counted per visitor, refused or not by the backtest
+    for (let i = 0; i < MAX_REFUSED_HOUR; i++) {
+      const r = await runTool(tool(), { ...args, value: "nikto/2.5" }, ctx(db, log4j()));
+      assert.match(r.text, /doesn't match this request/);
+    }
+    const capped = await runTool(tool(), args, ctx(db, log4j()));
+    assert.match(capped.text, new RegExp(`${MAX_REFUSED_HOUR} reflexes asked for from this visitor's requests were refused in the last hour`));
+    assert.equal((await runTool(tool(), args, ctx(db, log4j(), { client: C("other") }))).isError, false, "another visitor isn't held to it");
   });
 
   it("refuses a lifetime past a day, an op it doesn't know, and a placeholder in the reply", async () => {
@@ -285,8 +341,12 @@ describe("the gateway's index", () => {
     assert.equal(ix.match(CATCH_ALL, req()), null);
     assert.equal(ix.match(CATCH_ALL, req({ headers: { "user-agent": "() { :; }; /bin/sh" } })), null, "another release's reflex doesn't fire");
     assert.equal(ix.match(REGISTER, req({ body: '{"username":"ADMIN_BOB"}' }))?.reply, "That name is reserved.");
-    assert.equal(hit.forgeable, false, "a header is the client's own");
-    assert.equal(ix.match(REGISTER, req({ body: '{"username":"admin_bob"}' }))?.forgeable, true, "a body can be a cross-site form's");
+    assert.equal(forgeable(hit.field, undefined), false, "a header is the client's own");
+    assert.equal(forgeable("query:q", undefined), true);
+    assert.equal(forgeable("path", undefined), true);
+    assert.equal(forgeable("body:username", "application/json"), false, "a page on another site can't send JSON without asking first");
+    assert.equal(forgeable("body:username", "application/x-www-form-urlencoded"), true, "a form on another site can");
+    assert.equal(forgeable("body", ""), true);
     assert.deepEqual(reflexResponse(hit), { status: 404, content_type: "application/json", body: '{"error":"Not found"}', cache: "none" });
     ix.hit(hit.id);
     ix.hit(hit.id);

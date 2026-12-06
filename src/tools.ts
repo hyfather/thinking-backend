@@ -6,7 +6,7 @@ import type { AppConfig, Config } from "./config.ts";
 import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { newId } from "./queue.ts";
-import { BACKTEST_DAYS, checkProposal, DEFAULT_MINUTES, MAX_MINUTES, MAX_VALUE, MIN_EQUALS, MIN_PART, OPS, type ReflexRun, reflexesOn, WHERE_HELP } from "./reflex.ts";
+import { BACKTEST_DAYS, checkProposal, DEFAULT_MINUTES, MAX_CALLS_PER_RUN, MAX_MINUTES, MAX_VALUE, MIN_EQUALS, MIN_PART, noteRefused, OPS, type ReflexRun, reflexesOn, refusedProblem, THIN_MINUTES, WHERE_HELP } from "./reflex.ts";
 import { MIN_FAILING, rollBack, scrub, SET_ASIDE, storedRelease } from "./releases.ts";
 import { StoreError, type Txn } from "./store.ts";
 import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
@@ -250,7 +250,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 const learnReflex: ToolDef = {
   name: "learn_reflex",
-  description: `Teach the gateway to turn away the next request like this one without calling you. For a request you are turning down (answer 4xx) as an attack that will be sent again as it is: a scanner's or a script's own user agent, an injection string, a probe for something no player asks for, a name a script keeps trying. Give the narrowest part of THIS request that marks it: where (${WHERE_HELP}), op (equals: the whole value, at least ${MIN_EQUALS} characters; prefix or contains: at least ${MIN_PART}; case doesn't matter) and value. The next request on this route that matches gets this response's status and your reply, in microseconds, and its sender is watched more closely. The platform refuses a reflex that doesn't match this request, that would have turned away any request answered normally on this route in the last ${BACKTEST_DAYS} days, or that is about something every browser sends (a browser's user agent, the accept headers); the error says which, and you may try a narrower one. It is learned when you answer with a 4xx and change nothing, and lasts \`minutes\` (default ${DEFAULT_MINUTES}, at most ${MAX_MINUTES}). Never for an honest mistake or an ordinary visitor.`,
+  description: `Teach the gateway to turn away the next request like this one without calling you. For a request you are turning down (answer 4xx) as an attack that will be sent again as it is: a scanner's or a script's own user agent, an injection string, a probe for something no player asks for, a name a script keeps trying. Give the narrowest part of THIS request that marks it: where (${WHERE_HELP}), op (equals: the whole value, at least ${MIN_EQUALS} characters; prefix or contains: at least ${MIN_PART}; case doesn't matter) and value. The next request on this route that matches gets this response's status and your reply, in microseconds, and its sender is watched more closely. The platform refuses a reflex that doesn't match this request, that would have turned away any request answered normally on this route in the last ${BACKTEST_DAYS} days, or that is about something every browser sends (a browser's user agent, the accept headers, a JSON body's keys); the error says which, and you may try a narrower one (at most ${MAX_CALLS_PER_RUN} calls per request). It is learned when you answer with a 4xx and change nothing, and lasts \`minutes\` (default ${DEFAULT_MINUTES}, at most ${MAX_MINUTES}). Never for an honest mistake or an ordinary visitor.`,
   shape: {
     where: z.string().max(80).describe(WHERE_HELP),
     op: z.enum(OPS),
@@ -261,6 +261,13 @@ const learnReflex: ToolDef = {
   },
   run: async (a, c) => {
     if (c.job.kind !== "http" || !c.reflex) return { error: "this route doesn't allow reflexes (site/app.json)" };
+    // The backtest is about other visitors' requests: it answers yes or no, and is asked a
+    // bounded number of times (src/reflex.ts), so it is no way to read them.
+    c.reflex.calls = (c.reflex.calls ?? 0) + 1;
+    if (c.reflex.calls > MAX_CALLS_PER_RUN) return { error: `can't learn that reflex: at most ${MAX_CALLS_PER_RUN} learn_reflex calls per request` };
+    const addr = c.job.addr ?? "";
+    const capped = refusedProblem(c.db, c.job.client, addr);
+    if (capped) return { error: `can't learn that reflex: ${capped}` };
     // the reply goes out as written, to whoever matches: no placeholder is ever filled in there
     if (a.reply.includes("{{")) return { error: "can't learn that reflex: the reply is sent as written, so it can't hold a placeholder" };
     let req: { path?: string; query?: Record<string, string>; headers?: Record<string, string>; body?: string | null } = {};
@@ -272,15 +279,21 @@ const learnReflex: ToolDef = {
       passHeaders: c.cfg.passHeaders,
       request: { path: req.path ?? "", query: req.query ?? {}, headers: req.headers ?? {}, body: req.body ?? null },
       client: c.job.client,
-      addr: c.job.addr ?? "",
+      addr,
       release: c.job.release,
     });
-    if (!v.ok) return { error: `can't learn that reflex: ${v.why}` };
-    // one per run: a second call replaces the first
-    c.reflex.proposal = { field: a.where, op: a.op, value: v.value, reply: oneLine(a.reply), minutes: a.minutes ?? DEFAULT_MINUTES, why: oneLine(a.why) };
+    if (!v.ok) {
+      noteRefused(c.db, { client: c.job.client, addr, route: c.job.route, job: c.job.id });
+      return { error: `can't learn that reflex: ${v.why}` };
+    }
+    // Too few runs on this route to check it against: it doesn't outlast a short while.
+    const minutes = Math.min(a.minutes ?? DEFAULT_MINUTES, v.thin ? THIN_MINUTES : MAX_MINUTES);
+    // one per run: a later call replaces an earlier one
+    c.reflex.proposal = { field: a.where, op: a.op, value: v.value, reply: oneLine(a.reply), minutes, why: oneLine(a.why) };
     return {
       ok: true,
-      backtest: { requests_answered_normally_checked: v.checked, days: BACKTEST_DAYS },
+      minutes,
+      ...(v.thin ? { note_short: `this route has had too few requests lately to check it against, so it lasts ${THIN_MINUTES} minutes at most` } : {}),
       ...(v.extends ? { note_same: "the same reflex is already live; this extends it" } : {}),
       note: "learned when you answer with a 4xx and change nothing; the next request that matches gets that status and your reply without a model run",
     };

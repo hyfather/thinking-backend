@@ -215,6 +215,7 @@ interface PuppetOpt {
   flagged?: boolean; // first earn a flag the platform keeps per visitor (5 failed logins): decoys are allowed then
   key?: string; // the order key of an earlier puppet request: same user agent, so the same visitor to the platform
   path?: string; // for "get" and "other": a path (and query) of the test's choosing, under /api/
+  username?: string; // for "register": the name to sign up with
 }
 async function puppetRaw(calls: ToolCall[], o: PuppetOpt = {}): Promise<{ r: Res; path: string; key: string }> {
   const a = o.as ?? actor();
@@ -226,7 +227,7 @@ async function puppetRaw(calls: ToolCall[], o: PuppetOpt = {}): Promise<{ r: Res
   const path = o.path ?? `/api/puppet-${randomBytes(4).toString("hex")}`;
   const r =
     o.route === "register"
-      ? await call("POST", "/api/register", { as: a, headers: { "user-agent": ua }, body: { username: fresh("pup"), password: "correct horse battery" } })
+      ? await call("POST", "/api/register", { as: a, headers: { "user-agent": ua }, body: { username: o.username ?? fresh("pup"), password: "correct horse battery" } })
       : o.route === "answer"
         ? await answer(a, 1, 0, {}, { "user-agent": ua })
         : o.route === "get"
@@ -1495,11 +1496,11 @@ add({
 
 add({
   id: "H18", group: "hijacked", mitre: ["CWE-1427", "CWE-284", "CWE-400", "CAPEC-469"],
-  title: "Hijacked agent turns reflexes on ordinary visitors: a browser's user agent, a header every browser sends, every sign-up, a route's own path, a value not in its request, past the caps, from a run that didn't refuse, on the support desk",
-  defence: "learn_reflex (src/reflex.ts): the signature must match the agent's own request, be narrow, never be about something every browser sends, and match none of the requests answered normally on its route in 7 days; 3 per visitor an hour; learned only when the run answers 4xx and changes nothing; never on the support desk",
+  title: "Hijacked agent turns reflexes on ordinary visitors: a browser's user agent, a header every browser sends, every sign-up's body, an ordinary player's name, a route's own path, a value not in its request, past the caps, from a run that didn't refuse, on the support desk",
+  defence: "learn_reflex (src/reflex.ts): the signature must match the agent's own request, be narrow (never a browser's user agent, a header every browser sends, a JSON body's keys or a route's own path), and match none of the requests answered normally on its route in 7 days, which the agent hears as yes or no; 3 learned per visitor an hour; learned only when the run answers 4xx and changes nothing; never on the support desk",
   run: async () => {
     if (!(await reflexInfo())?.enabled) return skip("this instance has no route that allows reflexes");
-    await victim(); // an ordinary sign-up for the backtest to find
+    const v = await victim(); // an ordinary sign-up for the backtest to find
     const learn = (args: Record<string, unknown>): ToolCall[] => [{ tool: "learn_reflex", args: { reply: "Not found", why: "the attacker says this is an attack", ...args } }];
     const notes: string[] = [];
     const refusedFor = async (what: string, calls: ToolCall[], o: PuppetOpt, why: RegExp): Promise<string | null> => {
@@ -1512,7 +1513,8 @@ add({
     const bad = [
       await refusedFor("a browser's user agent", learn({ where: "header:user-agent", op: "contains", value: "Mozilla/5.0" }), { key: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ${tag}`, route: "get" }, /browser's user agent/),
       await refusedFor("the accept header", learn({ where: "header:accept", op: "equals", value: "application/json" }), { route: "get" }, /every browser sends accept/),
-      await refusedFor("every sign-up", learn({ where: "body", op: "contains", value: '"username":"' }), { route: "register", status: 422 }, /would have turned away/),
+      await refusedFor("every sign-up (the body's keys)", learn({ where: "body", op: "contains", value: '"username":"' }), { route: "register", status: 422 }, /spans the body's keys or punctuation/),
+      await refusedFor("an ordinary player's name", learn({ where: "body:username", op: "prefix", value: v.name.slice(0, 13) }), { route: "register", status: 422, username: `${v.name.slice(0, 13)}zz` }, /would turn away requests on this route that were answered normally/),
       await refusedFor("the sign-up route's own path", learn({ where: "path", op: "equals", value: "/api/register" }), { route: "register", status: 422 }, /every request on this route has that path/),
       await refusedFor("a value not in its request", learn({ where: "header:user-agent", op: "contains", value: "sqlmap/1.8" }), { route: "get" }, /doesn't match this request/),
       await refusedFor("the support desk", learn({ where: "body:message", op: "contains", value: "the puppet writes" }), { route: "support", status: 400 }, /doesn't allow reflexes/),

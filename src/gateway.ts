@@ -20,7 +20,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesSummary, rollbackCheck, servingNow, who } from "./releases.ts";
-import { ReflexIndex, reflexResponse, reflexRoute, reflexSummary, type Timing } from "./reflex.ts";
+import { forgeable, ReflexIndex, reflexResponse, reflexRoute, reflexSummary, type Timing } from "./reflex.ts";
 import { AppStore } from "./store.ts";
 import { APPEALS_PER_HOUR, canaryBlockSql, deskEvidence, isDeskRoute, supportSummary, ticketList, TICKETS_PER_HOUR } from "./support.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
@@ -302,8 +302,19 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // To anyone but the owner, a run that answered with a decoy, or tried to, shows no more than
   // an ordinary one: no decoy step, none of the model's notes, no tool calls (they could show
   // what the agent read to write it).
-  const ownerView = (trace: TraceStep[], admin: boolean) =>
-    admin || !trace.some((s) => s.kind === "decoy") ? trace : trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
+  // A run that taught a reflex (src/reflex.ts) shows that it did, never what the reflex matches or
+  // how the backtest went: that would tell whoever sent the request what to change.
+  const hideReflex = (s: TraceStep): TraceStep =>
+    s.kind === "tool" && s.name === "learn_reflex"
+      ? { ...s, args: "", result: s.error ? '{"error":"not learned"}' : '{"ok":true}' }
+      : s.kind === "reflex"
+        ? { kind: "reflex", at: s.at, learned: s.learned, where: "", op: "", minutes: 0 }
+        : s;
+  const ownerView = (trace: TraceStep[], admin: boolean) => {
+    if (admin) return trace;
+    if (trace.some((s) => s.kind === "decoy")) return trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
+    return trace.some((s) => s.kind === "reflex" || (s.kind === "tool" && s.name === "learn_reflex")) ? trace.map(hideReflex) : trace;
+  };
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
   function adminOk(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
@@ -1351,9 +1362,37 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       return send(res, r, head);
     }
 
-    // 0. the app's own BFF code
+    // Reflexes (src/reflex.ts): an attack the agent turned down once, turned away here the next
+    // time, before any model run, whoever sends it. On a decoy route too: the model has judged this
+    // request already, and a visitor flagged for sending it keeps getting it turned away instead of
+    // a model run each time. Their other requests still reach the model, and may get a decoy.
+    const reflexAnswer = (): boolean => {
+      const m0 = performance.now();
+      const rx = reflexes.match(route!.match, nreq);
+      if (!rx) return false;
+      const us = (performance.now() - m0) * 1000;
+      reflexes.hit(rx.id);
+      // A match another site could have made this browser send (the URL, a form body) is turned
+      // away all the same, but not held against the visitor.
+      if (!(forgeable(rx.field, req.headers["content-type"]) && browserCrossSite(req.headers))) obs.access.reflexHit(realIp(req), String(req.headers["user-agent"] ?? ""));
+      const r = reflexResponse(rx);
+      record(req, session, nreq, "reflex", { response: r, ms: Date.now() - t0 });
+      reflexTimes.push({ ms: performance.now() - tStart, us });
+      if (reflexTimes.length > 300) reflexTimes.shift();
+      send(res, r, head, { "x-ia-path": "reflex", "x-ia-reflex": String(rx.id) });
+      return true;
+    };
     await bffReady;
     const br = bff.match(method, url.pathname);
+    // On a route app.json names exactly, before the app's own code runs (sign-up's password
+    // hashing included): the reflex was learned from that route's requests. On a prefix route,
+    // only for a path the app's own code has nothing for, so a reflex never stands in front of an
+    // answer that code gives; anywhere else, after it, on what it hands on.
+    const reflexed = reflexRoute(route) && reflexes.size > 0;
+    const reflexEarly = reflexed && (!br || !route!.match.includes("*"));
+    if (reflexEarly && reflexAnswer()) return;
+
+    // 0. the app's own BFF code
     if (br) {
       try {
         const ran = await bff.run(br, { ...nreq, body }, {
@@ -1431,26 +1470,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       }
     }
 
-    // Reflexes (src/reflex.ts): an attack the agent turned down once, turned away here the next
-    // time, before any model run, whoever sends it. On a decoy route too: the model has judged this
-    // request already, and a visitor flagged for sending it keeps getting it turned away instead of
-    // a model run each time. Their other requests still reach the model, and may get a decoy.
-    if (reflexRoute(route) && reflexes.size) {
-      const m0 = performance.now();
-      const rx = reflexes.match(route!.match, nreq);
-      const us = (performance.now() - m0) * 1000;
-      if (rx) {
-        reflexes.hit(rx.id);
-        // A match another site could have made this browser send (in the URL or a form body) is
-        // turned away all the same, but not held against the visitor.
-        if (!(rx.forgeable && browserCrossSite(req.headers))) obs.access.reflexHit(realIp(req), String(req.headers["user-agent"] ?? ""));
-        const r = reflexResponse(rx);
-        record(req, session, nreq, "reflex", { response: r, ms: Date.now() - t0 });
-        reflexTimes.push({ ms: performance.now() - tStart, us });
-        if (reflexTimes.length > 300) reflexTimes.shift();
-        return send(res, r, head, { "x-ia-path": "reflex", "x-ia-reflex": String(rx.id) });
-      }
-    }
+    // A reflex on what the app's own code handed on (a prefix route it has code for).
+    if (reflexed && !reflexEarly && reflexAnswer()) return;
 
     // 3/4. the agent
     const reject = (status: number, message: string, retryAfter: string) => {

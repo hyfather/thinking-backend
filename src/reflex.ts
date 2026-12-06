@@ -29,9 +29,14 @@ import type { HttpResponse, NormalizedRequest } from "./types.ts";
 //     a decoy and changed nothing
 //   - it must match the request that taught it
 //   - it must not match any request on its route that the agent answered below 400 in the last
-//     BACKTEST_DAYS days, from anyone else: a reflex is never stricter than the model has been
+//     BACKTEST_DAYS days, from anyone else: a reflex is never stricter than the model has been.
+//     With fewer than MIN_BACKTEST runs on the route to check against, it lasts THIN_MINUTES at
+//     most. The agent is told yes or no, never how many or whose: the backtest is no way to
+//     read other visitors' requests, and a visitor's requests can have it asked
+//     MAX_REFUSED_HOUR times an hour, MAX_CALLS_PER_RUN in one run
 //   - it is never about something every browser sends: the accept headers, a browser's user
-//     agent, or the path every request on its route has
+//     agent (any version), the path every request on its route has, or the shape of a JSON body
+//     (its keys and punctuation): a part of a body is a part of one value in it
 //   - an exact value has at least MIN_EQUALS characters, a prefix or a part of one MIN_PART
 //   - at most MAX_PER_ROUTE live on a route and MAX_LIVE on the site; at most
 //     MAX_PER_VISITOR_HOUR learned from one visitor's requests in an hour, MAX_PER_ADDRESS_HOUR
@@ -57,6 +62,15 @@ export const MAX_PER_VISITOR_HOUR = 3; // learned from one visitor's requests
 export const MAX_PER_ADDRESS_HOUR = 5; // from one address's (a new user agent is a new visitor, not a new address)
 export const BACKTEST_DAYS = 7; // how far back the ordinary requests it must not match go (jobs are kept 7 days)
 export const BACKTEST_ROWS = 5000;
+// Fewer agent runs than this on a route in the window (a new site, a quiet route): too little to
+// check a reflex against, so it lasts THIN_MINUTES at most.
+export const MIN_BACKTEST = 20;
+export const THIN_MINUTES = 15;
+// learn_reflex calls one run may make, and refused ones a visitor's (an address's) requests may
+// lead to in an hour: each refusal is one bit about other visitors' requests, so they are counted.
+export const MAX_CALLS_PER_RUN = 3;
+export const MAX_REFUSED_HOUR = 10;
+export const MAX_REFUSED_ADDRESS_HOUR = 30;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
@@ -97,6 +111,35 @@ const BROWSERS = [
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
   "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
 ].map(norm);
+const test = (op: Op, have: string, value: string) => (op === "equals" ? have === value : op === "prefix" ? have.startsWith(value) : have.includes(value));
+// Version numbers aside: "Firefox/132.0" is a browser's as much as "Firefox/133.0" is.
+const shape = (s: string) => s.replace(/[0-9]+/g, "0");
+const BROWSER_SHAPES = BROWSERS.map(shape);
+const BROWSER_TOKENS = ["mozilla/", "applewebkit", "khtml", "gecko", "chrome/", "chromium/", "safari/", "firefox/", "edg/", "edge/", "opr/", "opera", "version/", "mobile", "crios/", "fxios/", "samsungbrowser", "windows nt", "macintosh", "iphone", "ipad", "android", "x11;", "linux x86"];
+export const browserLike = (op: Op, value: string): boolean => BROWSER_TOKENS.some((t) => value.includes(t)) || BROWSER_SHAPES.some((b) => test(op, b, shape(value)));
+
+// Every value in a JSON body (strings, and numbers and booleans as written), never its keys or
+// punctuation: what a part of a body may be a part of. null when the body isn't JSON.
+function jsonValues(body: string | null | undefined): string[] | null {
+  const t = (body ?? "").trimStart()[0];
+  if (t !== "{" && t !== "[") return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(body!);
+  } catch {
+    return null;
+  }
+  const out: string[] = [];
+  const walk = (x: unknown, depth: number): void => {
+    if (out.length > 5000 || depth > 32) return;
+    if (typeof x === "string") out.push(norm(x));
+    else if (typeof x === "number" || typeof x === "boolean") out.push(String(x));
+    else if (Array.isArray(x)) for (const y of x) walk(y, depth + 1);
+    else if (x && typeof x === "object") for (const y of Object.values(x)) walk(y, depth + 1);
+  };
+  walk(v, 0);
+  return out;
+}
 
 // One request, read the way reflexes read it: each part found once, normalized once.
 export class View {
@@ -152,7 +195,6 @@ export interface Signature {
   value: string; // normalized (norm)
 }
 
-const test = (op: Op, have: string, value: string) => (op === "equals" ? have === value : op === "prefix" ? have.startsWith(value) : have.includes(value));
 export function matches(s: Signature, v: View): boolean {
   const have = v.normPart(s.field);
   return have !== null && test(s.op, have, s.value);
@@ -177,8 +219,14 @@ export function signatureProblem(s: { field: string; op: Op; value: string }, o:
     const h = s.field.slice("header:".length);
     if (!o.passHeaders.includes(h)) return `you never see the ${h} header, so it can't be what marks this request`;
     if (everyoneSends(h)) return `every browser sends ${h}: a reflex on it would turn away ordinary visitors`;
-    if (h === "user-agent" && (value.includes("mozilla/") || BROWSERS.some((b) => test(s.op, b, value))))
-      return "that matches a browser's user agent, so it would turn away ordinary visitors (a script's or a scanner's own name is fine)";
+    if (h === "user-agent" && browserLike(s.op, value)) return "that matches a browser's user agent, so it would turn away ordinary visitors (a script's or a scanner's own name is fine)";
+  }
+  if (s.field === "body" && s.op !== "equals") {
+    // A JSON body's keys and punctuation are the same in every request on the route: a part of a
+    // body must be a part of one value in it (a field of its own: body:<field>).
+    const values = jsonValues(o.request.body);
+    if (values && s.op === "prefix") return "every JSON body on this route starts the same way: use body:<field> for the part that marks the attack";
+    if (values && !values.some((v) => v.includes(value))) return "that spans the body's keys or punctuation, which every request on this route has: give a part of one value, or body:<field>";
   }
   if (s.field === "path") {
     const r = routeShape(o.route);
@@ -194,7 +242,7 @@ export function signatureProblem(s: { field: string; op: Op; value: string }, o:
 // The requests on `route` the agent answered below 400 in the last BACKTEST_DAYS days, from
 // anyone but `except` (whose requests taught it): how many were checked and how many the
 // signature would have turned away. Decoys aren't ordinary answers and don't count.
-export function backtest(db: DB, route: string, s: Signature, except: string, now = Date.now()): { checked: number; matched: number } {
+export function backtest(db: DB, route: string, s: Signature, except: string, now = Date.now()): { checked: number; matched: number; runs: number } {
   const rows = db
     .prepare(
       `SELECT json_extract(request, '$.path') AS path, json_extract(request, '$.query') AS query, json_extract(request, '$.headers') AS headers, json_extract(request, '$.body') AS body
@@ -212,7 +260,10 @@ export function backtest(db: DB, route: string, s: Signature, except: string, no
   };
   let matched = 0;
   for (const r of rows) if (matches(s, new View({ path: r.path ?? "", query: obj(r.query), headers: obj(r.headers), body: r.body }))) matched++;
-  return { checked: rows.length, matched };
+  // Every run on the route in the window, refusals too: a route the agent only ever turns down
+  // (the paths the app doesn't have) is no thinner for having no ordinary answers.
+  const runs = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE finished_at > ? AND kind = 'http' AND route = ? AND client != ? AND status IS NOT NULL AND COALESCE(decoy, 0) = 0").get(now - BACKTEST_DAYS * DAY_MS, route, except) as { n: number }).n;
+  return { checked: rows.length, matched, runs };
 }
 
 const liveWhere = "retired_at IS NULL AND expires_at > ? AND release IS ?";
@@ -245,12 +296,14 @@ export interface Proposal extends Signature {
 }
 export interface ReflexRun {
   proposal?: Proposal;
+  calls?: number; // learn_reflex calls so far in this run
 }
 
 export const reflexesOn = (app: AppConfig): boolean => app.routes.some((r) => r.reflexes === true && !r.support);
 export const reflexRoute = (route: RouteConfig | null | undefined): boolean => route?.reflexes === true && route.support !== true;
 
-export type Checked = { ok: true; value: string; checked: number; extends: number | null } | { ok: false; why: string };
+// thin: too few runs on the route to check it against (MIN_BACKTEST): it lasts THIN_MINUTES at most.
+export type Checked = { ok: true; value: string; thin: boolean; extends: number | null } | { ok: false; why: string };
 
 // Everything that can be known before the run answers: the signature, the caps, the backtest.
 export function checkProposal(
@@ -266,9 +319,22 @@ export function checkProposal(
   const cap = capProblem(db, { ...o, same: !!same }, now);
   if (cap) return { ok: false, why: cap };
   const b = backtest(db, o.route, sig, o.client, now);
-  if (b.matched) return { ok: false, why: `it would have turned away ${b.matched} of the last ${b.checked} requests on this route that were answered normally (last ${BACKTEST_DAYS} days): a reflex is never stricter than you have been` };
-  return { ok: true, value: sig.value, checked: b.checked, extends: same?.id ?? null };
+  // yes or no, never how many: the answer is about other visitors' requests
+  if (b.matched) return { ok: false, why: `it would turn away requests on this route that were answered normally in the last ${BACKTEST_DAYS} days: a reflex is never stricter than you have been` };
+  return { ok: true, value: sig.value, thin: b.runs < MIN_BACKTEST, extends: same?.id ?? null };
 }
+
+// The refused proposals a visitor's (an address's) requests have led to in the last hour: each one
+// told the agent something about other visitors' requests, so they are capped. Null when one more
+// is allowed.
+export function refusedProblem(db: DB, client: string, addr: string, now = Date.now()): string | null {
+  const n = (k: "client" | "addr", v: string) =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM events WHERE kind = 'reflex.refused' AND at > ? AND json_extract(data, '$.${k}') = ?`).get(now - HOUR_MS, v) as { n: number }).n;
+  if (n("client", client) >= MAX_REFUSED_HOUR) return `${MAX_REFUSED_HOUR} reflexes asked for from this visitor's requests were refused in the last hour`;
+  if (addr && n("addr", addr) >= MAX_REFUSED_ADDRESS_HOUR) return `${MAX_REFUSED_ADDRESS_HOUR} reflexes asked for from this address's requests were refused in the last hour`;
+  return null;
+}
+export const noteRefused = (db: DB, o: { client: string; addr: string; route: string; job: string }) => event(db, "info", "reflex.refused", o);
 
 export type Learned = { learned: true; id: number; extended: boolean } | { learned: false; why: string };
 
@@ -317,9 +383,18 @@ export interface Live extends Signature {
   status: number;
   reply: string;
   expires_at: number;
-  // Another site can make a visitor's browser send this part (the URL, a form body): a match
-  // there from a browser's cross-site request is refused but not held against the visitor.
-  forgeable: boolean;
+}
+
+// Bodies a page on another site can make a browser send without asking first (no CORS
+// preflight), as src/decoy.ts reads them.
+const SIMPLE_BODY = /^\s*(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i;
+// Whether another site could have made a visitor's browser send this part: the URL, or a body of
+// a kind a form can post. A match there in a browser's cross-site request is turned away but not
+// held against the visitor. A header, or a JSON body, is the client's own doing.
+export function forgeable(field: string, contentType: string | undefined): boolean {
+  if (field === "path" || field.startsWith("query:")) return true;
+  if (field === "body" || field.startsWith("body:")) return !(contentType ?? "").trim() || SIMPLE_BODY.test(contentType ?? "");
+  return false;
 }
 
 export class ReflexIndex {
@@ -346,7 +421,7 @@ export class ReflexIndex {
     for (const r of rows) {
       if (!OPS.includes(r.op) || !FIELD.test(r.field)) continue;
       const list = by.get(r.route) ?? [];
-      list.push({ ...r, forgeable: !r.field.startsWith("header:") });
+      list.push(r);
       by.set(r.route, list);
     }
     this.byRoute = by;
@@ -461,7 +536,7 @@ export function reflexSummary(db: DB, app: AppConfig, o: { release: string; admi
       // the owner's view: what it matches, why the agent learned it, and what it answers
       ...(o.admin ? { field: r.field, value: r.value, reply: r.reply, why: r.why } : {}),
     })),
-    limits: { min_equals: MIN_EQUALS, min_part: MIN_PART, per_route: MAX_PER_ROUTE, live_max: MAX_LIVE, per_visitor_hour: MAX_PER_VISITOR_HOUR, per_address_hour: MAX_PER_ADDRESS_HOUR, max_minutes: MAX_MINUTES, backtest_days: BACKTEST_DAYS, flag_hits: REFLEX_FLAG_HITS },
+    limits: { min_equals: MIN_EQUALS, min_part: MIN_PART, per_route: MAX_PER_ROUTE, live_max: MAX_LIVE, per_visitor_hour: MAX_PER_VISITOR_HOUR, per_address_hour: MAX_PER_ADDRESS_HOUR, max_minutes: MAX_MINUTES, thin_minutes: THIN_MINUTES, backtest_days: BACKTEST_DAYS, flag_hits: REFLEX_FLAG_HITS },
   };
 }
 
