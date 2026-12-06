@@ -204,7 +204,7 @@
       li.title = new Date(t.at).toLocaleString();
       log.append(li);
     }
-    $("decoy-note").textContent = `Only a visitor whose own traffic looks wrong (scanner paths, guessed endpoints, requests the agent keeps turning down) can get a decoy, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
+    $("decoy-note").textContent = `Only a visitor the platform has flagged (scanner paths, guessed endpoints, requests the agent keeps turning down, a path robots.txt asks visitors to stay out of) can get a decoy, at most ${d.per_visitor_hour} an hour, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
   }
 
   // ---------------------------------------------------------------- the agent's latency

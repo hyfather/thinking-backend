@@ -182,9 +182,11 @@ Decoys only reach requests the agent sees. On EC2 nginx answers `/.env` and the 
 scanner paths itself, and on Vercel only `/api/` gets to the backend, so the fake `.env` a
 scanner can be handed lives at `/api/.env`. A decoy is only as convincing as the model
 writing it, and a careful attacker can still spot one: ask the same thing from a clean
-address and compare, or watch the public run list on `/info`, where a decoy shows as a 200
-on a path that otherwise answers 404. Decoys have been checked on the mock engine, not yet
-against a real attacker.
+address and compare, or look up their own run on `/info`. The public run list is honest, so
+a decoy shows there as a 200 on a path that otherwise answers 404; keep `/info` private on a
+real deployment. An attacker who knows the rules can also dodge a canary, by sending it in
+the URL with a cross-site browser's headers. Decoys have been checked on the mock engine,
+not yet against a real attacker.
 
 ## What is in this repository
 
@@ -383,7 +385,7 @@ agent neither multiplies an attacker nor splits one:
 | Password guesses: failed logins from addresses with 3 or more | 10 | 100 |
 | Visitors the request agent blocked | 1 | 3 |
 | Addresses banned | 1 | 2 |
-| Canary tokens sent back from a [decoy](#decoys) | 1 | 2 |
+| Canary tokens from a [decoy](#decoys) sent back (distinct tokens) | 1 | 2 |
 
 Two kinds of trouble at once (scanning, flooding, password guessing) is an attack, whatever
 each adds up to. The level goes up the moment a threshold is crossed and comes down one step
@@ -407,8 +409,8 @@ What a level changes is in `site/models.json`:
   can hold the level up for up to an hour when it sees an attack the counts miss, such as a
   slow scan spread over many addresses.
 - A visitor whose own traffic looks wrong (scanner paths, 5 or more failed logins, rate-limit
-  hits, 15 or more missing pages, 3 or more refusals from the agent) is handled one level
-  above everyone else: closer attention to the clients that look wrong. Many browsers behind
+  hits, 15 or more missing pages, 3 or more refusals from the agent, a path `robots.txt`
+  asks visitors to stay out of) is handled one level above everyone else: closer attention to the clients that look wrong. Many browsers behind
   one address is not on that list. That is an office or a mobile carrier as often as a bot,
   and the agent can weigh it itself from `same_ip`.
 - The request agent gets the level and the reasons in `<access_context>`, and is told to give
@@ -437,12 +439,13 @@ scanner probes aimed at the API.
 The essay says the model "reads the access logs, sees one client probing for a pattern, and
 on the next run it can ... respond with intentionally misleading data". This does that.
 
-A visitor whose own traffic looks wrong (the same list that earns closer attention under
+A visitor the platform has flagged (the list that earns closer attention under
 [Alert levels](#alert-levels): scanner paths, failed logins, rate-limit hits, missing pages,
-requests the agent turned down) asks for something nobody should have: an admin endpoint,
-`/api/.env`, the configuration, an export, the answer key. Instead of a 404 the agent
-writes what that endpoint would plausibly return, made up, and marks it `decoy: true`.
-Wherever a secret would go it writes a placeholder:
+requests the agent turned down, a path `robots.txt` asks visitors to stay out of) asks for
+something nobody should have: an admin endpoint, `/api/.env`, the configuration, an export,
+the answer key. Instead of a 404 the agent writes what that endpoint would plausibly
+return, made up, and marks it `decoy: true`. Wherever a secret would go it writes a
+placeholder:
 
 ```json
 {"admin_token": "{{canary:admin_token}}", "database": {"password": "{{canary:db_password}}"}}
@@ -452,33 +455,47 @@ The worker swaps each placeholder for a canary token, a fresh value shaped like 
 it stands in for (40 hex characters for a token, `AKIA...` for an AWS key, four dashed
 groups for a password), and records which visitor it went to. The gateway checks every
 request for live canaries: the path, the query, every header (Basic credentials decoded),
-the body. Nobody has a reason to send one back except someone who took the bait, so the
-first request that carries one is proof, not a guess. That request gets the same 403 as any
-blocked visitor, the sender and the visitor the decoy went to are blocked for an hour, the
-alert level counts it, and the ops agent is told the address.
+the body (and the strings in it, unescaped). Nobody has a reason to send one back except
+someone who took the bait, so the first request that carries one is proof, not a guess.
+That request gets the same 403 as any blocked visitor, the sender and the visitor the decoy
+went to are blocked for an hour, the alert level counts the canary, and the ops agent is
+told the address.
+
+`robots.txt` asks crawlers to stay out of `/api/admin/`, which doesn't exist: the oldest
+honeypot trick there is. A visitor who goes there anyway is flagged, and the next thing
+they ask for under it may be a decoy.
 
 `src/decoy.ts` holds the line whatever the model does, a prompt-injected agent included:
 
 - A decoy is served only on a route whose `app.json` entry says `"decoys": true` (the quiz:
-  `* /api/*`, the paths it doesn't have), and only to a visitor the platform has flagged from
-  the access log. Anyone else gets a plain 404 in its place, and the agent is told up front
-  (`decoy_allowed` in `<access_context>`), so it rarely tries.
+  `* /api/*`, the paths it doesn't have), only to a flagged visitor, and at most 5 times an
+  hour to each. The gateway decides when it queues the request and tells the agent
+  (`decoy_allowed` in `<access_context>`); anyone else gets a plain 404 in a decoy's place.
 - A decoy's database writes are thrown away.
-- A decoy is never cached, at the gateway or the edge, and never reaches another visitor: a
-  flagged visitor skips the shared cache and never joins someone else's job, and a decoy's
-  job id fetched by anyone else answers 404. Since one URL on such a route can be a decoy
-  for one visitor and a 404 for the next, the edge keeps none of the agent's answers there;
-  the gateway's cache still does.
+- A decoy is never cached, at the gateway or the edge, and never reaches another visitor. A
+  flagged visitor skips the shared cache and never joins someone else's job, nothing the
+  agent answers them goes into that cache (in case it made something up without saying
+  so), and a decoy's job id fetched by anyone else answers 404. Since one URL on such a
+  route can be a decoy for one visitor and a 404 for the next, the edge keeps none of the
+  agent's answers there; the gateway's cache still does.
 - A placeholder never reaches the client unreplaced, and at most 8 canaries go in one decoy.
+- Nobody but the owner is told an answer was a decoy. The visitor's Activity panel, and the
+  run on `/info`, show it as an ordinary run: no decoy step, none of the agent's notes, no
+  tool calls. The same goes for a decoy the platform refused.
+- A canary someone else's page could have made a visitor's browser send (in the URL or a
+  form body, from a cross-site request) doesn't count: otherwise anyone holding one could
+  get innocent visitors blocked with an `<img>` tag. One in a header, a cookie or a JSON
+  body counts wherever it comes from. Sending the same canary again, under a new user agent
+  or not, is still one canary to the alert level.
 
-What makes a good decoy for this app is in `site/APP.md`: secrets as placeholders, an
-answer key with every answer wrong, invented players. `robots.txt` asks crawlers to stay
-out of `/api/admin/`, which doesn't exist: the oldest honeypot trick there is.
+What makes a good decoy for this app is in `site/APP.md`: secrets as placeholders, invented
+players, an answer key picked at random. Not one with every answer wrong: anything built
+from the real key gives it away, and so does a tool call that read it, which is why those
+are hidden.
 
-`/info` shows how many decoys went out in the last 24 hours, how many canaries, and every
-one that came back (which secret, where in the request, how long after), never who. A
-decoy's own visitor sees an ordinary answer, in the response and in their Activity panel;
-the owner sees which runs were decoys. `sudo ia decoys` lists them with the canaries in
+`/info` shows how many decoys went out in the last 24 hours, how many canaries, and the
+latest ones that came back (which secret, where in the request, how long after), never who.
+The owner sees which runs were decoys. `sudo ia decoys` lists them with the canaries in
 each and the address each canary came back from. Remove `"decoys": true` from `app.json` to
 turn it off.
 

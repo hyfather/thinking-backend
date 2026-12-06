@@ -8,7 +8,7 @@ import { Bff, type Forward } from "./bff.ts";
 import { cacheGet, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
-import { type CanaryHit, decoySummary, findCanary, requestParts, tripCanary } from "./decoy.ts";
+import { browserCrossSite, CanaryIndex, type CanaryHit, decoyAllowed, decoySummary, findCanary, requestParts, robotsTraps, tripCanary } from "./decoy.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
@@ -120,35 +120,33 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
   };
   // Canary tokens handed out in decoys (src/decoy.ts) and still live. The worker mints them;
-  // a request that brings one back is answered here, before anything else runs.
-  let canaries = new Set<string>();
-  let canariesSeen = "";
+  // a request that brings one back is answered here, before anything else runs. Each load
+  // reads only the ones minted since the last.
+  const canaries = new CanaryIndex();
   const loadCanaries = () => {
     try {
-      // Cheap check first: rebuild the set only when one was minted or has expired.
-      const now = Date.now();
-      const v = db.prepare("SELECT COUNT(*) AS n, MAX(created_at) AS last FROM canaries WHERE expires_at > ?").get(now) as { n: number; last: number | null };
-      const seen = `${v.n}:${v.last}`;
-      if (seen === canariesSeen) return;
-      canaries = new Set((db.prepare("SELECT token FROM canaries WHERE expires_at > ? ORDER BY created_at DESC LIMIT 50000").all(now) as { token: string }[]).map((r) => r.token));
-      canariesSeen = seen;
+      canaries.load(db);
     } catch (e) {
       log.warn("canaries.load_failed", { error: (e as Error).message });
     }
   };
+  const isCanary = (token: string) => canaries.has(token);
   loadRestrictions();
   loadCanaries();
   const restrictTimer = setInterval(() => (loadRestrictions(), loadCanaries()), 1_000);
+  const sweepTimer = setInterval(() => canaries.sweep(), 60_000);
+  // Paths robots.txt asks visitors to stay out of: going there anyway flags a visitor.
+  obs.access.setTraps(robotsTraps(cfg.siteDir));
   const restrictedUntil = (client: string) => {
     const u = restricted.get(client);
     return u && u > Date.now() ? u : null;
   };
   const BLOCKED = "You've been temporarily blocked after unusual activity. Please try again later.";
-  // Someone sent back a canary: block them and whoever the decoy went to (tripCanary), unless
-  // they are blocked already (a canary sent again is not a new event). When they are blocked
-  // until; null if the token turned out not to be live after all.
+  // Someone sent back a canary: block them and whoever the decoy went to, and record it
+  // (tripCanary), once per canary and sender an hour; sending it again is the same event.
+  // Until when they are blocked; null if the token turned out not to be live after all.
   function caught(req: http.IncomingMessage, client: string, hit: CanaryHit): number | null {
-    if (!restrictedUntil(client)) {
+    if (canaries.firstSend(hit.token, client)) {
       try {
         tripCanary(db, hit, { client, ip: realIp(req).replace(/^::ffff:/, ""), method: (req.method ?? "GET").toUpperCase() });
       } catch (e) {
@@ -158,6 +156,16 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
     return restrictedUntil(client);
   }
+  // A request that brings back a live canary. Not counted from a browser's cross-site request
+  // when it is in the URL or a form body: another site can make a visitor's browser send those.
+  const canaryIn = (req: http.IncomingMessage, body?: string | null) =>
+    canaries.size ? findCanary(isCanary, requestParts(req.url ?? "/", req.headers, body), browserCrossSite(req.headers)) : null;
+
+  // To anyone but the owner, a run that answered with a decoy, or tried to, shows no more than
+  // an ordinary one: no decoy step, none of the model's notes, no tool calls (they could show
+  // what the agent read to write it).
+  const ownerView = (trace: TraceStep[], admin: boolean) =>
+    admin || !trace.some((s) => s.kind === "decoy") ? trace : trace.filter((s) => s.kind === "attempt" || s.kind === "result" || s.kind === "retry" || s.kind === "error");
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
   function adminOk(req: http.IncomingMessage, url: URL, res: http.ServerResponse): boolean {
@@ -302,7 +310,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   function runItem(j: JobRow & { status?: number | null }, now: number, admin = false) {
     let trace: TraceStep[] = [];
     try {
-      trace = j.trace ? JSON.parse(j.trace) : [];
+      trace = ownerView(j.trace ? JSON.parse(j.trace) : [], admin);
     } catch {}
     let usage: Record<string, { cost_usd: number }> | null = null;
     try {
@@ -840,9 +848,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       } catch {
         /* ignore */
       }
-      // A decoy's own visitor sees it as an ordinary answer: not the decoy step, nor what the
-      // model wrote on the way. The owner sees all of it.
-      if (a.j_decoy && !admin) trace = trace.filter((s) => s.kind !== "decoy" && s.kind !== "note");
+      // A decoy's own visitor sees it as an ordinary answer (ownerView). The owner sees all of it.
+      trace = ownerView(trace, admin);
       return {
         ...base,
         ...(admin && a.j_decoy ? { decoy: true } : {}),
@@ -989,9 +996,11 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
 
     // A canary from a decoy (src/decoy.ts) sent to a platform path: a decoy's "admin token"
-    // tried on the dashboard, say. App requests are checked further down, body included.
-    if (canaries.size && url.pathname.startsWith("/_ia/")) {
-      const hit = findCanary(canaries, requestParts(req.url ?? "/", req.headers));
+    // tried on the dashboard, say. App requests are checked further down, body included. The
+    // one /_ia/ body, the page-view beacon, isn't: it carries the page's URL, and anyone's
+    // site can link to a page of ours with a canary in its URL.
+    if (url.pathname.startsWith("/_ia/")) {
+      const hit = canaryIn(req);
       const until = hit ? caught(req, clientId(req), hit) : null;
       if (until) return send(res, errorResponse(403, BLOCKED), head, { "retry-after": String(Math.ceil((until - Date.now()) / 1000)) });
     }
@@ -1117,7 +1126,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
     // Visitors the agent restricted are turned away before any work is done, and so is anyone
     // who brings back a canary token from a decoy (src/decoy.ts): they took the bait.
-    const hit = canaries.size ? findCanary(canaries, requestParts(req.url ?? "/", req.headers, body)) : null;
+    const hit = canaryIn(req, body);
     const blockedUntil = (hit ? caught(req, client, hit) : null) ?? restrictedUntil(client);
     if (blockedUntil) {
       const r = errorResponse(403, BLOCKED);
@@ -1153,12 +1162,15 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       }
     }
 
-    // Decoys (src/decoy.ts): on a route that allows them, a visitor whose own traffic looks
-    // wrong may get a different answer from everyone else, so they neither read the shared
-    // cache nor join anyone else's job.
-    let accessCtx: AccessContext | null = null;
-    const accessNow = () => (accessCtx ??= obs.access.context(db, client, null));
-    const decoyable = route?.decoys === true && visitorFlags(accessNow()).length > 0;
+    // Decoys (src/decoy.ts): on a route that allows them, a visitor the platform has flagged
+    // may get a different answer from everyone else, so (until they have had this hour's
+    // decoys) they neither read the shared cache nor join anyone else's job. One visitor's
+    // flags, without the site-wide numbers: this runs before the cache.
+    const decoyable = (() => {
+      if (route?.decoys !== true) return false;
+      const mine: AccessContext = obs.access.context(db, client, null, { site: false });
+      return decoyAllowed(route, visitorFlags(mine), mine.recent_agent_decisions.reduce((n, d) => n + (d.decoyed ?? 0), 0));
+    })();
 
     // 1. response cache
     if (ck && !decoyable) {
@@ -1216,7 +1228,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // context for spotting abuse (src/access.ts), kept apart from the request. The alert
     // level it runs at is the site's, one higher if this visitor's own traffic looks wrong.
     // On a route that allows decoys, the agent is told whether this visitor may get one.
-    const access = accessNow();
+    const access = obs.access.context(db, client, null);
     const alert = forRequest(alerts.current, access);
     const { id, reused } = enqueue(db, {
       kind: "http",
@@ -1268,11 +1280,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // Re-read restrictions and live canaries now instead of within the second (tests).
     refresh() {
       loadRestrictions();
-      loadCanaries();
+      canaries.reload(db);
     },
     async reload() {
       const next = loadApp(cfg.siteDir).app; // validate first
       store.setHidden(next.hidden_columns);
+      obs.access.setTraps(robotsTraps(cfg.siteDir));
       await store.migrate(db);
       app = next;
       bffReady = bff.load();
@@ -1286,6 +1299,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       obs.stop();
       clearInterval(alertTimer);
       clearInterval(restrictTimer);
+      clearInterval(sweepTimer);
       clearInterval(poll);
       clearInterval(refresh);
       return new Promise<void>((r) => server.close(() => r()));

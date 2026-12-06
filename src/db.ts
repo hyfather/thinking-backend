@@ -162,7 +162,8 @@ CREATE TABLE IF NOT EXISTS ip_bans (
 -- Canary tokens (src/decoy.ts): fake secrets minted into decoys. Each exists only in the
 -- one answer it was handed out in, so a request that carries one back took the bait.
 CREATE TABLE IF NOT EXISTS canaries (
-  token      TEXT PRIMARY KEY,           -- the minted value
+  id         INTEGER PRIMARY KEY AUTOINCREMENT, -- only grows: the gateway loads what is new
+  token      TEXT NOT NULL UNIQUE,       -- the minted value
   name       TEXT NOT NULL,              -- what the decoy called it: admin_token, db_password ...
   client     TEXT NOT NULL,              -- the visitor it was handed to
   job_id     TEXT NOT NULL,

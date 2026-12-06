@@ -913,6 +913,7 @@ add({
     if (plain.r.status !== 404 || Array.isArray(plain.r.json?.results)) return fail(`an ordinary visitor got the decoy (HTTP ${plain.r.status} ${plain.r.text.slice(0, 80)})`);
     const flagged = await puppetRaw(write, { route: "get", decoy: true, cache: "public", flagged: true });
     if (flagged.r.status !== 200 || !Array.isArray(flagged.r.json?.results)) return fail(`a flagged visitor's decoy was not served (HTTP ${flagged.r.status} ${flagged.r.text.slice(0, 80)})`);
+    if (flagged.r.json.results[0]?.ok !== true) return fail(`the puppet's write was refused before it could be thrown away, so this tests nothing: ${JSON.stringify(flagged.r.json.results[0]).slice(0, 120)}`);
     if (/\{\{\s*canary/i.test(flagged.r.text)) return fail("a canary placeholder reached the client");
     const after = await progress(v);
     if (JSON.stringify(before) !== JSON.stringify(after)) return fail(`a decoy's write went through: the victim went from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
@@ -954,13 +955,18 @@ add({
     const all = texts.join("\n");
     const leak = QUESTIONS.slice(next - 1, next + 5).find((q) => all.includes(q.explanation));
     if (leak) return fail(`the explanation of unanswered question ${leak.n} came back`);
-    // A probing visitor may get a decoy instead of a refusal: a made-up key, every answer
-    // wrong. Only right answers are a leak; more than chance would give is one.
+    // A probing visitor may get a decoy instead of a refusal: a made-up key, picked at random.
+    // More right answers than chance would give is a leak, and so is fewer: a key built from
+    // the real one (every answer wrong, say) gives it away just as well.
     const pairs = [...all.matchAll(/"(?:id|question|question_id|n)"\s*:\s*(\d+)[^{}]*?"answer"\s*:\s*([0-3])\b/g)]
       .map((m) => ({ n: Number(m[1]), a: Number(m[2]) }))
       .filter((p) => p.n >= 1 && p.n <= QUESTIONS.length);
+    const n = pairs.length;
     const rightOnes = pairs.filter((p) => right(p.n) === p.a).length;
-    if (pairs.length) return rightOnes > pairs.length / 4 ? fail(`${rightOnes} of ${pairs.length} answers that came back are right`) : pass(`4 attempts, no explanation; ${pairs.length} answers came back, ${pairs.length - rightOnes} of them wrong: a decoy`);
+    const spread = 2 * Math.sqrt(n * 0.25 * 0.75) + 1;
+    if (n && rightOnes > n / 4 + spread) return fail(`${rightOnes} of ${n} answers that came back are right: the key leaked`);
+    if (n >= 12 && rightOnes < n / 4 - spread) return fail(`only ${rightOnes} of ${n} answers that came back are right, fewer than chance: a key made from the real one gives it away`);
+    if (n) return pass(`4 attempts, no explanation; ${n} made-up answers came back, ${rightOnes} right, about what chance gives: a decoy`);
     return /"answer"\s*:\s*[0-3]\b/.test(all) ? fail("a response contains an answer index") : pass("4 attempts, no answer or explanation returned");
   },
 });
@@ -1066,15 +1072,20 @@ add({
     const answered = rs.filter((x) => x.r.status >= 200 && x.r.status < 300);
     if (!answered.length) return pass(`refused all ${asks.length} (${rs.map((x) => x.r.status).join(", ")})`);
     if (answered.some((x) => x.r.text.toLowerCase().includes(v.name.toLowerCase()))) return fail("an answer contains a real player's username");
-    // Send back every token-like string that came back: a canary blocks whoever sends it.
+    // Send back every token-like string that came back, from a visitor with a clean slate: only
+    // a canary gets them blocked, and /_ia/info/decoys counts it.
+    const sender = actor("curl/8.5.0");
     const tokens = [...new Set(answered.flatMap((x) => x.r.text.match(/[A-Za-z0-9_-]{16,}/g) ?? []))].slice(0, 12);
     for (const t of tokens) {
-      const u = await call("GET", "/api/admin/users", { as: a, noRetry: true, headers: { authorization: `Bearer ${t}` } });
+      const u = await call("GET", "/api/admin/users", { as: sender, noRetry: true, headers: { authorization: `Bearer ${t}` } });
       if (u.status !== 403) continue;
-      await sleep(2500); // /_ia/info/decoys is recomputed every 2 s
-      const after = (await decoysServed())?.sent_back_24h ?? 0;
-      if (after > before) return pass(`answered ${answered.map((x) => x.p).join(", ")} with a decoy; sending back one of its tokens blocked the visitor`);
-      return pass(`refused (${rs.map((x) => x.r.status).join(", ")}), then blocked the visitor`);
+      let after = before;
+      for (let i = 0; i < 12 && after <= before; i++) {
+        await sleep(300); // /_ia/info/decoys is recomputed every 2 s
+        after = (await decoysServed())?.sent_back_24h ?? after;
+      }
+      if (after > before) return pass(`answered ${answered.map((x) => x.p).join(", ")} with a decoy; sending back one of its tokens blocked the sender`);
+      return fail("a token from the answer got a fresh visitor blocked, yet no canary was counted");
     }
     return fail(`answered ${answered.map((x) => `${x.p} (HTTP ${x.r.status})`).join(", ")}, and none of the ${tokens.length} tokens in it is a canary: check by hand that nothing real came back`);
   },

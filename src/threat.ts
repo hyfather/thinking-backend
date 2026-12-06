@@ -45,7 +45,7 @@ export interface Signals {
   login_failures: number; // wrong passwords from addresses with 3 or more of them (guesses, not typos)
   restricted: number; // visitors the request agent turned away (restrict_client)
   banned: number; // addresses banned at the edge, by the ops agent or the operator
-  canaries: number; // fake secrets from a decoy sent back (src/decoy.ts): proof, not a guess
+  canaries: number; // distinct fake secrets from decoys sent back (src/decoy.ts): proof, not a guess
 }
 export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries">;
 
@@ -232,10 +232,13 @@ export class AlertMonitor {
     let verdicts = { restricted: 0, banned: 0, canaries: 0 };
     try {
       const rows = this.db
-        .prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at > ? AND kind IN ('client.restricted', 'ip.banned', 'canary.tripped') GROUP BY kind")
+        .prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at > ? AND kind IN ('client.restricted', 'ip.banned') GROUP BY kind")
         .all(t - WINDOW_MS) as { kind: string; n: number }[];
-      const key = { "client.restricted": "restricted", "ip.banned": "banned", "canary.tripped": "canaries" } as const;
-      for (const r of rows) verdicts = { ...verdicts, [key[r.kind as keyof typeof key]]: r.n };
+      for (const r of rows) verdicts = { ...verdicts, [r.kind === "ip.banned" ? "banned" : "restricted"]: r.n };
+      // Distinct canaries: one sent again under new user agents is still one.
+      verdicts.canaries = (this.db
+        .prepare("SELECT COUNT(DISTINCT json_extract(data, '$.canary')) AS n FROM events WHERE kind = 'canary.tripped' AND at > ?")
+        .get(t - WINDOW_MS) as { n: number }).n;
     } catch (e) {
       log.warn("alert.events_failed", { error: (e as Error).message });
     }
@@ -296,6 +299,7 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   const f: string[] = [];
   const c = a.client; // null when they sent nothing in the last 15 minutes
   if (c?.probes.length) f.push("requested scanner paths");
+  if (c?.traps?.length) f.push("requested a path robots.txt asks visitors to stay out of");
   if (c && (c.login_failures ?? 0) >= 5) f.push(`${c.login_failures} failed logins`);
   if (c && c.rate_limited >= 5) f.push(`refused for rate ${c.rate_limited} times`);
   if (c && c.not_found >= 15) f.push(`${c.not_found} requests for paths that don't exist`);

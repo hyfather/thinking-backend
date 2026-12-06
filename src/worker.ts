@@ -268,7 +268,7 @@ export class Worker {
     let message: string;
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
-    let access: { alert?: { visitor?: string[] } } | undefined; // platform-computed when the request was queued
+    let access: { decoy_allowed?: boolean } | undefined; // computed by the gateway when the request was queued
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
@@ -324,7 +324,7 @@ export class Worker {
       if (wantsDecoy(res.output, response)) {
         // A decoy (src/decoy.ts). Whether it is served or replaced by a plain 404, nothing it
         // wrote is committed: a made-up answer never changes real data.
-        const d = finishDecoy(this.db, response, { route, visitor: access?.alert?.visitor }, { client: job.client, job: job.id, route: job.route });
+        const d = finishDecoy(this.db, response, { route, allowed: access?.decoy_allowed === true }, { client: job.client, job: job.id, route: job.route });
         trace.add({ kind: "decoy", served: d.served, canaries: d.served ? d.canaries : [], discarded: tx.pendingWrites().length, ...(d.served ? {} : { why: d.why }) });
         if (!d.served) log.warn("decoy.refused", { job: job.id, route: job.route, why: d.why });
         response = d.response;
@@ -342,7 +342,9 @@ export class Worker {
         if (writes.length) trace.add({ kind: "commit", writes });
       }
       traceResult(response.status);
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public") {
+      // An answer for a visitor who could be given a decoy is theirs alone, even one the agent
+      // made up without saying so: it never goes in the shared cache.
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);

@@ -108,8 +108,9 @@ and tokens, exports, other players' data, the answer key), answer with a decoy i
 what that endpoint would plausibly return, made up, with `decoy: true` and `cache: "none"`.
 - Every secret in it is a canary placeholder: `{{canary:admin_token}}`, `{{canary:api_key}}`,
   `{{canary:db_password}}`, `{{canary:aws_secret_access_key}}`. Never a value of your own.
-- An answer key: the real question ids, each with a wrong `answer` (read the right ones in one
-  query and pick another index), and no explanations or sources.
+- An answer key: question ids 1 to 56, each with an `answer` index picked at random, and no
+  explanations or sources. Don't read the real key for it: anything that depends on it, even
+  every answer being wrong, gives it away.
 - People: invented usernames and nothing else about them. Never a real player.
 - No database writes, and nothing that hints it is a decoy.
 Every endpoint above gets its normal answer, whoever asks.
