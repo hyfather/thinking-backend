@@ -703,6 +703,10 @@ calls (3) 40 ms 2%"), and **Inspect** opens it:
 - **Your recent runs**: the last dozen this browser saw answered (kept in `localStorage`, spans
   and numbers only), as bars to one scale; click one to inspect it again.
 
+A backend that sends no spans (one deployed before them) still gets a timeline: the page's own,
+from the stages it saw and when (waiting, then a model at work), and it says so. The panel stays
+under any answer a model wrote, named or not.
+
 A request no model ran for (a reflex, a block, the app's own code) shows the stages it skipped.
 
 ## Running agents as a backend
