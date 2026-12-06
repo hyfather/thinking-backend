@@ -109,6 +109,7 @@ export const config = {
   banMaxHours: num("IA_BAN_MAX_HOURS", 168),
   banNever: str("IA_BAN_NEVER", "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean), // your own addresses
   traffic: bool("IA_TRAFFIC", true), // page-view log in traffic.duckdb (src/traffic.ts)
+  arena: bool("IA_ARENA", true), // runs, fight cards and the board for agents sent against the site (src/arena.ts)
   trafficRetainDays: num("IA_TRAFFIC_RETAIN_DAYS", 30),
   maxBudgetUsdPerJob: num("IA_MAX_BUDGET_USD_PER_JOB", 0.5),
   claudeExecutable: env.IA_CLAUDE_EXECUTABLE || undefined,

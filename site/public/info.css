@@ -43,6 +43,14 @@ ol, ul { list-style: none; }
 .navlinks a { color: var(--text-secondary); text-decoration: none; padding: 4px 0; border-bottom: 1px solid transparent; }
 .navlinks a:hover, .navlinks a[aria-current] { color: var(--text-primary); }
 .navlinks a[aria-current] { border-bottom-color: var(--text-primary); }
+/* five links (/info, /challenge, /copy, /arena): narrower, the brand stands in for the quiz; on a
+   phone the challenges this page isn't go, and each page's own buttons lead to them */
+@media (max-width: 800px) { .navlinks a[href="/"] { display: none; } }
+@media (max-width: 560px) {
+  .navlinks { gap: 14px; font-size: 13.5px; }
+  .navlinks a[href="/copy"]:not([aria-current]), .navlinks a[href="/challenge"]:not([aria-current]) { display: none; }
+}
+@media (max-width: 440px) { .navlinks a[href="/arena"]:not([aria-current]) { display: none; } }
 
 /* type roles */
 .kicker, .label, .tabs button, .fl b, .stats dt, .facts dt, .pipe .k, .routes th, .tlist h3, .cap { font-family: var(--mono); font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; font-weight: 500; }
@@ -336,6 +344,7 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 /* trap streets: copiers, and the copies they made */
 .traps { padding: 36px 0 8px; border-top: 1px solid var(--border); }
 .traps .decoy-lede a { color: var(--accent); text-underline-offset: 3px; }
+.arena-panel .ops a { color: var(--text-primary); text-underline-offset: 3px; }
 .trip-tag { color: var(--critical); }
 
 /* the support desk: tickets by how the agent filed them, appeals and what came of them */

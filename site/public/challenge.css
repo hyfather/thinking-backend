@@ -58,10 +58,3 @@
   .rung.here { border-top: 3px solid var(--lvl); }
   .challenge .navlinks { gap: 14px; font-size: 13.5px; }
 }
-@media (max-width: 420px) {
-  .challenge .navlinks a:first-child { display: none; } /* the brand goes to the quiz too */
-}
-/* four links: on a phone the one this page isn't goes, and the buttons below lead there */
-@media (max-width: 560px) {
-  .challenge .navlinks a[href="/copy"]:not([aria-current]), .challenge .navlinks a[href="/challenge"]:not([aria-current]) { display: none; }
-}

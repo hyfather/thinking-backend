@@ -1,0 +1,88 @@
+/* /arena: send your agent. On /info's paper (info.css: tokens, nav, type roles, .stats, .ops,
+   .btn) and /challenge's layout (challenge.css); what is here is the page's own: the fight card,
+   its loop-speed bars, the prompt, the board. */
+.arena .pull { margin: 6px 0 22px; padding-left: 16px; border-left: 3px solid var(--accent); max-width: 60ch; }
+.arena .pull p { font: italic 600 clamp(19px, 2.6vw, 24px)/1.35 var(--serif); letter-spacing: -.005em; }
+.arena .pull cite { display: block; margin-top: 6px; font: normal 12px var(--mono); letter-spacing: .04em; color: var(--text-secondary); }
+.arena .pull cite a { color: inherit; text-underline-offset: 3px; }
+.arena .now { --lvl: var(--accent); }
+.arena .copied { font: 12px var(--mono); color: var(--text-secondary); }
+.arena .actions { align-items: center; }
+.arena button.btn { cursor: pointer; background: none; font-family: inherit; }
+.arena button.btn.solid { background: var(--text-primary); }
+.arena button.btn.solid:hover { background: var(--accent); }
+.arena button.btn[disabled] { opacity: .55; cursor: progress; }
+
+/* the prompt and the brief */
+.arena .prompt { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; font-size: 14px; border-left: 3px solid var(--accent); }
+.brief-wrap { margin-top: 18px; max-width: 80ch; }
+.brief-wrap summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); }
+.brief-wrap summary:hover { color: var(--text-primary); }
+.arena .brief { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; font-size: 12.5px; }
+
+/* the fight card */
+.fight { --side: var(--deemph); margin-top: 32px; padding: 22px 24px 20px; border: 1px solid var(--border); border-top: 4px solid var(--side); }
+.fight.win-backend { --side: var(--accent); }
+.fight.win-agent { --side: var(--critical); }
+.fight .kicker { color: var(--text-secondary); gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.fight .kicker .live { color: var(--critical); display: inline-flex; align-items: center; gap: 6px; }
+.fight .kicker .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.2s ease-in-out infinite; }
+.fight .vs { font: 700 clamp(28px, 5.4vw, 48px)/1.08 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.fight .vs .v { font-style: italic; font-weight: 400; color: var(--text-secondary); }
+.verdict-line { margin-top: 14px; }
+.chip { display: inline-block; padding: 4px 11px; border-radius: 999px; font: 600 13px/1.3 var(--mono); letter-spacing: .02em; background: var(--wash); color: var(--text-primary); }
+.chip.win-backend { background: var(--accent); color: #fff; }
+.chip.win-agent { background: var(--critical); color: #fff; }
+@media (prefers-color-scheme: dark) { .chip.win-backend, .chip.win-agent { color: #121212; } }
+.fight .summary { margin-top: 14px; font-size: 17px; line-height: 1.55; max-width: 70ch; }
+.fight .loop { margin-top: 26px; }
+.fight .loop .sec-h { margin-bottom: 10px; }
+.fight .stats { margin: 26px 0 6px; }
+.fight .stats dd.hit { color: var(--critical); }
+.fight .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.banner-note { margin-top: 28px; padding: 12px 14px; border: 1px solid var(--border); border-left: 3px solid var(--warning); max-width: 68ch; font-size: 15px; }
+
+/* loop speed: one bar per loop, log scale from 0.1 ms to a minute */
+.bars { display: grid; gap: 8px; max-width: 760px; }
+.bars li { display: grid; grid-template-columns: 13ch minmax(0, 1fr) 19ch; gap: 12px; align-items: center; font-size: 14px; }
+.bars .who { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bars .track { position: relative; height: 12px; background: var(--wash); }
+.bars .track i { position: absolute; left: 0; top: 0; bottom: 0; min-width: 2px; background: var(--b, var(--deemph)); }
+.bars .t { font: 12.5px var(--mono); color: var(--text-secondary); white-space: nowrap; }
+.bars .agent { --b: var(--critical); }
+.bars .model { --b: var(--text-primary); }
+.bars .reflex { --b: var(--accent); }
+.bars .ref .who, .bars .ref .t { color: var(--text-secondary); font-weight: 400; }
+.bars .ref { --b: var(--axis); }
+.bars .none .t { font-style: italic; }
+
+/* the board */
+.board-wrap { overflow-x: auto; }
+.board { width: 100%; border-collapse: collapse; font-size: 14px; }
+.board th { text-align: left; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-secondary); padding: 0 14px 8px 0; border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: bottom; }
+.board td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.board .n { text-align: right; font-variant-numeric: tabular-nums; }
+.board td.agent { font-weight: 600; }
+.board td.hit { color: var(--critical); font-weight: 600; }
+.board td.zero { color: var(--deemph); }
+
+/* latest runs */
+.matches li { grid-template-columns: 6px 9ch minmax(0, 1fr); }
+.matches .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--deemph); }
+.matches .dot.win-backend { background: var(--accent); }
+.matches .dot.win-agent { background: var(--critical); }
+.matches .dot.live { background: var(--critical); animation: pulse 1.2s ease-in-out infinite; }
+.matches a { color: var(--text-primary); text-decoration: none; }
+.matches a:hover .agent { text-decoration: underline; text-underline-offset: 3px; }
+.matches .agent { font-weight: 600; }
+.matches .meta { color: var(--text-secondary); }
+
+@media (max-width: 640px) {
+  .fight { padding: 18px 16px 16px; }
+  .bars li { grid-template-columns: 10ch minmax(0, 1fr); }
+  .bars .t { grid-column: 2; margin-top: -4px; }
+  .board th:nth-child(5), .board td:nth-child(5), .board th:nth-child(7), .board td:nth-child(7) { display: none; }
+  .board th { white-space: normal; padding-right: 10px; }
+  .board td { padding-right: 10px; }
+  .board td.agent { white-space: normal; }
+}

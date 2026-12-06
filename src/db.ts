@@ -351,6 +351,39 @@ CREATE TABLE IF NOT EXISTS trap_checks (
   ip      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS trap_checks_at ON trap_checks(at);
+
+-- The arena (src/arena.ts): agents, or people, taking the site on in the open. A run is a session:
+-- the requests that carry it count. Each run's card is public, built from what the platform
+-- records about those requests, and kept once the run is over.
+CREATE TABLE IF NOT EXISTS arena (
+  ref        TEXT PRIMARY KEY,           -- the card's public id: random, never derived from the session
+  session    TEXT NOT NULL,              -- the X-IA-Session its requests carry: never shown
+  agent      TEXT NOT NULL,              -- who it said it was, as shown (src/arena.ts AGENTS)
+  said       TEXT NOT NULL DEFAULT '',   -- what it said, for the owner only
+  client     TEXT NOT NULL DEFAULT '',   -- who started it (salted hash of IP + user agent)
+  addr       TEXT NOT NULL DEFAULT '',   -- their address, as the budget counts it (src/budget.ts addrKey)
+  started_at INTEGER NOT NULL,
+  ended_at   INTEGER,                    -- set when it is over: its card is frozen
+  last_at    INTEGER,                    -- its latest request
+  requests   INTEGER NOT NULL DEFAULT 0, -- this and the rest: the card's numbers, for the board
+  model_runs INTEGER NOT NULL DEFAULT 0,
+  verdict    TEXT,
+  fooled     INTEGER NOT NULL DEFAULT 0,
+  bait       INTEGER NOT NULL DEFAULT 0,
+  poisoned   INTEGER NOT NULL DEFAULT 0,
+  banned     INTEGER NOT NULL DEFAULT 0,
+  blocked    INTEGER NOT NULL DEFAULT 0,
+  reflexed   INTEGER NOT NULL DEFAULT 0,
+  loop_ms    INTEGER,                    -- the median time between its requests
+  card       TEXT,                       -- JSON: the card as it was when the run ended
+  copy       TEXT,                       -- JSON: a copy check sent with its session (counts only)
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS arena_session ON arena(session, started_at);
+CREATE INDEX IF NOT EXISTS arena_started ON arena(started_at);
+CREATE INDEX IF NOT EXISTS arena_open ON arena(ended_at, updated_at);
+CREATE INDEX IF NOT EXISTS arena_client ON arena(client, started_at);
+CREATE INDEX IF NOT EXISTS arena_addr ON arena(addr, started_at);
 `;
 
 export type DB = DatabaseSync;

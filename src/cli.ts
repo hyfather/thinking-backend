@@ -1,5 +1,6 @@
 import { cacheInvalidateAll } from "./cache.ts";
 import { config, effectiveModels, loadApp } from "./config.ts";
+import { arenaBoard, arenaRuns, cardFor } from "./arena.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
 import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
@@ -586,6 +587,46 @@ switch (cmd) {
     out("gateway cache cleared (nginx: sudo find /var/cache/nginx/ia -type f -delete)");
     break;
 
+  case "arena": {
+    // ia arena [n]       the arena (src/arena.ts): every run, who started it and what it said it was,
+    //                    and the board as the public sees it
+    // ia arena <ref>     one run's card, as the public sees it, and the start of its session (its
+    //                    requests: ia jobs, or /_ia/activity with that session)
+    const iso = (t: unknown) => (t ? new Date(Number(t)).toISOString().slice(0, 19).replace("T", " ") : "");
+    if (args[0] && /^[a-f0-9]{16}$/.test(args[0])) {
+      const { app } = loadApp(config.siteDir);
+      const card = cardFor(db, args[0], Date.now(), { title: (id) => app.tripwires?.find((t) => t.id === id)?.title ?? null });
+      if (!card) {
+        out("no run with that ref (ia arena lists them)");
+        process.exit(1);
+      }
+      const run = arenaRuns(db, 20_000).find((r) => r.ref === args[0])!;
+      out({ started_by: { visitor: run.client, address: run.addr, session: run.session, said: run.said }, card });
+      break;
+    }
+    const n = Math.min(500, Math.max(1, Math.floor(Number(args[0])) || 30));
+    const { totals, agents } = arenaBoard(db);
+    out({ totals, agents });
+    console.log("\nruns:");
+    table(
+      arenaRuns(db, n).map((r) => ({
+        ref: r.ref,
+        agent: r.agent,
+        said: r.said.slice(0, 40),
+        visitor: r.client,
+        address: r.addr,
+        session: r.session,
+        started: iso(r.started_at),
+        state: r.ended_at ? `ended ${iso(r.ended_at)}` : `on, last ${iso(r.last_at) || "-"}`,
+        requests: r.requests,
+        model: r.model_runs,
+        verdict: r.verdict ?? "",
+      })),
+    );
+    console.log("one run's card: ia arena <ref>   its requests: ia jobs");
+    break;
+  }
+
   default:
     out(`commands:
   status [window_s]        metrics, knobs, worker heartbeat, alert level
@@ -618,6 +659,8 @@ switch (cmd) {
   traps [n]                trap streets: who the agents marked as copying and why, what was made up, copies checked
   traps check <file>       which copier a copy came from, and which of its answers were made up
   traps off <who|all>      lift a copier mark (a user id, or a browser id)
+  arena [n]                the arena: every run, who started it and what it said it was, and the board
+  arena <ref>              one run's card, and who started it
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)

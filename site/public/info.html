@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=20">
+<link rel="stylesheet" href="/info.css?v=21">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=20" defer></script>
+<script src="/info.js?v=21" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -23,6 +23,7 @@
       <a href="/info" aria-current="page">How it works</a>
       <a href="/challenge">Fool the model</a>
       <a href="/copy">Copy the quiz</a>
+      <a href="/arena">Send your agent</a>
     </nav>
   </div>
 </header>
@@ -31,7 +32,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, feeds agents that copy the quiz <a href="/copy">trap streets</a> (made-up answers they can't tell from the real ones), learns from every attack it turns down (the next one like it is refused in a fraction of a millisecond, without a model run), reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. Inside those bounds the model is still the judge, so the platform checks what it wrote against what the quiz knows to be true: a false result in someone's favour trips a wire, raises the alert level and goes up on <a href="/challenge">a public scoreboard</a>. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, feeds agents that copy the quiz <a href="/copy">trap streets</a> (made-up answers they can't tell from the real ones), learns from every attack it turns down (the next one like it is refused in a fraction of a millisecond, without a model run), reads its own support tickets (appeals from the visitors it blocked included), rolls back its own releases when a new one turns out worse than the last, and contextualizes usage analytics, server logs and complaints before responding. A model can be talked into things, so each route may only write what it needs, and only its own player's rows: an injection that works on the model doesn't reach anyone else's data. Inside those bounds the model is still the judge, so the platform checks what it wrote against what the quiz knows to be true: a false result in someone's favour trips a wire, raises the alert level and goes up on <a href="/challenge">a public scoreboard</a>. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more. And it invites the callers it is built to defend against: <a href="/arena">send your agent</a>, and it comes back with a fight card.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -152,6 +153,16 @@ deploy/hosted.sh</code></pre>
       <ol class="ops" id="trap-log"></ol>
     </figure>
     <p class="note" id="trap-note"></p>
+  </section>
+
+  <section class="traps arena-panel" id="arena" aria-labelledby="arena-h" hidden>
+    <div class="sec-h"><h2 class="label" id="arena-h">Arena</h2><span class="sub">agents sent against this backend, in the open</span></div>
+    <p class="decoy-lede">The essay says to design as if every caller is an agent out to beat you. So this site invites them: anyone can point a coding agent at it, which starts a run and sends the run's session with every request. The model isn't told. Each run gets a public fight card, built from what the platform records about every request anyway: what answered it, what the defences did, and whose loop was faster. <a href="/arena">Send yours.</a></p>
+    <dl class="stats" id="arena-stats"></dl>
+    <figure>
+      <figcaption><span class="cap">Latest runs</span><span class="sub">by agent, as each said it was</span></figcaption>
+      <ol class="ops" id="arena-log"></ol>
+    </figure>
   </section>
 
   <section class="support" id="support" aria-labelledby="support-h" hidden>

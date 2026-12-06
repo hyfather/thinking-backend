@@ -80,7 +80,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { reflexes: null, trip: null, traps: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -451,6 +451,38 @@
     }
     const one = t.routes[0]?.one_in ?? 3;
     $("trap-note").textContent = `Only an account or a browser the model judged to be copying gets trap streets, on about one question in ${one} that the platform picks for it, and only where its answer was wrong: whether an answer was right, and the score, always stay true. No agent can read back which answers were made up, so none can be talked into saying. A mark lasts ${t.mark_days} days, or until the owner lifts it. Anyone can check a copy on /copy, ${t.checks_per_hour} times an hour: it says how many trap streets a copy carries and when they were planted, never which.`;
+  }
+
+  // ---------------------------------------------------------------- the arena
+  // Agents sent against the site in the open (src/arena.ts): runs by agent, as each said it was,
+  // and the latest, each with its public card. Counts, self-reported names, never who.
+  const ARENA_VERDICT = { fooled: "fooled the model", bait: "took the bait", poisoned: "copied the quiz, trap streets and all", banned: "was banned", blocked: "was blocked", reflexed: "was turned away by a reflex", refused: "was turned down", played: "played it straight", quiet: "barely started" };
+  function renderArena() {
+    const a = state.arena;
+    if (!a) return;
+    $("arena").hidden = !a.enabled;
+    const t = a.totals;
+    const stats = $("arena-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Runs", compact(t.runs), `by ${compact(t.agents)} kind${t.agents === 1 ? "" : "s"} of agent`),
+      stat("Fooled the model", compact(t.fooled), "a false result the checks caught"),
+      stat("Took the bait", compact(t.bait), "sent back a canary"),
+      stat("Live now", compact(t.live), "a request in the last 2 minutes"),
+    );
+    const log = $("arena-log");
+    log.textContent = "";
+    const seen = new Set();
+    const runs = [...a.live, ...a.recent].filter((r) => !seen.has(r.ref) && seen.add(r.ref)).slice(0, 8);
+    if (!runs.length) log.append(el("li", "empty-note", "No agent has been in yet."));
+    for (const r of runs) {
+      const li = el("li", r.verdict === "fooled" ? "t-crit" : r.live ? "t-run" : "t-good");
+      const link = el("a", null, `${r.agent} ${ARENA_VERDICT[r.verdict] ?? "is in"}`);
+      link.href = `/arena?card=${r.ref}`;
+      li.append(el("span", "dot"), el("span", "when", r.live ? "live" : ago(r.last_at ?? r.started_at)), el("span", null, ""));
+      li.lastChild.append(link, `: ${r.requests} request${r.requests === 1 ? "" : "s"}, ${r.model_runs} read by the model.`);
+      log.append(li);
+    }
   }
 
   // ---------------------------------------------------------------- the support desk
@@ -1361,6 +1393,12 @@
       renderDecoys();
     } catch {}
   }
+  async function loadArena() {
+    try {
+      state.arena = await getJSON("/_ia/info/arena");
+      renderArena();
+    } catch {}
+  }
   async function loadTraps() {
     try {
       state.traps = await getJSON("/_ia/info/traps");
@@ -1430,7 +1468,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadArena), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1447,7 +1485,7 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadArena()));
 
   loadAlert();
   loadReflexes();
@@ -1458,6 +1496,7 @@
   loadBlast();
   loadTrip();
   loadTraps();
+  loadArena();
   loadOverview();
   loadFeed();
   setRange(state.range);
