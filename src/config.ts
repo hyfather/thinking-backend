@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { LEVELS } from "./threat.ts";
 
 // Every setting comes from the environment (systemd loads /etc/intelligent-app/env).
 // The app's own behaviour (instructions, routes, egress allowlist) lives in site/.
@@ -150,6 +151,18 @@ export interface AppConfig {
   // "table.column" the agent can write but never read back (password hashes). Its
   // queries see NULL there; the app's own frontend-server code sees the real value.
   hidden_columns?: string[];
+  // From site/models.json: what changes when the site is on alert (src/threat.ts).
+  levels?: Partial<Record<"elevated" | "attack", LevelBlock>>;
+}
+
+// One alert level's settings. Model fields replace the calm ones for every request while
+// the site (or one visitor) is at that level; ops_every_s is how often the ops agent checks.
+export interface LevelBlock {
+  model?: string;
+  effort?: RouteConfig["effort"];
+  advisor_model?: string | null;
+  fallback_model?: string | null;
+  ops_every_s?: number;
 }
 
 export function loadApp(siteDir = config.siteDir): { app: AppConfig; instructions: string } {
@@ -226,7 +239,9 @@ export function validateApp(app: AppConfig): string[] {
 //   }
 //
 // default: every request (unless its route overrides it). ops: the scheduled
-// operations agent. routes: per-route overrides on top of default.
+// operations agent. routes: per-route overrides on top of default. levels: what
+// replaces those settings while the site is on alert (src/threat.ts), e.g.
+//     "levels": { "elevated": { "model": "...", "ops_every_s": 120 }, "attack": { ... } }
 // advisor_model turns on Claude Code's server-side advisor tool with that model
 // (it must be at least as capable as the main model; null = off).
 // fallback_model is used when the main model is overloaded or unavailable.
@@ -259,15 +274,16 @@ export function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
 }
 
-function checkBlock(b: unknown, where: string, p: string[]): ModelBlock {
+function checkBlock(b: unknown, where: string, p: string[], extra: string[] = []): ModelBlock {
   if (b === undefined) return {};
   if (!b || typeof b !== "object" || Array.isArray(b)) {
     p.push(`${where}: must be an object`);
     return {};
   }
   const blk = b as Record<string, unknown>;
+  const known = ["model", "effort", "advisor_model", "fallback_model", ...extra];
   for (const k of Object.keys(blk)) {
-    if (!["model", "effort", "advisor_model", "fallback_model"].includes(k)) p.push(`${where}.${k}: unknown setting (model, effort, advisor_model, fallback_model)`);
+    if (!known.includes(k)) p.push(`${where}.${k}: unknown setting (${known.join(", ")})`);
   }
   const optModel = (k: string) => {
     const v = blk[k];
@@ -289,9 +305,25 @@ function applyModels(app: AppConfig, file: string): string[] {
     return [`not valid JSON: ${(e as Error).message}`];
   }
   if (!m || typeof m !== "object" || Array.isArray(m)) return ["must be a JSON object"];
-  for (const k of Object.keys(m)) if (!["default", "ops", "routes"].includes(k)) p.push(`${k}: unknown section (default, ops, routes)`);
+  for (const k of Object.keys(m)) if (!["default", "ops", "routes", "levels"].includes(k)) p.push(`${k}: unknown section (default, ops, routes, levels)`);
   const def = checkBlock(m.default, "default", p);
   const ops = checkBlock(m.ops, "ops", p);
+  const levels: NonNullable<AppConfig["levels"]> = {};
+  const lv = m.levels ?? {};
+  if (!lv || typeof lv !== "object" || Array.isArray(lv)) p.push("levels: must be an object with elevated and/or attack");
+  else
+    for (const [k, v] of Object.entries(lv as Record<string, unknown>)) {
+      const raised = LEVELS.slice(1) as string[];
+      if (!raised.includes(k)) {
+        p.push(`levels.${k}: no such level (${raised.join(", ")}; calm is the settings above)`);
+        continue;
+      }
+      const blk = checkBlock(v, `levels.${k}`, p, ["ops_every_s"]) as LevelBlock;
+      if (blk.ops_every_s !== undefined && !(Number.isInteger(blk.ops_every_s) && blk.ops_every_s >= 15 && blk.ops_every_s <= 3600)) {
+        p.push(`levels.${k}.ops_every_s: integer 15..3600 (seconds between ops checks at this level)`);
+      }
+      levels[k as "elevated" | "attack"] = blk;
+    }
   const routes = (m.routes ?? {}) as Record<string, unknown>;
   if (typeof routes !== "object" || Array.isArray(routes)) p.push("routes: must be an object keyed by app.json route match");
   const perRoute = new Map<string, ModelBlock>();
@@ -321,6 +353,7 @@ function applyModels(app: AppConfig, file: string): string[] {
     if (o.advisor_model !== undefined) r.advisor_model = o.advisor_model;
     if (o.fallback_model !== undefined) r.fallback_model = o.fallback_model;
   }
+  app.levels = levels;
   // Claude Code rejects a fallback equal to the main model.
   const same = (a?: string | null, b?: string | null) => !!a && a === b;
   if (same(app.fallback_model, app.model)) p.push("default.fallback_model: must differ from default.model");
@@ -330,7 +363,41 @@ function applyModels(app: AppConfig, file: string): string[] {
     const fb = r.fallback_model !== undefined ? r.fallback_model : app.fallback_model;
     if (perRoute.has(r.match) && same(fb, model)) p.push(`routes["${r.match}"]: fallback_model must differ from its model (${model})`);
   }
+  // Every profile a level produces: each route's, and the default (unrouted requests, warm spares).
+  for (const [name, l] of Object.entries(levels)) {
+    for (const r of [null, ...app.routes]) {
+      const lm = levelSettings(app, r, name as "elevated" | "attack");
+      if (same(lm.fallback_model, lm.model)) {
+        p.push(`levels.${name}: ${r ? `on route "${r.match}" ` : "by default "}its model and fallback_model would both be ${lm.model}; set levels.${name}.fallback_model${l.fallback_model === undefined ? " (null for none)" : ""}`);
+        break;
+      }
+    }
+  }
   return p;
+}
+
+// The model settings one route runs with at an alert level: the level's settings over the
+// route's, over the default. Calm is the route's own. A level never makes a route weaker: a
+// route that names its own model keeps it (and its advisor and fallback) at every level,
+// and effort only goes up.
+export function levelSettings(app: AppConfig, route: RouteConfig | null, level: "calm" | "elevated" | "attack") {
+  const pick = <T>(v: T | undefined, d: T) => (v === undefined ? d : v);
+  const base = {
+    model: route?.model ?? app.model,
+    effort: route?.effort ?? app.effort,
+    advisor_model: pick(route?.advisor_model, app.advisor_model ?? null) ?? null,
+    fallback_model: pick(route?.fallback_model, app.fallback_model ?? null) ?? null,
+  };
+  const l = level === "calm" ? undefined : app.levels?.[level];
+  if (!l) return base;
+  const effort = l.effort && EFFORTS.indexOf(l.effort) > EFFORTS.indexOf(base.effort) ? l.effort : base.effort;
+  if (route?.model !== undefined) return { ...base, effort };
+  return {
+    model: l.model ?? base.model,
+    effort,
+    advisor_model: pick(l.advisor_model, base.advisor_model) ?? null,
+    fallback_model: pick(l.fallback_model, base.fallback_model) ?? null,
+  };
 }
 
 // The models each kind of job runs with, after app.json and models.json (for `ia models`).
@@ -344,6 +411,13 @@ export function effectiveModels(app: AppConfig) {
   return {
     default: row(app.model, app.effort, app.advisor_model, app.fallback_model),
     ops: row(app.ops_model, app.ops_effort, app.ops_advisor_model, app.ops_fallback_model),
+    // What every request runs with at each alert level (routes can differ at calm).
+    levels: Object.fromEntries(
+      LEVELS.map((l) => {
+        const m = levelSettings(app, null, l);
+        return [l, { ...row(m.model, m.effort, m.advisor_model, m.fallback_model), ...(l !== "calm" && app.levels?.[l]?.ops_every_s ? { ops_every_s: app.levels[l]!.ops_every_s } : {}) }];
+      }),
+    ) as Record<(typeof LEVELS)[number], ReturnType<typeof row> & { ops_every_s?: number }>,
     routes: Object.fromEntries(
       app.routes.map((r) => [
         r.match,

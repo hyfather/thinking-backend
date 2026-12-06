@@ -3,7 +3,8 @@
 // Data: /_ia/info/agent (exact agent latency from the job records), /_ia/info/series
 // (per-second or per-minute points: requests by tier, the agent pool, spend, the
 // machine's CPU and memory), /_ia/info/stream (the same points live), /_ia/info/feed
-// (recent agent runs) and /_ia/info/overview (models, safeguards, ops log, visitors).
+// (recent agent runs), /_ia/info/overview (models, safeguards, ops log, visitors) and
+// /_ia/info/alert (the alert level: where it is, why, what each level runs).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -67,7 +68,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -76,6 +77,95 @@
     f.append(el("dt", null, k), dd);
     return f;
   };
+
+  // ---------------------------------------------------------------- the alert level
+  // How much model every request gets right now (src/threat.ts): calm, elevated or under
+  // attack, why, what each level runs, and the signals that move it. Counts only.
+  const LEVEL_NAME = { calm: "Calm", elevated: "Elevated", attack: "Under attack" };
+  const LEVEL_TONE = { calm: "good", elevated: "warn", attack: "crit" };
+  const SIGNAL_NAME = {
+    probes: "Scanner probes",
+    probers: "Addresses probing",
+    api_404: "Guessed API paths",
+    rate_limited: "Refused for rate",
+    login_failures: "Password guesses",
+    restricted: "Blocked by the agent",
+    banned: "Addresses banned",
+  };
+  const shortModel = (m) => (m ? m.replace(/^claude-/, "") : "none");
+  const cadence = (s) => (!s ? "no ops agent" : s % 60 ? `ops check every ${s} s` : s === 60 ? "ops check every minute" : `ops check every ${s / 60} min`);
+  const dur = (ms) => (ms < 60_000 ? "under a minute" : ms < 3600_000 ? `${Math.round(ms / 60_000)} min` : ms < 172_800_000 ? `${Math.round(ms / 3600_000)} h` : `${Math.round(ms / 86_400_000)} days`);
+  const hhmm = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const runsOn = (l) => `${shortModel(l.model)} at ${l.effort} effort` + (l.advisor_model ? `, with ${shortModel(l.advisor_model)} as advisor` : "");
+
+  function renderAlert() {
+    const a = state.alert;
+    if (!a) return;
+    const box = $("alert");
+    box.hidden = false;
+    box.className = "alert lv-" + a.level;
+    $("alert-name").textContent = LEVEL_NAME[a.level] ?? a.level;
+    const age = a.now - a.since;
+    $("alert-sub").textContent = a.level === "calm" ? (age > 60_000 ? `calm for ${dur(age)}` : "") : `since ${hhmm(a.since)}, ${dur(age)}`;
+
+    const cur = a.ladder.find((l) => l.level === a.level) ?? a.ladder[0];
+    const why = $("alert-why");
+    why.textContent = "";
+    const b = (t) => el("b", null, t);
+    if (a.source === "operator") why.append("The site's operator is holding it here. ");
+    else if (a.source === "ops") why.append("The ops agent raised it. ");
+    else if (a.level === "calm") why.append("Nothing in the last 5 minutes looks like an attack. ");
+    else why.append(...a.why.flatMap((w, i) => [i ? ", " : "", b(w)]), a.signals_now === "calm" ? " in the last few minutes. " : " in the last 5 minutes. ");
+    if (!a.enabled) why.append(`Alert levels are switched off in site/models.json, so every request stays on ${runsOn(a.ladder[0])}.`);
+    else {
+      why.append(a.level === "calm" ? "Every request is judged by " : "Every request is now judged by ", b(runsOn(cur)), cur.ops_every_s ? `, and the ops agent checks in every ${cadence(cur.ops_every_s).replace(/^ops check every /, "")}.` : ".");
+      if (a.held_until) why.append(` Held until ${hhmm(a.held_until)}.`);
+      else if (a.steps_down_at) why.append(` Quiet now: down a step at ${hhmm(a.steps_down_at)} if it stays that way.`);
+    }
+
+    const ladder = $("ladder");
+    ladder.textContent = "";
+    for (const l of a.ladder) {
+      const li = el("li", "lv-" + l.level + (l.level === a.level ? " on" : ""));
+      if (l.level === a.level) li.setAttribute("aria-current", "true");
+      li.append(el("div", "lname", LEVEL_NAME[l.level]), el("div", "lmodel", shortModel(l.model)), el("div", "lmeta", `${l.effort} effort${l.advisor_model ? " · " + shortModel(l.advisor_model) + " advisor" : ""}`), el("div", "lmeta", cadence(l.ops_every_s)));
+      ladder.append(li);
+    }
+
+    const t = $("alert-signals");
+    t.textContent = "";
+    const head = el("tr");
+    for (const [h, cls] of [["Signal", ""], ["Now", "num"], ["", "meter"], ["Elevated", "num"], ["Attack", "num"]]) head.append(el("th", cls, h));
+    const thead = el("thead");
+    thead.append(head);
+    const tbody = el("tbody");
+    for (const th of a.thresholds) {
+      const n = a.signals[th.key] ?? 0;
+      const hot = n >= th.attack ? "attack" : n >= th.elevated ? "elevated" : "";
+      const tr = el("tr", hot ? "hot hot-" + hot : "");
+      const meter = el("td", "meter");
+      const bar = el("i");
+      bar.style.width = n ? `max(3px, ${Math.min(100, (n / th.attack) * 100)}%)` : "0";
+      meter.append(bar);
+      tr.title = `${SIGNAL_NAME[th.key] ?? th.key}: ${n} in the last 5 minutes. Elevated at ${th.elevated}, under attack at ${th.attack}.`;
+      tr.append(el("td", null, SIGNAL_NAME[th.key] ?? th.key), el("td", "num", compact(n)), meter, el("td", "num", compact(th.elevated)), el("td", "num", compact(th.attack)));
+      tbody.append(tr);
+    }
+    t.append(thead, tbody);
+
+    const runs = Object.entries(a.runs_1h ?? {}).filter(([, n]) => n);
+    $("alert-runs").textContent = runs.length ? "runs in the last hour: " + ["calm", "elevated", "attack"].filter((l) => a.runs_1h[l]).map((l) => `${compact(a.runs_1h[l])} ${LEVEL_NAME[l].toLowerCase()}`).join(" · ") : "";
+    const log = $("alert-log");
+    log.textContent = "";
+    if (!a.changes.length) log.append(el("li", "empty-note", "No changes on record."));
+    for (const c of a.changes.slice(0, 6)) {
+      const li = el("li", "t-" + (LEVEL_TONE[c.to] ?? "idle"));
+      const who = c.source === "operator" ? "held by the operator" : c.source === "ops" ? "raised by the ops agent" : c.why.join(", ");
+      li.append(el("span", "dot"), el("span", "when", ago(c.at)), el("span", null, `${LEVEL_NAME[c.from] ?? c.from} → ${LEVEL_NAME[c.to] ?? c.to}${who ? ": " + who : ""}`));
+      li.title = new Date(c.at).toLocaleString();
+      log.append(li);
+    }
+  }
 
   // ---------------------------------------------------------------- the agent's latency
   function renderAgent() {
@@ -488,6 +578,7 @@
     const add = (k, v) => v != null && v !== "" && facts.append(el("dt", null, k), el("dd", null, String(v)));
     const live = it.state === "queued" || it.state === "running";
     add("Model", it.models && Object.keys(it.models).length ? Object.entries(it.models).map(([m, c]) => m.replace(/^claude-/, "") + (c ? " " + usd(c) : "")).join(" + ") : it.model?.replace(/^claude-/, ""));
+    add("Alert level", it.level ? LEVEL_NAME[it.level] ?? it.level : null);
     add("Start", it.warm == null ? null : it.warm ? "warm" : "cold");
     add("Queued", secs(it.queue_ms));
     add("Ran", it.run_ms != null ? secs(it.run_ms) + (it.state === "running" ? " so far" : "") : null);
@@ -549,7 +640,13 @@
       const line = el("td", "c-strip");
       if (it.spans?.length) line.append(strip(it.spans, spanTotal(it) / longest));
       const total = it.run_ms != null ? it.queue_ms + it.run_ms : null;
-      tr.append(first, time, el("td", "c-what", label(it.route)), el("td", "c-num", text), el("td", "c-num", total != null ? secs(total) : "–"), el("td", "c-num", it.turns ?? "–"), el("td", "c-num", it.cost_usd ? usd(it.cost_usd) : "–"), line, el("td", "c-open"));
+      const what = el("td", "c-what", label(it.route));
+      if (it.level && it.level !== "calm") {
+        const tag = el("span", "lvl-tag lv-" + it.level, it.level === "attack" ? "attack" : "elevated");
+        tag.title = `Ran at alert level ${LEVEL_NAME[it.level] ?? it.level}: on the model for that level`;
+        what.append(tag);
+      }
+      tr.append(first, time, what, el("td", "c-num", text), el("td", "c-num", total != null ? secs(total) : "–"), el("td", "c-num", it.turns ?? "–"), el("td", "c-num", it.cost_usd ? usd(it.cost_usd) : "–"), line, el("td", "c-open"));
       tr.tabIndex = 0;
       tr.setAttribute("role", "button");
       const detail = el("tr", "run-detail-row");
@@ -649,6 +746,7 @@
       let tone, text;
       if (e.kind === "ops.check") [tone, text] = [d.healthy ? "good" : "warn", (d.summary ?? "") + (d.actions?.length ? " Actions: " + d.actions.join("; ") : "")];
       else if (e.kind === "knob.changed") [tone, text] = ["warn", `Changed ${d.name}: ${d.from} → ${d.to}. ${d.reason ?? ""}`];
+      else if (e.kind === "alert.level") [tone, text] = [LEVEL_TONE[d.to] ?? "idle", `Alert level ${LEVEL_NAME[d.from] ?? d.from} → ${LEVEL_NAME[d.to] ?? d.to}` + (d.source === "operator" ? ", held by the operator" : d.source === "ops" ? ", raised by the ops agent" : d.why?.length ? ": " + d.why.join(", ") : "")];
       else [tone, text] = ["idle", e.kind.replace(/[._]/g, " ")];
       const li = el("li", "t-" + tone);
       li.append(el("span", "dot"), el("span", "when", ago(e.at)), el("span", null, text));
@@ -708,6 +806,12 @@
       renderFeed();
     } catch {}
   }
+  async function loadAlert() {
+    try {
+      state.alert = await getJSON("/_ia/info/alert");
+      renderAlert();
+    } catch {}
+  }
   async function loadOverview() {
     try {
       state.overview = await getJSON("/_ia/info/overview");
@@ -747,7 +851,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -764,8 +868,9 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert()));
 
+  loadAlert();
   loadOverview();
   loadFeed();
   setRange(state.range);

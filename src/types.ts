@@ -55,6 +55,7 @@ export interface JobRow {
   trace: string | null;
   model_usage: string | null;
   sealed: string | null; // JSON SealedMap: values the agent may store but not read (src/auth.ts)
+  level: string | null; // alert level it runs at (src/threat.ts); null on jobs from before levels
 }
 
 export interface RunStats {

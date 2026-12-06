@@ -239,3 +239,40 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .working .dot, .ops .dot { flex: none; }
 .working .dot { align-self: center; }
 .foot a { color: var(--text-primary); text-underline-offset: 3px; margin-left: 6px; }
+
+/* alert level: where the site is now, what each level runs, what moves it */
+.alert { padding: 36px 0 8px; border-top: 1px solid var(--border); }
+.lv-calm { --lvl: var(--good); } .lv-elevated { --lvl: var(--warning); } .lv-attack { --lvl: var(--critical); }
+.alert-state { display: flex; align-items: center; gap: 14px; font: 700 clamp(32px, 6vw, 46px)/1.05 var(--serif); letter-spacing: -.02em; }
+.alert-state .adot { width: 14px; height: 14px; border-radius: 50%; background: var(--lvl); flex: none; }
+.alert.lv-elevated .adot { animation: pulse 1.6s ease-in-out infinite; }
+.alert.lv-attack .adot { animation: pulse .8s ease-in-out infinite; }
+.alert.lv-attack .alert-state { color: var(--critical); }
+.alert-why { margin-top: 12px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
+.alert-why b { font-weight: 600; }
+.ladder { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 26px; border-top: 1px solid var(--border); }
+.ladder li { padding: 12px 16px 2px 0; border-top: 3px solid transparent; margin-top: -2px; color: var(--text-secondary); }
+.ladder li + li { padding-left: 16px; }
+.ladder li.on { border-top-color: var(--lvl); color: var(--text-primary); }
+.ladder .lname { font: 500 11.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; display: flex; align-items: center; gap: 7px; }
+.ladder .lname::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--lvl); opacity: .45; }
+.ladder li.on .lname::before { opacity: 1; }
+.ladder .lmodel { font-size: 17px; font-weight: 600; margin-top: 6px; overflow-wrap: anywhere; }
+.ladder .lmeta { font-size: 13px; margin-top: 2px; }
+.alert-more { margin-top: 30px; }
+.routes.signals { margin-top: 6px; font-size: 13.5px; }
+.routes.signals th, .routes.signals td { padding: 6px 12px 6px 0; white-space: nowrap; }
+.routes.signals th:last-child, .routes.signals td:last-child { padding-right: 0; }
+.routes.signals tr.hot td:first-child { font-weight: 600; }
+.routes.signals .meter { width: 28%; }
+.routes.signals .meter i { display: block; height: 6px; border-radius: 0 3px 3px 0; background: var(--deemph); }
+.routes.signals tr.hot-elevated .meter i { background: var(--warning); }
+.routes.signals tr.hot-attack .meter i { background: var(--critical); }
+#alert-log li { grid-template-columns: 6px 9ch minmax(0, 1fr); }
+.ops li.empty-note { display: block; }
+@media (max-width: 560px) {
+  .ladder { grid-template-columns: 1fr; }
+  .ladder li + li { padding-left: 0; }
+  .routes.signals .meter { display: none; }
+}
+.lvl-tag { margin-left: 8px; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lvl); }

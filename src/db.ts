@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS events (
   data  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
+CREATE INDEX IF NOT EXISTS events_kind ON events(kind, id);
 
 -- Random id of this database, so edge-cache keys built from namespace epochs
 -- can never collide with entries cached from a previous (wiped) database.
@@ -212,6 +213,8 @@ function migrate(db: DB): void {
   addColumn(db, "jobs", "trace", "TEXT");
   addColumn(db, "jobs", "model_usage", "TEXT");
   addColumn(db, "jobs", "sealed", "TEXT");
+  // The alert level the job runs at (src/threat.ts): calm | elevated | attack.
+  addColumn(db, "jobs", "level", "TEXT");
   // Who made each request, for the Activity panel (own requests; everyone's for the owner).
   addColumn(db, "activity", "ip", "TEXT");
   addColumn(db, "activity", "ua", "TEXT");

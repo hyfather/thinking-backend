@@ -14,6 +14,7 @@ export class MockEngine implements Engine {
   readonly name = "mock";
   calls = 0;
   lastLimits: RunLimits | undefined;
+  lastProfile: Profile | undefined; // which model/effort the last run was given (tests)
   private script: MockScript;
   private delayMs: number;
 
@@ -25,6 +26,7 @@ export class MockEngine implements Engine {
   async run(profile: Profile, message: string, ctx: ToolContext, signal: AbortSignal, limits?: RunLimits): Promise<EngineResult> {
     this.calls++;
     this.lastLimits = limits;
+    this.lastProfile = profile;
     const call: MockCall = async (name, args) => {
       const def = profile.tools.find((t) => t.name === name);
       if (!def) throw new Error(`tool not available: ${name}`);

@@ -7,6 +7,7 @@ import { metrics } from "./metrics.ts";
 import { newId } from "./queue.ts";
 import { StoreError, type Txn } from "./store.ts";
 import type { Trace } from "./trace.ts";
+import { LEVELS, readAssessment, readHold, writeHold } from "./threat.ts";
 import { ALL_DIMENSIONS, PUBLIC_DIMENSIONS, type TrafficStore } from "./traffic.ts";
 import type { JobRow } from "./types.ts";
 
@@ -303,6 +304,33 @@ const banIpTool: ToolDef = {
   run: async (a, c) => banIp(c.db, c.cfg, a.ip, a.hours, a.reason, `ops:${c.job.id}`),
 };
 
+// The ops agent's hand on the alert level (src/threat.ts): it can hold the level up for at
+// most an hour, never below what the platform's own signals say, and only an operator can
+// hold it down. Ops only: it reads aggregates, never a visitor's request.
+const raiseAlert: ToolDef = {
+  name: "raise_alert",
+  description:
+    "Hold the site's alert level at least this high for a while. elevated and attack put every request on a stronger model and make you check in more often; the platform's own signals can still take the level higher, and it falls back to what they say when your hold ends. For an attack the signals miss (a slow or distributed scan, credential stuffing spread over many addresses), with the shortest time that will do. level calm ends your hold. The reason is kept in the ops log; keep addresses out of it.",
+  shape: {
+    level: z.enum(LEVELS),
+    minutes: z.number().int().min(1).max(60),
+    reason: z.string().min(10).max(300).describe("What you saw, in numbers, without addresses"),
+  },
+  run: async (a, c) => {
+    const before = readHold(c.db, "floor");
+    if (a.level === "calm") {
+      writeHold(c.db, "floor", null);
+      if (before) event(c.db, "info", "alert.floor", { level: null, reason: a.reason, by: `ops:${c.job.id}` });
+      return { ok: true, hold: null, note: "your hold ended; the level follows the signals (within 2 seconds)" };
+    }
+    const until = Date.now() + a.minutes * 60_000;
+    writeHold(c.db, "floor", { level: a.level, until, by: `ops:${c.job.id}`, reason: a.reason });
+    event(c.db, "warn", "alert.floor", { level: a.level, minutes: a.minutes, reason: a.reason, by: `ops:${c.job.id}` });
+    const now = readAssessment(c.db);
+    return { ok: true, hold: { level: a.level, until: new Date(until).toISOString() }, level_now: now.level, note: "takes effect within 2 seconds" };
+  },
+};
+
 const unbanIpTool: ToolDef = {
   name: "unban_ip",
   description: "Lift the ban on one IP address.",
@@ -319,7 +347,7 @@ const ipBansTool: ToolDef = {
 
 export function toolsFor(kind: "http" | "ops", cfg: Config, app: AppConfig): ToolDef[] {
   if (kind === "ops") {
-    return [metricsTool, recentErrors, setKnobTool, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
+    return [metricsTool, recentErrors, setKnobTool, raiseAlert, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
   }
   const t = [dbQuery, dbGet, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
   if (cfg.traffic) t.push(trafficPublic);

@@ -29,5 +29,19 @@
     // Judging an answer is one comparison: no advisor, so it is as quick as it can be.
     "POST /api/quiz/answer": { "advisor_model": null }
     // "POST /api/register": { "effort": "medium" }
+  },
+
+  // Alert levels (src/threat.ts). The platform watches its own traffic for an attack
+  // starting: scanner probes, guessed API paths, rate-limit refusals, failed logins,
+  // visitors the agents blocked. When it sees one it ratchets up: while the site is at a
+  // level, that level's settings replace the ones above for every request (a route that
+  // names its own model keeps it; effort only goes up), and the ops agent checks in every
+  // ops_every_s seconds instead of every 5 minutes. A visitor whose own traffic looks
+  // wrong is handled one level up. Each level steps back down after 5 quiet minutes. A
+  // raised level costs more per request: leave this section out to keep every request on
+  // the settings above.
+  "levels": {
+    "elevated": { "model": "claude-sonnet-5-5", "effort": "medium", "ops_every_s": 120 },
+    "attack":   { "model": "claude-opus-5-5", "effort": "medium", "advisor_model": null, "ops_every_s": 60 }
   }
 }

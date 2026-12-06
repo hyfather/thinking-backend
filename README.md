@@ -93,17 +93,19 @@ gateway is the same code.
  gateway :8080  (src/gateway.ts, one Node process)
    │  1. verify the session cookie, redact password fields
    │  2. the app's own code, site/bff.js: lookups, validation, login (read-only database)
-   │  3. response cache   4. compiled handlers   5. enqueue a job
+   │  3. response cache   4. compiled handlers   5. enqueue a job at its alert level
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
+   │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
  ia.sqlite  jobs queue · cache · activity log · bans · knobs
    ▲
  worker  (src/worker.ts, one Node process + N Claude Code processes)
-   │  claims jobs by priority, pre-started agents, per-job timeout / turn / USD limits,
-   │  one transaction per run, re-run on a write conflict
+   │  claims jobs by priority, runs each on its alert level's model, pre-started agents,
+   │  per-job timeout / turn / USD limits, one transaction per run, re-run on a write conflict
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
    │                   escalate · restrict_client · propose_handler · traffic_stats
-   └── ops agent (every 5 min)   metrics · recent_errors · set_knob · ban_ip · traffic_stats
+   └── ops agent (every 5 min, 1-2 min on alert)   metrics · recent_errors · set_knob
+                                                   raise_alert · ban_ip · traffic_stats
 
  app.sqlite      the app's tables: the only data the request agent can write
  obs.sqlite      request metrics: per second (2 h), per minute (30 d), per hour (400 d)
@@ -146,10 +148,16 @@ model loop runs decides how often the app can react. Around a quarter of a secon
 live. This one takes about 5 seconds, which is why so much of the platform code is about
 running the loop less often, or faster, or skipping it.
 
+The refresh rate isn't fixed either. When the traffic shows an attack starting, the site
+ratchets up: every request goes to a stronger model, the ops agent checks in every minute
+instead of every five, and a visitor who looks wrong gets more model than everyone else.
+When it has been quiet for a while it steps back down. See [Alert levels](#alert-levels).
+
 How much model to put at the core depends on what the app is worth. A quiz isn't worth
 much, so `site/models.json` runs requests on Haiku at low effort with Opus as an advisor,
-and gives Opus to the ops agent. If this app moved money I would take a slower loop for a
-more careful one. That is a per-route setting in the same file.
+and gives Opus to the ops agent. Under attack it moves to Sonnet, then Opus. If this app
+moved money I would take a slower loop for a more careful one all the time. Both are
+settings in the same file.
 
 ### What it doesn't do yet
 
@@ -159,9 +167,10 @@ expensive for a leaderboard read. `bff.js` gets read-only database access, and a
 the agent writes serves nothing until a person promotes it. I expect this layer to shrink
 as the loop gets faster.
 
-It doesn't switch to a stronger model when it is under attack, which the essay says it
-should. Models are set per route by hand, and the ops agent can only change concurrency and
-load shedding.
+It does switch to a stronger model under attack, but what flips the switch is counting,
+not judgement: fixed thresholds on scanner probes, password guesses and the like. The ops
+agent can raise the level when it sees what the counts miss; only time or an operator
+lowers a false alarm.
 
 It also doesn't lie to clients that are probing it. The essay floats feeding them
 misleading data. Here they get refused, restricted or banned.
@@ -177,6 +186,7 @@ misleading data. Here they get refused, restricted or banned.
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
+| `test/` | `npm test`: unit tests and an end-to-end test on a throwaway mock instance (alert levels, so far). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -220,7 +230,9 @@ operator command. It is safe to re-run.
 sudo ia status            # queue depth, latency, error rate, cost per hour, knobs
 sudo ia jobs 30           # recent jobs with model, turns, cost, duration, error
 sudo ia job <id>          # full request and response of one job
-sudo ia models            # model, effort, advisor and fallback per job kind
+sudo ia models            # model, effort, advisor and fallback per job kind and alert level
+sudo ia alert             # the alert level, why, and the counts behind it
+sudo ia alert attack 30   # hold it at calm, elevated or attack for 30 min; `ia alert auto` ends that
 sudo ia knob concurrency 12
 sudo ia db                # app database: tables, row counts, schema, migrations
 sudo ia sql "SELECT username, score FROM users ORDER BY score DESC LIMIT 10"
@@ -252,7 +264,8 @@ new migrations) without dropping work. Changes under `src/` need a restart.
 - `app.json`: routes (priority, how long to hold a request, warm `spares`), `hidden_columns`,
   and the `egress` allowlist for third-party APIs.
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
-  model, effort, advisor and fallback.
+  model, effort, advisor and fallback, and `levels`: what replaces them while the site is on
+  alert, and how often the ops agent checks in then.
 - `public/`: the frontend. It keeps no state of its own: accounts, answers and scores live in
   the database and are written by the agent.
 
@@ -337,6 +350,73 @@ the data directory; a root-owned systemd path unit runs `deploy/ia-nginx-bans`, 
 re-validates every line, writes `/etc/nginx/ia-bans.conf`, runs `nginx -t` and reloads, keeping
 the previous file if the check fails. Put your own address in `IA_BAN_NEVER`.
 
+## Alert levels
+
+The essay says the loop's refresh rate shouldn't be fixed: it idles at a cheap rate, and
+when the access logs show an attack starting it ratchets up, spending the extra budget on a
+stronger model as well as more runs. `src/threat.ts` does that.
+
+The gateway sees every request (nginx's access log on EC2, the requests themselves on Vercel
+and in development). Every 2 seconds it counts the last 5 minutes, by address, so a new user
+agent neither multiplies an attacker nor splits one:
+
+| Signal | Elevated at | Attack at |
+|---|---|---|
+| Scanner probes (`/.env`, `/wp-login.php`, `../`, `.php`) | 20 | 200 |
+| Addresses sending them | 3 | 8 |
+| Requests for API paths that don't exist, from addresses with 5 or more | 40 | 400 |
+| Requests refused for rate | 30 | 300 |
+| Password guesses: failed logins from addresses with 3 or more | 10 | 100 |
+| Visitors the request agent blocked | 1 | 3 |
+| Addresses banned | 1 | 2 |
+
+Two kinds of trouble at once (scanning, flooding, password guessing) is an attack, whatever
+each adds up to. The level goes up the moment a threshold is crossed and comes down one step
+per 5 quiet minutes, so an attacker who pauses for a minute comes back to the same level. A
+restart keeps it.
+
+What a level changes is in `site/models.json`:
+
+```jsonc
+"levels": {
+  "elevated": { "model": "claude-sonnet-5-5", "effort": "medium", "ops_every_s": 120 },
+  "attack":   { "model": "claude-opus-5-5", "effort": "medium", "advisor_model": null, "ops_every_s": 60 }
+}
+```
+
+- Every agent run at a level uses that level's model settings over its route's, except that
+  a level never makes a route weaker: a route that names its own model keeps it, and effort
+  only goes up. The warm processes follow the level.
+- The ops agent checks in every `ops_every_s` instead of every `IA_OPS_INTERVAL_S`, and once
+  straight away when the level goes up. It is told the level and why. With `raise_alert` it
+  can hold the level up for up to an hour when it sees an attack the counts miss, such as a
+  slow scan spread over many addresses.
+- A visitor whose own traffic looks wrong (scanner paths, 5 or more failed logins, rate-limit
+  hits, 15 or more missing pages, 3 or more refusals from the agent) is handled one level
+  above everyone else: closer attention to the clients that look wrong. Many browsers behind
+  one address is not on that list. That is an office or a mobile carrier as often as a bot,
+  and the agent can weigh it itself from `same_ip`.
+- The request agent gets the level and the reasons in `<access_context>`, and is told to give
+  borderline cases less benefit of the doubt while it is raised.
+
+The trigger is a reflex, not a judge. The counts decide how much model a request gets, never
+what it may do; that is still up to the model reading the request.
+
+`/info` shows the level, why, what each level runs, the counts against their thresholds and
+every change. The quiz shows it as a dot in the nav. `sudo ia alert` prints the same with the
+raw counts. `sudo ia alert attack 30` holds the level for 30 minutes, up or down, for every
+visitor alike (`ia alert calm 60` before a load test), and `sudo ia alert auto` lets the
+counts decide again.
+
+A raised level costs more per request, and anyone can raise it: a dozen wrong passwords will
+do. That is the trade the essay argues for, spending tokens to defend the product, and it is
+bounded by the rate limits, the queue and the per-job budget. Leave `levels` out of
+`models.json` to keep every request on the calm settings; the level is still worked out and
+shown.
+
+On Vercel, requests for paths outside `/api/` never reach the backend, so it only sees the
+scanner probes aimed at the API.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -399,6 +479,10 @@ so on a machine that also runs the services always override them as above. `IA_E
 replaces the model with a scripted stand-in (`src/engine/mock.ts`) that uses the same tools;
 without it `npm run dev` needs `ANTHROPIC_API_KEY`.
 
+`npm test` runs the tests in `test/` with Node's own runner: unit tests, and an end-to-end
+test on a throwaway mock instance (gateway and worker in the test process) that needs Node 24
+and skips itself on Node 22.
+
 `npm run attacktest` attacks it: see [Attack tests](#attack-tests).
 
 `npm run loadtest` drives visitor sessions (page loads, registration, login, answers, `/info`)
@@ -406,19 +490,18 @@ and refuses a target that is not local or not on the mock engine unless given `-
 
 Node 22.18 or newer runs the TypeScript directly, but run the app on Node 24 (what
 `deploy/setup.sh` and the Modal image install): hiding `hidden_columns` from the agent needs
-its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups fail. There
-is no unit test suite yet.
+its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups fail.
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 49 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 50 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (27) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200) |
+| `edge` (28) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307) |
 | `hijacked` (13) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor |
 | `model` (9) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136) |
 
@@ -457,6 +540,9 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   self-copy guard were added; that instance was updated step by step. Run it on a fresh
   instance before relying on it.
 - nginx on that instance has no njs module, so the edge cache there runs on short TTLs.
+- Alert levels have been checked on the mock engine (`npm test`, attack case E28, the load
+  test staying calm) and not yet against the real model or a real attack. The thresholds
+  are a first guess; expect to tune them once real traffic has been through.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

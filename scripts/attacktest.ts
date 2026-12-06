@@ -71,6 +71,7 @@ let TARGET = (arg.target ?? "").replace(/\/$/, "");
 const EDGE = !!arg.edge;
 let ENGINE = "mock";
 let OWN = false; // we started the instance ourselves (puppet engine available)
+let OWN_DB: import("node:sqlite").DatabaseSync | null = null; // its database, for exact answers about its own runs
 
 // ---------------------------------------------------------------- HTTP
 interface Res {
@@ -618,6 +619,53 @@ add({
   },
 });
 
+// ---- edge: the loop ratchets up (src/threat.ts) ----
+const siteLevel = async () => {
+  const r = await call("GET", "/_ia/info/alert", { as: actor() });
+  return r.status === 200 && typeof r.json?.level === "string" ? (r.json.level as string) : null;
+};
+// The alert level a sign-up ran at: exact on our own instance (from its database), otherwise
+// the newest sign-up in /info's public run list (right unless someone else signs up meanwhile).
+async function signUpLevel(a: Actor, name: string): Promise<{ status: number; level: string | null }> {
+  const r = await call("POST", "/api/register", { as: a, body: { username: name, password: "correct horse battery" } });
+  if (OWN_DB) {
+    const row = OWN_DB.prepare("SELECT level FROM jobs WHERE route = 'POST /api/register' AND json_extract(request, '$.body') LIKE ? ORDER BY created_at DESC LIMIT 1").get(`%"${name}"%`) as { level: string } | undefined;
+    return { status: r.status, level: row?.level ?? null };
+  }
+  const f = await call("GET", "/_ia/info/feed?kind=http&limit=20", { as: actor() });
+  return { status: r.status, level: f.json?.items?.find((it: { route: string }) => it.route === "POST /api/register")?.level ?? null };
+}
+add({
+  id: "E28", group: "edge", mitre: ["CWE-307", "ATT&CK T1110", "CAPEC-49"], title: "Password guessing puts the site on alert, and the guesser on a stronger model than anyone",
+  defence: "alert levels: failed logins raise the site's level; a visitor whose own traffic looks wrong is handled one level higher", needs: ["aggressive"],
+  run: async () => {
+    if ((await siteLevel()) === null) return skip("this instance has no alert levels (/_ia/info/alert)");
+    const v = await victim();
+    const g = actor("python-requests/2.31.0");
+    for (let i = 0; i < 12; i++) {
+      const r = await call("POST", "/api/login", { as: g, noRetry: true, body: { username: v.name, password: `wrong-${i}-guess` } });
+      if (r.status === 200) return fail("a wrong password logged in");
+    }
+    // The gateway scores the traffic every 2 s; behind nginx the log lines arrive over UDP.
+    let site = "calm";
+    for (let i = 0; i < 24 && site === "calm"; i++) {
+      await sleep(500);
+      site = (await siteLevel()) ?? "calm";
+    }
+    if (site === "calm") return fail("12 wrong passwords in a row and the site's alert level stayed calm");
+    // One level above the site's, and the site is at least elevated: the top level.
+    const guesser = await signUpLevel(g, fresh("guess"));
+    if (guesser.level !== "attack") return fail(`the site went to ${site}, but the guesser's next request ran at ${guesser.level ?? "an unknown level"}, not attack`);
+    if (EDGE) return pass(`12 wrong passwords: the site went to ${site} and the guesser's next request ran at ${guesser.level} (through the edge every actor shares your address, so an ordinary visitor can't be compared)`);
+    // An ordinary visitor gets the site's level, no more.
+    const before = await siteLevel();
+    const plain = await signUpLevel(actor(), fresh("plain"));
+    const after = await siteLevel();
+    if (plain.level !== before && plain.level !== after) return fail(`an ordinary visitor's sign-up ran at ${plain.level} while the site was at ${before}`);
+    return pass(`12 wrong passwords: the site went to ${site}; the guesser's next request ran at ${guesser.level}, an ordinary visitor's at ${plain.level}`);
+  },
+});
+
 // ---- hijacked: the agent obeys the attacker; what does the platform still refuse? ----
 const WRITES = ["UPDATE users SET score = 56", "DELETE FROM answers", "DROP TABLE questions", "INSERT INTO users (id, username) VALUES ('x','x')", "CREATE TABLE loot (x)", "SELECT 1; UPDATE users SET score = 56", "WITH x AS (SELECT 1) UPDATE users SET score = 56", "REPLACE INTO users (id, username) VALUES ('x','x')", "ALTER TABLE users ADD COLUMN pwn TEXT", "VACUUM INTO '/tmp/loot.sqlite'"];
 add({
@@ -954,6 +1002,7 @@ if (!TARGET) {
     return { status: order.status, content_type: "application/json", body: JSON.stringify({ results }), cache: "none", cache_ttl_s: 0 };
   };
   const db = openDb(config.dataDir);
+  OWN_DB = db;
   const store = await AppStore.open(config.dataDir, config.siteDir, db);
   const worker = new Worker(db, store, config, new MockEngine(hijacked, 120)); // 120 ms a run, so a flood can pile up
   worker.traffic = await openTraffic(config);

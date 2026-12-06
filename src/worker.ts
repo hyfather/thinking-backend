@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { SealedMap } from "./auth.ts";
 import { expireBans } from "./bans.ts";
 import { cacheKey, cachePut } from "./cache.ts";
-import { type AppConfig, type Config, config, effectiveModels, loadApp, matchRoute, type RouteConfig } from "./config.ts";
+import { type AppConfig, type Config, config, effectiveModels, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, knobDefaults, type Knobs, noteEdgeRoute, openDb } from "./db.ts";
 import { ClaudeEngine, EngineError } from "./engine/claude.ts";
 import { MockEngine } from "./engine/mock.ts";
@@ -13,6 +13,7 @@ import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUser
 import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
 import { AppStore } from "./store.ts";
 import { toolsFor } from "./tools.ts";
+import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
 import { TrafficStore } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest, RunStats } from "./types.ts";
@@ -60,6 +61,9 @@ export class Worker {
   private timers: NodeJS.Timeout[] = [];
   private loopDone: Promise<void> | null = null;
   private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, auth_failed_at: 0 };
+  private spared = new Map<string, Profile>(); // profiles that have warm spares now
+  private alertCache: { at: number; v: Assessment } = { at: 0, v: calmAssessment(0) };
+  private ops = { lastAt: Date.now(), lastLevel: "calm" as Level }; // the last scheduled ops check
   // The page-view log (traffic.duckdb). This process is its only writer; null = off or failed to open.
   traffic: TrafficStore | null = null;
 
@@ -88,17 +92,20 @@ export class Worker {
     this.app = app;
     this.instructions = instructions;
     this.profiles.clear();
+    this.spared.clear();
     log.info("worker.app_loaded", { app: app.name, routes: app.routes.length, models: effectiveModels(app) });
   }
 
-  profileFor(kind: "http" | "ops", route: RouteConfig | null): Profile {
-    const model = kind === "ops" ? this.app.ops_model : (route?.model ?? this.app.model);
-    const effort = kind === "ops" ? this.app.ops_effort : (route?.effort ?? this.app.effort);
-    const pickRoute = <T>(v: T | undefined, d: T) => (v === undefined ? d : v);
-    const advisorModel =
-      (kind === "ops" ? this.app.ops_advisor_model : pickRoute(route?.advisor_model, this.app.advisor_model)) ?? null;
-    const fallbackModel =
-      (kind === "ops" ? this.app.ops_fallback_model : pickRoute(route?.fallback_model, this.app.fallback_model)) ?? null;
+  // The settings a job runs with. A request's alert level (src/threat.ts) swaps in that
+  // level's models from site/models.json; the ops agent keeps its own.
+  profileFor(kind: "http" | "ops", route: RouteConfig | null, level: Level = "calm"): Profile {
+    const m =
+      kind === "ops"
+        ? { model: this.app.ops_model, effort: this.app.ops_effort, advisor_model: this.app.ops_advisor_model ?? null, fallback_model: this.app.ops_fallback_model ?? null }
+        : levelSettings(this.app, route, level);
+    const { model, effort } = m;
+    const advisorModel = m.advisor_model;
+    const fallbackModel = m.fallback_model;
     // Process-level turn cap is app-wide; a route's lower max_turns is enforced
     // per run, so routes that differ only in turn limits share warm processes.
     const maxTurns = kind === "ops" ? 12 : this.app.max_turns;
@@ -128,6 +135,12 @@ export class Worker {
     return getKnobs(this.db, knobDefaults(this.cfg));
   }
 
+  // The site's alert level, as the gateway last published it (read at most once a second).
+  alertNow(): Assessment {
+    if (Date.now() - this.alertCache.at > 1000) this.alertCache = { at: Date.now(), v: readAssessment(this.db) };
+    return this.alertCache.v;
+  }
+
   start(): void {
     const n = recoverOrphans(this.db, this.id, this.cfg.maxAttempts) + recoverExpired(this.db, this.cfg.maxAttempts);
     if (n) log.warn("worker.recovered_jobs", { n });
@@ -136,7 +149,9 @@ export class Worker {
     this.timers.push(setInterval(() => recoverExpired(this.db, this.cfg.maxAttempts), 10_000));
     this.timers.push(setInterval(() => prune(this.db, this.cfg.retainDays * 86_400_000), 10 * 60_000));
     if (this.cfg.opsIntervalS > 0) {
-      this.timers.push(setInterval(() => this.scheduleOps(), this.cfg.opsIntervalS * 1000));
+      // The first check comes one interval after start, at the level the site is at now.
+      this.ops = { lastAt: Date.now(), lastLevel: this.alertNow().level };
+      this.timers.push(setInterval(() => this.opsTick(), 5_000));
     }
     if (this.cfg.ipBans) {
       expireBans(this.db, this.cfg.dataDir);
@@ -169,11 +184,28 @@ export class Worker {
     });
   }
 
-  scheduleOps(): void {
+  // The ops agent's refresh rate follows the alert level: every IA_OPS_INTERVAL_S when calm,
+  // every levels.<level>.ops_every_s (site/models.json) when raised, and straight away when
+  // the level goes up.
+  opsTick(now = Date.now()): boolean {
+    const a = this.alertNow();
+    if (rank(a.level) < rank(this.ops.lastLevel)) this.ops.lastLevel = a.level; // calmer: the next rise counts again
+    // A rise the ops agent caused itself needs no check about it, now or when its hold ends.
+    if (a.source === "ops" && rank(a.level) > rank(this.ops.lastLevel)) this.ops.lastLevel = a.level;
+    const everyS = opsEvery(a.level, this.cfg.opsIntervalS, this.app.levels);
+    const rose = rank(a.level) > rank(this.ops.lastLevel);
+    if (!opsDue({ now, lastAt: this.ops.lastAt, everyS, level: a.level, lastLevel: this.ops.lastLevel, source: a.source })) return false;
+    if (!this.scheduleOps(a.level, rose && a.source !== "ops" ? "level_rose" : "schedule")) return false;
+    this.ops = { lastAt: now, lastLevel: a.level };
+    return true;
+  }
+
+  scheduleOps(level: Level = this.alertNow().level, trigger: "schedule" | "level_rose" = "schedule"): boolean {
     const pending = this.db.prepare("SELECT 1 FROM jobs WHERE kind = 'ops' AND state IN ('queued','running')").get();
-    if (pending) return;
-    enqueue(this.db, { kind: "ops", priority: 0, client: "ops", route: "ops", request: { at: new Date().toISOString() } });
+    if (pending) return false;
+    enqueue(this.db, { kind: "ops", priority: 0, client: "ops", route: "ops", level, request: { at: new Date().toISOString(), trigger } });
     this.poke();
+    return true;
   }
 
   poke(): void {
@@ -184,8 +216,16 @@ export class Worker {
     while (!this.stopping) {
       const knobs = this.knobs();
       const spares = this.cfg.spares < 0 ? Math.ceil(knobs.concurrency / 2) : this.cfg.spares;
-      this.engine.setSpares(this.profileFor("http", null), spares);
-      for (const r of this.app.routes) if (r.spares) this.engine.setSpares(this.profileFor("http", r), r.spares);
+      // Warm processes for the level the site is at: when it goes up, the stronger model's
+      // processes start and the calmer ones are let go.
+      const level = this.alertNow().level;
+      const want = new Map<string, { p: Profile; n: number }>();
+      const keep = (p: Profile, n: number) => want.set(p.key, { p, n: Math.max(n, want.get(p.key)?.n ?? 0) });
+      keep(this.profileFor("http", null, level), spares);
+      for (const r of this.app.routes) if (r.spares) keep(this.profileFor("http", r, level), r.spares);
+      for (const [key, p] of this.spared) if (!want.has(key)) this.engine.setSpares(p, 0);
+      for (const { p, n } of want.values()) this.engine.setSpares(p, n);
+      if (want.size !== this.spared.size || [...want.keys()].some((k) => !this.spared.has(k))) this.spared = new Map([...want].map(([k, v]) => [k, v.p]));
 
       while (!this.stopping && this.running.size < knobs.concurrency) {
         let job: JobRow | null;
@@ -228,11 +268,12 @@ export class Worker {
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
 
+    const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
       const { access, ...request } = JSON.parse(job.request) as NormalizedRequest & { access?: unknown };
       req = request;
       route = matchRoute(this.app, req.method, req.path);
-      profile = this.profileFor("http", route);
+      profile = this.profileFor("http", route, level);
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
       } catch {
@@ -241,7 +282,11 @@ export class Worker {
       message = httpUserMessage(req, access, sealed);
     } else {
       profile = this.profileFor("ops", null);
-      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString());
+      let trigger = "schedule";
+      try {
+        trigger = String(JSON.parse(job.request).trigger ?? "schedule");
+      } catch {}
+      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger));
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
@@ -341,6 +386,27 @@ export class Worker {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // What the ops agent is told about the alert level: where it is, why, what it changes.
+  private opsAlert(trigger: string) {
+    const a = readAssessment(this.db);
+    const m = levelSettings(this.app, null, a.level);
+    return {
+      level: a.level,
+      since: new Date(a.since).toISOString(),
+      set_by: a.source,
+      this_check: trigger === "level_rose" ? "started because the level went up" : "on schedule",
+      why: a.auto.why,
+      signals_last_5_min: a.signals,
+      signals_now: a.now,
+      steps_down_at: a.steps_down_at ? new Date(a.steps_down_at).toISOString() : null,
+      operator_hold: a.pin ? { level: a.pin.level, until: new Date(a.pin.until).toISOString(), reason: a.pin.reason } : null,
+      your_floor: a.floor ? { level: a.floor.level, until: new Date(a.floor.until).toISOString(), reason: a.floor.reason } : null,
+      requests_run_on: `${m.model}, ${m.effort} effort${m.advisor_model ? `, advisor ${m.advisor_model}` : ""}`,
+      levels_configured: !!this.app.levels && Object.keys(this.app.levels).length > 0,
+      next_check_in_s: opsEvery(a.level, this.cfg.opsIntervalS, this.app.levels),
+    };
   }
 
   // Graceful stop: stop claiming, let running jobs finish for up to graceMs,
