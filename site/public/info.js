@@ -5,7 +5,8 @@
 // machine's CPU and memory), /_ia/info/stream (the same points live), /_ia/info/feed
 // (recent agent runs), /_ia/info/overview (models, safeguards, ops log, visitors) and
 // /_ia/info/alert (the alert level: where it is, why, what each level runs) and
-// /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back).
+// /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back) and
+// /_ia/info/budget (what the site spends on models, against what its owner allows).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -69,7 +70,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { decoys: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { budget: null, decoys: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -167,6 +168,7 @@
       li.title = new Date(c.at).toLocaleString();
       log.append(li);
     }
+    reveal("alert");
   }
 
   // ---------------------------------------------------------------- decoys
@@ -205,6 +207,117 @@
       log.append(li);
     }
     $("decoy-note").textContent = `Only a visitor the platform has flagged (scanner paths, guessed endpoints, requests the agent keeps turning down, a path robots.txt asks visitors to stay out of) can get a decoy, at most ${d.per_visitor_hour} an hour, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
+  }
+
+  // ---------------------------------------------------------------- the thinking budget
+  // What the site spends on models against what its owner allows (src/budget.ts): today and
+  // the last hour against the caps, where the money went, and what alertness costs. Totals only.
+  // Money with the cents that matter: the chart kit's usd() rounds to whole dollars from $10.
+  const money = (v) => (v == null ? "–" : v === 0 ? "$0" : v < 0.01 ? "$" + v.toFixed(4) : v < 1000 ? "$" + v.toFixed(2) : "$" + Math.round(v).toLocaleString());
+  // A run's price: a calm one is a tenth of a cent, one under attack a cent and a half.
+  const perRun = (v) => (v < 0.01 ? "$" + v.toFixed(4) : v < 1 ? "$" + v.toFixed(3) : "$" + v.toFixed(2));
+  function renderBudget() {
+    const b = state.budget;
+    if (!b) return;
+    const box = $("budget");
+    box.hidden = false;
+    box.className = "budget st-" + b.state;
+    const caps = b.caps;
+    $("budget-sub").textContent = b.enabled && caps?.usd_per_day ? `the day resets at midnight UTC (${hhmm(b.day.resets_at)} here)` : "";
+
+    const gauges = $("budget-gauges");
+    gauges.textContent = "";
+    const gauge = (label, spent, cap) => {
+      const d = el("div", "gauge");
+      const top = el("div", "gtop");
+      top.append(el("span", "cap", label), el("span", "gv", money(spent)), el("span", "gof", cap ? `of ${money(cap)}` : "no cap"));
+      d.append(top);
+      if (cap) {
+        const bar = el("div", "gbar");
+        bar.setAttribute("role", "meter");
+        bar.setAttribute("aria-label", `${label}: ${money(spent)} of ${money(cap)}`);
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", String(cap));
+        bar.setAttribute("aria-valuenow", String(Math.min(spent, cap)));
+        const fill = el("i");
+        fill.style.width = spent > 0 ? `max(3px, ${Math.min(100, (spent / cap) * 100)}%)` : "0";
+        const mark = el("b");
+        mark.style.left = `${caps.tight_pct}%`;
+        mark.title = `From ${caps.tight_pct}% on, a raised alert level reaches only the visitors whose own traffic looks wrong`;
+        bar.append(fill, mark);
+        d.append(bar);
+        d.append(el("div", "gnote", spent >= cap ? "all spent" : `${money(cap - spent)} left`));
+      }
+      return d;
+    };
+    gauges.append(gauge("Today", b.day.spent, caps?.usd_per_day), gauge("Last hour", b.hour.spent, caps?.usd_per_hour));
+
+    $("budget-state").textContent = !b.enabled
+      ? "No budget is set in site/models.json: the site records what it spends and shows it here, but nothing stops it."
+      : b.state === "out"
+        ? `Out of budget until ${hhmm(b.out_until)}: every request that needs the model is turned away until then. Cached answers and the app's own code carry on.`
+        : b.state === "tight"
+          ? `Past ${caps.tight_pct}% of a cap. While it lasts, a raised alert level only reaches the visitors whose own traffic looks wrong; everyone else is answered by the calm model, so an attack can't spend the rest on everyone.`
+          : "Spending normally.";
+
+    const l = b.last_24h;
+    const all = l.requests + l.flagged + l.ops;
+    const share = (v) => (all > 0 ? pct(v / all) + " of the last 24 h" : "");
+    const r = b.refused_24h;
+    const stats = $("budget-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Answering visitors", money(l.requests), share(l.requests)),
+      stat("Suspicious visitors", money(l.flagged), l.flagged ? share(l.flagged) + ", on stronger models" : "their traffic looked wrong"),
+      stat("Ops agent", money(l.ops), "checks that keep the site up"),
+      stat("Turned away", compact(r.requests), r.requests ? `${compact(r.visitors)} visitor${r.visitors === 1 ? "" : "s"}${r.site ? `, ${compact(r.site)} when the site was out` : ""}` : "nobody, the last 24 hours"),
+    );
+
+    C.chart("c-budget", {
+      kind: "columns",
+      height: 170,
+      times: b.hourly.map((h) => h.t),
+      series: [
+        { name: "Visitors", color: S(1), values: b.hourly.map((h) => h.requests) },
+        { name: "Suspicious visitors", color: S(2), values: b.hourly.map((h) => h.flagged) },
+        { name: "Ops agent", color: S(3), values: b.hourly.map((h) => h.ops) },
+      ],
+      fmt: money,
+      tick: usd,
+      empty: "Nothing spent in the last 24 hours",
+    });
+
+    const costs = $("budget-costs");
+    costs.textContent = "";
+    const visitorCap = caps?.visitor_usd_per_hour ? (caps.visitor_usd_per_hour * b.visitor_pct) / 100 : null;
+    for (const lv of ["calm", "elevated", "attack"]) {
+      const cost = b.cost_per_run[lv];
+      const seen = (b.cost_runs?.[lv] ?? 0) > 0;
+      const li = el("li", "lv-" + lv + (state.alert?.level === lv ? " on" : ""));
+      li.append(el("div", "lname", LEVEL_NAME[lv]), el("div", "lmodel", seen ? perRun(cost) : "–"), el("div", "lmeta", seen ? "a request, typically" : "no requests at this level yet"));
+      if (seen && visitorCap && cost > 0) li.append(el("div", "lmeta", `≈ ${compact(Math.floor(visitorCap / cost))} in a visitor's hour`));
+      costs.append(li);
+    }
+
+    const parts = [];
+    if (caps) {
+      if (caps.visitor_usd_per_hour) parts.push(`Each visitor gets up to ${money(caps.visitor_usd_per_hour)} of model time an hour`);
+      if (caps.address_usd_per_hour) parts.push(`everyone behind one address together ${money(caps.address_usd_per_hour)}`);
+      if (caps.flagged_usd_per_hour) parts.push(`and a visitor whose own traffic looks wrong ${money(caps.flagged_usd_per_hour)}, on a stronger model: far fewer requests`);
+    }
+    $("budget-note").textContent =
+      (parts.length ? parts.join(", ").replace(/, and /, " and ") + ". " : "") +
+      (b.visitor_pct < 100 ? `The ops agent has tightened those to ${b.visitor_pct}% for now. ` : "") +
+      (b.enabled ? "Past a visitor's share their requests get a 429 for a while; past one of the site's caps, everyone's get a 503 until it frees up. Joining a request already in flight is free. Only the owner can raise the caps, in site/models.json; the ops agent can only tighten the per-visitor ones." : "");
+    reveal("budget");
+  }
+
+  // A link to /info#budget or /info#alert lands on a section that only appears once its data has.
+  const revealed = new Set();
+  function reveal(id) {
+    if (revealed.has(id)) return;
+    revealed.add(id);
+    if (location.hash === "#" + id) requestAnimationFrame(() => $(id).scrollIntoView({ block: "start" }));
   }
 
   // ---------------------------------------------------------------- the agent's latency
@@ -858,6 +971,12 @@
       renderAlert();
     } catch {}
   }
+  async function loadBudget() {
+    try {
+      state.budget = await getJSON("/_ia/info/budget");
+      renderBudget();
+    } catch {}
+  }
   async function loadDecoys() {
     try {
       state.decoys = await getJSON("/_ia/info/decoys");
@@ -903,7 +1022,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -918,11 +1037,12 @@
   $("wf-next").addEventListener("click", () => (state.runIx++, renderPhases()));
   $("ops-more").addEventListener("click", () => ((state.opsAll = !state.opsAll), renderOverview()));
   let rz;
-  addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent()), 150))));
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys()));
+  addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget()));
 
   loadAlert();
+  loadBudget();
   loadDecoys();
   loadOverview();
   loadFeed();

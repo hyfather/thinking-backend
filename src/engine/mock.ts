@@ -11,6 +11,17 @@ import type { Engine, EngineResult, Profile, RunLimits } from "./types.ts";
 export type MockCall = (name: string, args: unknown) => Promise<any>;
 export type MockScript = (p: { profile: Profile; message: string; call: MockCall }) => Promise<unknown>;
 
+// What a mock run reports it cost, so the thinking budget (src/budget.ts) can be exercised
+// without a model: a number per run, or a function of the run (tests). By default
+// IA_MOCK_COST_USD (0 when unset) for a run on the smallest model, and more on bigger ones,
+// roughly as the real prices go: Sonnet 4x, Opus 15x.
+export type MockCost = number | ((p: { profile: Profile; message: string }) => number);
+function envCost(): MockCost {
+  const base = Number(process.env.IA_MOCK_COST_USD ?? 0) || 0;
+  if (!(base > 0)) return 0;
+  return ({ profile }) => base * (/opus/i.test(profile.model) ? 15 : /sonnet/i.test(profile.model) ? 4 : 1);
+}
+
 export class MockEngine implements Engine {
   readonly name = "mock";
   calls = 0;
@@ -18,10 +29,12 @@ export class MockEngine implements Engine {
   lastProfile: Profile | undefined; // which model/effort the last run was given (tests)
   private script: MockScript;
   private delayMs: number;
+  cost: MockCost;
 
-  constructor(script: MockScript = quiz, delayMs = Number(process.env.IA_MOCK_DELAY_MS ?? 0)) {
+  constructor(script: MockScript = quiz, delayMs = Number(process.env.IA_MOCK_DELAY_MS ?? 0), cost: MockCost = envCost()) {
     this.script = script;
     this.delayMs = delayMs;
+    this.cost = cost;
   }
 
   async run(profile: Profile, message: string, ctx: ToolContext, signal: AbortSignal, limits?: RunLimits): Promise<EngineResult> {
@@ -41,9 +54,10 @@ export class MockEngine implements Engine {
       });
     }
     const output = await this.script({ profile, message, call });
+    const cost_usd = typeof this.cost === "function" ? this.cost({ profile, message }) : this.cost;
     return {
       output,
-      stats: { model: "mock", warm: true, turns: 1, cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 },
+      stats: { model: "mock", warm: true, turns: 1, cost_usd, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 },
     };
   }
 

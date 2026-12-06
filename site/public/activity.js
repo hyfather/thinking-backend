@@ -220,6 +220,7 @@
       cache: ["cache", "The response cache: an earlier agent answer that is still current"],
       edge: ["edge cache", "nginx's edge cache: the data it shows hasn't changed since it was cached"],
       gateway: ["gateway", "The gateway answered or turned it away before any app code ran"],
+      budget: ["thinking budget", "Turned away before any agent run: this visitor, their address or the whole site had used its share of the model's time for now (the thinking budget)"],
     };
 
     const TOOL = {

@@ -1,6 +1,7 @@
 import { cacheInvalidateAll } from "./cache.ts";
 import { config, effectiveModels, loadApp } from "./config.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
+import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
@@ -56,6 +57,46 @@ switch (cmd) {
         published: iso(a.at),
       });
     }
+    break;
+  }
+
+  case "budget": {
+    // ia budget   the thinking budget (src/budget.ts): caps, what was spent, who is spending
+    const p = readBudget(db);
+    const caps = loadApp(config.siteDir).app.budget ?? null;
+    const iso = (t: number | null | undefined) => (t ? new Date(t).toISOString() : null);
+    out({
+      state: p?.state ?? "(the gateway hasn't published one yet)",
+      since: iso(p?.since),
+      caps_usd: caps ?? "none: site/models.json has no budget section",
+      visitor_budget_pct: getKnobs(db, knobDefaults(config)).visitor_budget_pct,
+      spent_today_usd: p?.day.spent ?? null,
+      spent_last_hour_usd: p?.hour.spent ?? null,
+      paused_until: iso(p?.out_until),
+      average_request_run_usd: p?.estimate ?? null,
+      published: iso(p?.at),
+    });
+    const since = Date.now() - HOUR_MS;
+    console.log("\nthe last hour, by visitor:");
+    table(
+      db
+        .prepare(
+          `SELECT substr(s.client, 1, 12) AS visitor, (SELECT ip FROM activity a WHERE a.at > ?1 AND a.client = s.client ORDER BY a.id DESC LIMIT 1) AS ip,
+             ROUND(SUM(s.usd), 4) AS usd, COUNT(*) AS runs, MAX(s.flagged) AS flagged, ROUND(SUM(CASE WHEN s.estimated = 1 THEN s.usd END), 4) AS estimated
+           FROM spend s WHERE s.at > ?1 AND s.kind = 'http' GROUP BY s.client ORDER BY usd DESC LIMIT 15`,
+        )
+        .all(since) as Record<string, unknown>[],
+    );
+    console.log("\nturned away for budget, the last hour:");
+    table(
+      db
+        .prepare(
+          `SELECT substr(client, 1, 12) AS visitor, ip, COUNT(*) AS requests, SUM(status = 503) AS site_wide, datetime(MAX(at)/1000, 'unixepoch') AS last
+           FROM activity WHERE handled_by = 'budget' AND at > ? GROUP BY client ORDER BY requests DESC LIMIT 15`,
+        )
+        .all(since) as Record<string, unknown>[],
+    );
+    console.log("\nraise or lower the caps in site/models.json \"budget\", then: sudo systemctl reload ia-gateway ia-worker");
     break;
   }
 
@@ -264,6 +305,7 @@ switch (cmd) {
   jobs [n]                 recent jobs
   job <id>                 one job with request and response
   models                   effective models per job kind (site/app.json + site/models.json)
+  budget                   the thinking budget: caps, spend today and this hour, who is spending
   knobs | knob <name> <v>  show / change runtime settings
   handlers | handler <id>  compiled handlers proposed by the agent
   promote <id>             proposed -> shadow -> active

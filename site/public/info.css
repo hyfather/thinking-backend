@@ -282,3 +282,27 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .decoy-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
 #decoy-log code { font: 12.5px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
 .decoy-tag { color: var(--accent); }
+
+/* a link to /info#budget or #alert lands below the sticky bar, not under it */
+main section[id] { scroll-margin-top: 64px; }
+
+/* thinking budget: what the site spends on models, against what its owner allows */
+.budget { padding: 36px 0 8px; border-top: 1px solid var(--border); }
+.st-ok { --st: var(--series-1); } .st-tight { --st: var(--warning); } .st-out { --st: var(--critical); }
+.budget-lede { margin: 4px 0 24px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
+.gauges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 40px; }
+.gauge .gtop { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.gauge .gv { font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+.gauge .gof { color: var(--text-secondary); font-size: 13.5px; }
+.gauge .gbar { position: relative; height: 8px; margin-top: 10px; border-radius: 4px; background: var(--wash); }
+.gauge .gbar i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--st); max-width: 100%; }
+.gauge .gbar b { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text-secondary); opacity: .55; }
+.gauge .gnote { margin-top: 6px; font-size: 12.5px; color: var(--text-secondary); }
+.budget-state { margin: 18px 0 24px; font-size: 16px; line-height: 1.55; max-width: 70ch; display: flex; gap: 10px; align-items: baseline; }
+.budget-state::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--st); transform: translateY(1px); }
+.budget.st-out .budget-state { color: var(--critical); font-weight: 600; }
+.ladder.costs { margin-top: 6px; }
+.ladder.costs .lmodel { font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .gauges { grid-template-columns: 1fr; }
+}

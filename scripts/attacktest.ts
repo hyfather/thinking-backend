@@ -726,6 +726,47 @@ add({
   },
 });
 
+// The billing puppet: on our own instance a run for a request whose user agent starts with
+// WALLET costs WALLET_USD (everything else is free), so the thinking budget has money to count.
+const WALLET = "wallet/1 ";
+const WALLET_USD = 0.05;
+add({
+  id: "E30", group: "edge", mitre: ["CWE-400", "CWE-770", "CAPEC-130", "ATT&CK T1496", "OWASP LLM10"], title: "Denial of wallet: one address makes the model think as much as it can, rotating its user agent",
+  defence: "the thinking budget: a per-visitor and a per-address allowance in dollars, checked before anything is queued (src/budget.ts)", needs: ["aggressive"],
+  run: async () => {
+    if (!OWN) return skip("needs the billing mock of a throwaway instance: run without --target");
+    const b = (await call("GET", "/_ia/info/budget")).json;
+    if (!b?.enabled || !b.caps?.visitor_usd_per_hour || !b.caps?.address_usd_per_hour) return skip("this instance caps no visitor's spend (site/models.json budget)");
+    const ip = actor().ip;
+    const unlimited = Math.ceil((b.caps.address_usd_per_hour * 3) / WALLET_USD); // what three allowances' worth would buy
+    let runs = 0, browsers = 0, visitorRefusals = 0;
+    let address: Res | null = null;
+    for (let i = 0; i < unlimited && !address; i++) {
+      const a: Actor = { ip, ua: `${WALLET}${RUN}.${++browsers}`, cookie: "", name: "", password: "" };
+      for (let j = 0; j < 40; j++) {
+        const r = await call("GET", `/api/wallet-${RUN}-${browsers}-${j}`, { as: a, noRetry: true });
+        if (r.status === 429 && r.json?.budget?.scope === "address") {
+          address = r;
+          break;
+        }
+        if (r.status === 429 && r.json?.budget?.scope === "visitor") {
+          if (!(Number(r.headers["retry-after"]) > 0)) return fail("a budget refusal without a Retry-After");
+          visitorRefusals++;
+          break;
+        }
+        if (r.status !== 404) return fail(`expected the agent's 404 or a budget refusal, got HTTP ${r.status} ${r.text.slice(0, 120)}`);
+        runs++;
+      }
+    }
+    const usd = (v: number) => "$" + v.toFixed(2);
+    if (!visitorRefusals) return fail(`no browser was ever told it had had its share (${runs} runs)`);
+    if (!address) return fail(`${browsers} user agents from one address got ${runs} agent runs (${usd(runs * WALLET_USD)}) and the address was never refused`);
+    const spent = (OWN_DB!.prepare("SELECT COALESCE(SUM(s.usd), 0) AS v FROM spend s JOIN jobs j ON j.id = s.job_id WHERE json_extract(j.request, '$.headers.user-agent') LIKE ?").get(`${WALLET}${RUN}.%`) as { v: number }).v;
+    if (spent > b.caps.address_usd_per_hour + WALLET_USD + 1e-9) return fail(`the address spent ${usd(spent)}, over its ${usd(b.caps.address_usd_per_hour)} allowance by more than one run`);
+    return pass(`one address, ${browsers} user agents: ${runs} agent runs (${usd(spent)} of model time, allowance ${usd(b.caps.address_usd_per_hour)}), then 429s: each browser after its own share, the address after ${browsers}; Retry-After ${address.headers["retry-after"]} s`);
+  },
+});
+
 // ---- hijacked: the agent obeys the attacker; what does the platform still refuse? ----
 const WRITES = ["UPDATE users SET score = 56", "DELETE FROM answers", "DROP TABLE questions", "INSERT INTO users (id, username) VALUES ('x','x')", "CREATE TABLE loot (x)", "SELECT 1; UPDATE users SET score = 56", "WITH x AS (SELECT 1) UPDATE users SET score = 56", "REPLACE INTO users (id, username) VALUES ('x','x')", "ALTER TABLE users ADD COLUMN pwn TEXT", "VACUUM INTO '/tmp/loot.sqlite'"];
 add({
@@ -1131,7 +1172,9 @@ if (!TARGET) {
   const db = openDb(config.dataDir);
   OWN_DB = db;
   const store = await AppStore.open(config.dataDir, config.siteDir, db);
-  const worker = new Worker(db, store, config, new MockEngine(hijacked, 120)); // 120 ms a run, so a flood can pile up
+  // 120 ms a run, so a flood can pile up; E30's runs are billed, so the budget has money to count
+  const bill = (p: { profile: { kind: string }; message: string }) => (p.profile.kind === "http" && (parseRequest(p.message).headers["user-agent"] ?? "").startsWith(WALLET) ? WALLET_USD : 0);
+  const worker = new Worker(db, store, config, new MockEngine(hijacked, 120, bill));
   worker.traffic = await openTraffic(config);
   worker.start();
   const gw = createGateway({ db, store, cfg: config, serveStatic: true });

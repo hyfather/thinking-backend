@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AccessContext } from "./access.ts";
 import { readSession, redactBody } from "./auth.ts";
 import { Bff, type Forward } from "./bff.ts";
+import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
 import { cacheGet, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, getKnobs, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
@@ -19,6 +20,7 @@ import { metrics } from "./metrics.ts";
 import { depth, enqueue, errorResponse, finishedAmong, getJob, newId, queuedForClient } from "./queue.ts";
 import { AppStore } from "./store.ts";
 import { AlertMonitor, ASSESS_MS, forRequest, LEVELS, opsEvery, publicWhy, RULES, visitorFlags, WINDOW_MS } from "./threat.ts";
+import { fileEscalation } from "./tools.ts";
 import { preview, type TraceStep } from "./trace.ts";
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
@@ -57,6 +59,9 @@ const DASH_FILES: Record<string, string> = { "/_ia/dash": "index.html", "/_ia/da
 const ASSET_FILES: Record<string, string> = { "/_ia/assets/charts.js": "charts.js", "/_ia/assets/charts.css": "charts.css" };
 const MAX_PUBLIC_STREAMS = 300;
 const DASH_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+// Why a request that would add a job was turned away (checked as the job would be queued).
+type Refused = { why: "queue" } | { why: "visitor" } | { why: "budget"; v: Extract<Verdict, { ok: false }> };
 
 export interface GatewayDeps {
   db: DB;
@@ -107,6 +112,22 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   };
   assess();
   const alertTimer = setInterval(assess, ASSESS_MS);
+
+  // The thinking budget (src/budget.ts): what the site has spent on models, against what the
+  // owner allows in site/models.json. Totals every 2 s; each new agent run is admitted below.
+  const budget = new BudgetMonitor(db, () => app, () => knobsNow().visitor_budget_pct, {
+    escalate: (subject, body) =>
+      void fileEscalation(db, cfg, app.name, { severity: "high", subject, body }).catch((e) => log.warn("budget.escalate_failed", { error: (e as Error).message })),
+    level: () => alerts.current.level,
+  });
+  const budgetTick = () => {
+    try {
+      budget.refresh();
+    } catch (e) {
+      log.warn("budget.refresh_failed", { error: (e as Error).message });
+    }
+  };
+  // (first refresh once the knobs are readable, below)
 
   // Visitors the agent restricted (restrict_client), refreshed every second.
   let restricted = new Map<string, number>();
@@ -210,6 +231,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       edge_routes: edgeRoutes,
       restrictions,
       alert: { ...alerts.current, why_text: publicWhy(alerts.current) },
+      budget: budget.current,
       database: store.stats(),
       analytics: obs.storageStats(),
     };
@@ -566,6 +588,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     };
   }
 
+  // ---- /_ia/info/budget: what the site spends on models, against its caps. Totals, never who. ----
+  let budgetMemo: { at: number; v: ReturnType<typeof budget.publicInfo> } | null = null;
+  function budgetInfo() {
+    if (!budgetMemo || Date.now() - budgetMemo.at > 2000) budgetMemo = { at: Date.now(), v: budget.publicInfo() };
+    return budgetMemo.v;
+  }
+
   // ---- /_ia/info/decoys: how many decoys, how many canaries came back. Counts, never who. ----
   let decoyMemo: { at: number; v: ReturnType<typeof decoySummary> } | null = null;
   function decoyInfo() {
@@ -604,6 +633,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     else if (p === "/_ia/info/overview") json(infoOverview(), 5);
     else if (p === "/_ia/info/alert") json(alertInfo(), 2);
     else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
+    else if (p === "/_ia/info/budget") json(budgetInfo(), 3);
     else if (p === "/_ia/info/agent") json(agentLatency(Math.min(400 * 86_400, Math.max(60, Number(url.searchParams.get("range")) || 86_400))), 3);
     else if (p === "/_ia/info/stream") {
       if (obs.subscriberCount >= MAX_PUBLIC_STREAMS) {
@@ -669,6 +699,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (Date.now() - knobCache.at > 500) knobCache = { at: Date.now(), v: getKnobs(db, defaults) };
     return knobCache.v;
   };
+  budgetTick();
+  const budgetTimer = setInterval(budgetTick, ASSESS_MS);
 
   // What shareable GET paths read, learned from responses (written through to edge_routes).
   const routeDeps = new Map<string, string>();
@@ -1212,6 +1244,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       record(req, session, nreq, "gateway", { response: r, ms: Date.now() - t0 });
       return send(res, r, head, { "retry-after": retryAfter });
     };
+    // Out of thinking budget (src/budget.ts): a plain explanation the frontend can show as is,
+    // and when to come back. x-ia-path marks it as the app's answer, not a hiccup to retry.
+    const refuseBudget = (v: Extract<Verdict, { ok: false }>) => {
+      const r: HttpResponse = { status: v.status, content_type: "application/json", body: JSON.stringify({ error: v.message, budget: { scope: v.scope, window: v.window, retry_after_s: v.retry_after_s } }), cache: "none" };
+      record(req, session, nreq, "budget", { response: r, ms: Date.now() - t0 });
+      return send(res, r, head, { "retry-after": String(v.retry_after_s), "x-ia-path": "budget" });
+    };
     if (knobs.shed_load) return reject(503, "We're very busy. Please try again shortly.", "10");
     // Only join a job that started after the latest write, or a reader could get
     // an answer computed before a write it already saw acknowledged.
@@ -1219,18 +1258,19 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const idem = req.headers["idempotency-key"];
     const idemKey = typeof idem === "string" && idem.length <= 200 ? createHash("sha256").update(`${client}|${idem}`).digest("hex") : null;
 
-    if (!coalesceKey && !idemKey) {
-      // Backpressure only for work that would add a job; coalesced requests are free.
-      if (depth(db).queued >= cfg.maxQueue) return reject(503, "We're very busy. Please try again shortly.", "5");
-      if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return reject(429, "Too many requests in progress. Wait for one to finish.", "2");
-    }
     // Recent access patterns from nginx + the agent's own record for this visitor: trusted
     // context for spotting abuse (src/access.ts), kept apart from the request. The alert
-    // level it runs at is the site's, one higher if this visitor's own traffic looks wrong.
+    // level it runs at is the site's, one higher if this visitor's own traffic looks wrong
+    // (and, while the thinking budget is low, the calm one for everyone else).
     // On a route that allows decoys, the agent is told whether this visitor may get one.
     const access = obs.access.context(db, client, null);
-    const alert = forRequest(alerts.current, access);
-    const { id, reused } = enqueue(db, {
+    const alert = forRequest(alerts.current, access, { focus: budget.tight });
+    const addr = addrKey(cfg.clientSalt, realIp(req));
+    // Backpressure and the thinking budget apply to work that would add a job, checked in the
+    // transaction that adds it. Joining an identical read already in flight, or retrying a
+    // write with the same Idempotency-Key, is free; a new key or a new path is new work,
+    // whatever headers it carries.
+    const queued = enqueue(db, {
       kind: "http",
       priority: route?.priority ?? 5,
       client,
@@ -1240,7 +1280,19 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       idemKey,
       sealed,
       level: alert.level,
+      addr,
+    }, (): Refused | null => {
+      if (depth(db).queued >= cfg.maxQueue) return { why: "queue" };
+      if (queuedForClient(db, client) >= cfg.maxQueuedPerClient) return { why: "visitor" };
+      const v = budget.admit({ client, addr, flagged: alert.context.visitor.length > 0, level: alert.level });
+      return v.ok ? null : { why: "budget", v };
     });
+    if ("refused" in queued) {
+      const no = queued.refused;
+      if (no.why === "budget") return refuseBudget(no.v);
+      return no.why === "queue" ? reject(503, "We're very busy. Please try again shortly.", "5") : reject(429, "Too many requests in progress. Wait for one to finish.", "2");
+    }
+    const { id, reused } = queued;
     // A retried write (same idempotency key) is the same action, not a new one.
     if (!(session && reused && db.prepare("SELECT 1 FROM activity WHERE session = ? AND job_id = ?").get(session, id))) {
       record(req, session, nreq, reused ? "coalesced" : "agent", { jobId: id });
@@ -1294,10 +1346,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     edge,
     obs,
     alerts,
+    budget,
     close() {
       edge.stop();
       obs.stop();
       clearInterval(alertTimer);
+      clearInterval(budgetTimer);
       clearInterval(restrictTimer);
       clearInterval(sweepTimer);
       clearInterval(poll);

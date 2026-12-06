@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type SealedMap, unsealParams, unsealRow } from "./auth.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
+import { MIN_PCT } from "./budget.ts";
 import type { AppConfig, Config } from "./config.ts";
 import { type DB, event, getKnobs, type Knobs, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
@@ -143,26 +144,35 @@ const escalate: ToolDef = {
     subject: z.string().max(200),
     body: z.string().max(4000),
   },
-  run: async (a, c) => {
-    const r = c.db
-      .prepare("INSERT INTO escalations (at, severity, subject, body, job_id) VALUES (?, ?, ?, ?, ?) RETURNING id")
-      .get(Date.now(), a.severity, a.subject, a.body, c.job.id) as { id: number };
-    if (c.cfg.supportWebhookUrl) {
-      try {
-        const res = await fetch(c.cfg.supportWebhookUrl, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id: r.id, ...a, job_id: c.job.id, app: c.app.name }),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (res.ok) c.db.prepare("UPDATE escalations SET delivered = 1 WHERE id = ?").run(r.id);
-      } catch {
-        // stays undelivered; visible in `npm run ia -- escalations`
-      }
-    }
-    return { ticket: r.id };
-  },
+  run: async (a, c) => ({ ticket: await fileEscalation(c.db, c.cfg, c.app.name, { severity: a.severity, subject: a.subject, body: a.body, job_id: c.job.id }) }),
 };
+
+// A ticket for a human: stored, and posted to IA_SUPPORT_WEBHOOK_URL when one is set. The
+// agents' escalate tool and the platform's own alarms (the thinking budget running out) use it.
+export async function fileEscalation(
+  db: DB,
+  cfg: Pick<Config, "supportWebhookUrl">,
+  app: string,
+  t: { severity: "low" | "normal" | "high" | "page"; subject: string; body: string; job_id?: string | null },
+): Promise<number> {
+  const r = db
+    .prepare("INSERT INTO escalations (at, severity, subject, body, job_id) VALUES (?, ?, ?, ?, ?) RETURNING id")
+    .get(Date.now(), t.severity, t.subject, t.body, t.job_id ?? null) as { id: number };
+  if (cfg.supportWebhookUrl) {
+    try {
+      const res = await fetch(cfg.supportWebhookUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: r.id, severity: t.severity, subject: t.subject, body: t.body, job_id: t.job_id ?? null, app }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) db.prepare("UPDATE escalations SET delivered = 1 WHERE id = ?").run(r.id);
+    } catch {
+      // stays undelivered; visible in `npm run ia -- escalations`
+    }
+  }
+  return r.id;
+}
 
 const proposeHandler: ToolDef = {
   name: "propose_handler",
@@ -265,6 +275,8 @@ const KNOB_RULES: Record<keyof Knobs, (v: unknown, c: ToolContext) => string | n
   shed_load: (v) => (typeof v === "boolean" ? null : "boolean"),
   sync_wait_ms: (v) => (Number.isInteger(v) && (v as number) >= 1000 && (v as number) <= 60_000 ? null : "integer 1000..60000"),
   cache_floor_s: (v) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 600 ? null : "integer 0..600"),
+  // A share of what the owner allows (site/models.json "budget"): tighter, never looser.
+  visitor_budget_pct: (v) => (Number.isInteger(v) && (v as number) >= MIN_PCT && (v as number) <= 100 ? null : `integer ${MIN_PCT}..100 (percent of the allowances in site/models.json; it can't go above them)`),
 };
 
 const setKnobTool: ToolDef = {
@@ -274,9 +286,10 @@ const setKnobTool: ToolDef = {
 - shed_load: true = new uncached work gets 503 so nginx serves stale copies; use only when the queue is far behind
 - sync_wait_ms: how long the gateway holds a request open before answering 202 + job id
 - cache_floor_s: minimum cache lifetime for shareable GET responses while under load (0 = off)
+- visitor_budget_pct: how much of each visitor's and each address's hourly allowance in the thinking budget applies, ${MIN_PCT}-100 (100 = the owner's setting, the most there is). Lower it when the site is heading for its budget cap because many visitors each spend a little; put it back to 100 once that traffic has passed.
 Explain why in 'reason'.`,
   shape: {
-    name: z.enum(["concurrency", "shed_load", "sync_wait_ms", "cache_floor_s"]),
+    name: z.enum(["concurrency", "shed_load", "sync_wait_ms", "cache_floor_s", "visitor_budget_pct"]),
     value: z.any(),
     reason: z.string().max(500),
   },

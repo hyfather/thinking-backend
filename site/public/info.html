@@ -8,9 +8,9 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=13">
+<link rel="stylesheet" href="/info.css?v=14">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=13" defer></script>
+<script src="/info.js?v=14" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -29,7 +29,7 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">Accounts and quiz scoring have no code backend. It's a Model-Served API hosted by Nginx running a pool of Claude SDK workers that receive the HTTP Request payload, write SQL as needed, and then generate a Response payload this frontend receives and renders.</p>
-    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, and contextualizes usage analytics and server logs before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while.</p>
+    <p class="lede">In addition to hosting the Model-Served API, the "Thinking Backend" also manages Nginx config, can ban misbehaving IPs, feeds probing clients decoys laced with canary tokens, and contextualizes usage analytics and server logs before responding. When its traffic shows an attack starting, it ratchets up: every request goes to a stronger model and the ops agent checks in more often, until things have been quiet for a while. All of that thinking costs money, so it runs on a budget: as much as the app is worth defending, and no more.</p>
     <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Read more here: Production Is No Place for Code</a></p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
@@ -63,6 +63,25 @@ deploy/hosted.sh</code></pre>
       </figure>
     </div>
     <p class="note">The level is a reflex, not a judge: these counts only decide how much model each request gets, and the model reading it still decides what it may do. It goes up the moment a line crosses its mark and comes down one step per 5 quiet minutes. A visitor whose own traffic looks wrong gets one level more than everyone else.</p>
+  </section>
+
+  <section class="budget st-ok" id="budget" aria-labelledby="budget-h" hidden>
+    <div class="sec-h"><h2 class="label" id="budget-h">Thinking budget</h2><span class="sub" id="budget-sub"></span></div>
+    <p class="budget-lede">Every answer here is written by a model, and every one costs money. The site spends it like a security budget: as much as defending this app is worth, more on the visitors who look wrong, and never more than its owner allows. Past that, requests that need the model are turned away until the money frees up. Answers that need no model carry on.</p>
+    <div class="gauges" id="budget-gauges"></div>
+    <p class="budget-state" id="budget-state" role="status" aria-live="polite"></p>
+    <dl class="stats" id="budget-stats"></dl>
+    <div class="pair">
+      <figure>
+        <figcaption><span class="cap">Where it went</span><span class="sub">per hour, the last 24 hours</span></figcaption>
+        <div class="chart" id="c-budget"></div>
+      </figure>
+      <figure>
+        <figcaption><span class="cap">The price of alertness</span><span class="sub">what a request costs at each alert level</span></figcaption>
+        <ol class="ladder costs" id="budget-costs" aria-label="Cost of a request at each alert level"></ol>
+      </figure>
+    </div>
+    <p class="note" id="budget-note"></p>
   </section>
 
   <section class="decoys" id="decoys" aria-labelledby="decoys-h" hidden>
