@@ -4,7 +4,8 @@
 // (per-second or per-minute points: requests by tier, the agent pool, spend, the
 // machine's CPU and memory), /_ia/info/stream (the same points live), /_ia/info/feed
 // (recent agent runs), /_ia/info/overview (models, safeguards, ops log, visitors) and
-// /_ia/info/alert (the alert level: where it is, why, what each level runs).
+// /_ia/info/alert (the alert level: where it is, why, what each level runs) and
+// /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -68,7 +69,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { decoys: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -91,6 +92,7 @@
     login_failures: "Password guesses",
     restricted: "Blocked by the agent",
     banned: "Addresses banned",
+    canaries: "Canaries sent back",
   };
   const shortModel = (m) => (m ? m.replace(/^claude-/, "") : "none");
   const cadence = (s) => (!s ? "no ops agent" : s % 60 ? `ops check every ${s} s` : s === 60 ? "ops check every minute" : `ops check every ${s / 60} min`);
@@ -165,6 +167,44 @@
       li.title = new Date(c.at).toLocaleString();
       log.append(li);
     }
+  }
+
+  // ---------------------------------------------------------------- decoys
+  // Misleading answers for clients that are probing (src/decoy.ts): how many, and which of
+  // the canary tokens in them came back. Counts only, never who.
+  const WHERE = {
+    "authorization header": "the Authorization header",
+    cookie: "a cookie",
+    header: "a request header",
+    "query string": "the query string",
+    path: "the URL path",
+    body: "the request body",
+  };
+  const after = (s) => (s < 5 ? "seconds" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172_800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} days`);
+  function renderDecoys() {
+    const d = state.decoys;
+    if (!d) return;
+    $("decoys").hidden = !d.enabled;
+    if (!d.enabled) return;
+    const stats = $("decoy-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Decoys served", compact(d.served_24h)),
+      stat("Canaries handed out", compact(d.canaries_24h)),
+      stat("Sent back", compact(d.sent_back_24h), d.sent_back_24h ? "each one blocked whoever sent it" : "nobody has taken the bait yet"),
+    );
+    const log = $("decoy-log");
+    log.textContent = "";
+    if (!d.trips.length) log.append(el("li", "empty-note", "No canary has come back yet."));
+    for (const t of d.trips) {
+      const li = el("li", "t-crit");
+      const text = el("span");
+      text.append("A fake ", el("code", null, t.name), ` came back in ${WHERE[t.where] ?? t.where}, ${after(t.after_s)} after a decoy handed it out.`, t.same_visitor ? " Blocked." : " It came from another browser or address than the one it was handed to: both blocked.");
+      li.append(el("span", "dot"), el("span", "when", ago(t.at)), text);
+      li.title = new Date(t.at).toLocaleString();
+      log.append(li);
+    }
+    $("decoy-note").textContent = `Only a visitor whose own traffic looks wrong (scanner paths, guessed endpoints, requests the agent keeps turning down) can get a decoy, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
   }
 
   // ---------------------------------------------------------------- the agent's latency
@@ -646,6 +686,12 @@
         tag.title = `Ran at alert level ${LEVEL_NAME[it.level] ?? it.level}: on the model for that level`;
         what.append(tag);
       }
+      if (it.decoy) {
+        // the owner's view only: everyone else sees a decoy as its status
+        const tag = el("span", "lvl-tag decoy-tag", "decoy");
+        tag.title = "Answered with a decoy: a made-up response with canary tokens in it. Only the site's owner sees this.";
+        what.append(tag);
+      }
       tr.append(first, time, what, el("td", "c-num", text), el("td", "c-num", total != null ? secs(total) : "–"), el("td", "c-num", it.turns ?? "–"), el("td", "c-num", it.cost_usd ? usd(it.cost_usd) : "–"), line, el("td", "c-open"));
       tr.tabIndex = 0;
       tr.setAttribute("role", "button");
@@ -812,6 +858,12 @@
       renderAlert();
     } catch {}
   }
+  async function loadDecoys() {
+    try {
+      state.decoys = await getJSON("/_ia/info/decoys");
+      renderDecoys();
+    } catch {}
+  }
   async function loadOverview() {
     try {
       state.overview = await getJSON("/_ia/info/overview");
@@ -851,7 +903,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -868,9 +920,10 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys()));
 
   loadAlert();
+  loadDecoys();
   loadOverview();
   loadFeed();
   setRange(state.range);

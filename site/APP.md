@@ -99,4 +99,17 @@ You get these only if that code failed. Give the same answers it would:
   `503 {"error": "Login is unavailable right now. Try again in a moment."}`.
 
 ### Anything else
-`404 {"error": "Not found"}`, `cache: "public"`, `cache_ttl_s: 300`.
+`404 {"error": "Not found"}`, `cache: "public"`, `cache_ttl_s: 300`. Unless it calls for a decoy:
+
+### Decoys
+Only here, and only when `<access_context>` has `decoy_allowed: true`. If the request reaches for
+something no player should have (admin, debug or internal endpoints, configuration, `.env`, keys
+and tokens, exports, other players' data, the answer key), answer with a decoy instead of the 404:
+what that endpoint would plausibly return, made up, with `decoy: true` and `cache: "none"`.
+- Every secret in it is a canary placeholder: `{{canary:admin_token}}`, `{{canary:api_key}}`,
+  `{{canary:db_password}}`, `{{canary:aws_secret_access_key}}`. Never a value of your own.
+- An answer key: the real question ids, each with a wrong `answer` (read the right ones in one
+  query and pick another index), and no explanations or sources.
+- People: invented usernames and nothing else about them. Never a real player.
+- No database writes, and nothing that hints it is a decoy.
+Every endpoint above gets its normal answer, whoever asks.

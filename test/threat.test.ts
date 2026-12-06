@@ -29,7 +29,7 @@ import {
   writeHold,
 } from "../src/threat.ts";
 
-const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0 };
+const quiet: Signals = { probes: 0, probers: 0, api_404: 0, rate_limited: 0, login_failures: 0, restricted: 0, banned: 0, canaries: 0 };
 const sig = (s: Partial<Signals>): Signals => ({ ...quiet, ...s });
 
 describe("judge: signals to a level", () => {
@@ -194,7 +194,7 @@ describe("one visitor", () => {
 
   it("remembers the agent's refusals after a pause", () => {
     // nothing from them in the last 15 minutes, three refusals within the hour
-    const back = access(null, { recent_agent_decisions: [{ route: "POST /api/register", n: 3, ok: 0, held: 0, rejected: 3, failed: 0 }] });
+    const back = access(null, { recent_agent_decisions: [{ route: "POST /api/register", n: 3, ok: 0, held: 0, rejected: 3, failed: 0, decoyed: 0 }] });
     assert.deepEqual(visitorFlags(back), ["3 requests turned down by the agent in the last hour"]);
   });
 
@@ -202,7 +202,7 @@ describe("one visitor", () => {
     assert.deepEqual(visitorFlags(access({ probes: ["/.env"] })), ["requested scanner paths"]);
     assert.deepEqual(visitorFlags(access({ login_failures: 5 })), ["5 failed logins"]);
     assert.deepEqual(visitorFlags(access({ rate_limited: 7 })), ["refused for rate 7 times"]);
-    assert.equal(visitorFlags(access({}, { recent_agent_decisions: [{ route: "POST /api/register", n: 4, ok: 1, held: 0, rejected: 3, failed: 0 }] })).length, 1);
+    assert.equal(visitorFlags(access({}, { recent_agent_decisions: [{ route: "POST /api/register", n: 4, ok: 1, held: 0, rejected: 3, failed: 0, decoyed: 0 }] })).length, 1);
   });
 
   it("does not flag a crowd behind one address (an office, a campus, a mobile carrier)", () => {

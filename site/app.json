@@ -16,7 +16,8 @@
     },
     {
       "match": "* /api/*",
-      "priority": 5
+      "priority": 5,
+      "decoys": true
     }
   ],
   "hidden_columns": ["users.password_hash"],

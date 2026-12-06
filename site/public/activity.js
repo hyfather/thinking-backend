@@ -253,6 +253,7 @@
     // Line 2: when and what. Line 3: who answered and what it took. Line 4: who asked.
     function handledLine(it) {
       const parts = [(BY[it.handled_by] ?? [it.handled_by])[0]];
+      if (it.decoy) parts.push("decoy"); // the owner's view only
       const j = it.job;
       if (!j) {
         if (it.ms != null) parts.push(dur(it.ms));
@@ -357,6 +358,13 @@
             break;
           case "error":
             out.push({ t: rel(s.at), what: "Failed", io: [s.message], bad: true });
+            break;
+          case "decoy": // only the site's owner gets these steps (src/decoy.ts)
+            out.push(
+              s.served
+                ? { t: rel(s.at), what: "Answered with a decoy" + (s.canaries.length ? ", canary tokens filled in" : ""), io: [...(s.canaries.length ? ["canaries: " + s.canaries.join(", ")] : []), ...(s.discarded ? [`${s.discarded} database change${s.discarded === 1 ? "" : "s"} thrown away`] : [])] }
+                : { t: rel(s.at), what: "Decoy refused by the platform: answered 404 instead", io: [s.why ?? ""], bad: true },
+            );
             break;
           case "result":
             out.push({

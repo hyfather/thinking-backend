@@ -91,7 +91,8 @@ gateway is the same code.
    │  collapses identical concurrent requests
    ▼
  gateway :8080  (src/gateway.ts, one Node process)
-   │  1. verify the session cookie, redact password fields
+   │  1. verify the session cookie, redact password fields, turn away blocked visitors
+   │     and anyone sending back a canary token from a decoy
    │  2. the app's own code, site/bff.js: lookups, validation, login (read-only database)
    │  3. response cache   4. compiled handlers   5. enqueue a job at its alert level
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
@@ -131,6 +132,11 @@ stuff, but a fixed rule can't keep up with an attacker who reads your responses 
 So any request that changes state is decided by a model that has read the input and the
 context around it. It can refuse, block the visitor for an hour, or hand the case to a
 person. The ops agent can ban an address or shed load.
+
+And it can lie. Ask this API for its admin config after a few minutes of probing and you
+may get one, with an admin token in it. The answer is made up and the token is a canary:
+it exists nowhere else, and the request that sends it back gets its sender blocked and puts
+the site on alert. Static code can't do that. See [Decoys](#decoys).
 
 The business logic lives in `site/APP.md`, in plain English, and that file is the agent's
 system prompt. The agent writes its own queries and the platform controls what they can
@@ -172,8 +178,13 @@ not judgement: fixed thresholds on scanner probes, password guesses and the like
 agent can raise the level when it sees what the counts miss; only time or an operator
 lowers a false alarm.
 
-It also doesn't lie to clients that are probing it. The essay floats feeding them
-misleading data. Here they get refused, restricted or banned.
+Decoys only reach requests the agent sees. On EC2 nginx answers `/.env` and the other
+scanner paths itself, and on Vercel only `/api/` gets to the backend, so the fake `.env` a
+scanner can be handed lives at `/api/.env`. A decoy is only as convincing as the model
+writing it, and a careful attacker can still spot one: ask the same thing from a clean
+address and compare, or watch the public run list on `/info`, where a decoy shows as a 200
+on a path that otherwise answers 404. Decoys have been checked on the mock engine, not yet
+against a real attacker.
 
 ## What is in this repository
 
@@ -240,6 +251,7 @@ sudo ia migrate           # apply pending site/migrations now
 sudo ia handlers          # code the agent proposed; `ia handler <id>`, `ia promote <id>`
 sudo ia escalations       # what the agent handed to humans
 sudo ia restrictions      # visitors the agent temporarily blocked; `ia unrestrict <prefix|all>`
+sudo ia decoys            # decoys served, the canary tokens in them, which came back and from where
 sudo ia bans              # addresses nginx refuses; `ia ban <ip> [hours] [why]`, `ia unban <ip|all>`
 sudo ia events            # ops log: knob changes, ops checks, bans
 sudo ia ops               # run the ops agent now
@@ -261,8 +273,9 @@ new migrations) without dropping work. Changes under `src/` need a restart.
   (about a millisecond, no model) or hands the request to the agent, optionally rewritten and
   with sealed values (below). The quiz serves the next question, the leaderboard and the
   review this way, validates input, and handles passwords.
-- `app.json`: routes (priority, how long to hold a request, warm `spares`), `hidden_columns`,
-  and the `egress` allowlist for third-party APIs.
+- `app.json`: routes (priority, how long to hold a request, warm `spares`, whether the
+  agent may answer with a [decoy](#decoys)), `hidden_columns`, and the `egress` allowlist for
+  third-party APIs.
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
   model, effort, advisor and fallback, and `levels`: what replaces them while the site is on
   alert, and how often the ops agent checks in then.
@@ -341,7 +354,8 @@ Every request the agent handles comes with an `<access_context>` the platform co
 nginx's log and the agent's own past decisions for that visitor (a salted hash of IP and user
 agent): request rate, status mix, rate-limit hits, scanner probes, recent refusals. `APP.md`
 says what the app considers abuse. With `restrict_client` the request agent can turn away the
-visitor behind the current request for up to an hour.
+visitor behind the current request for up to an hour. A visitor who is probing can also be
+answered with a [decoy](#decoys).
 
 The ops agent can also make nginx refuse an address with `ban_ip`. It does not edit nginx's
 configuration: it adds a bounded row (single public addresses, at most `IA_BAN_MAX_HOURS`,
@@ -369,6 +383,7 @@ agent neither multiplies an attacker nor splits one:
 | Password guesses: failed logins from addresses with 3 or more | 10 | 100 |
 | Visitors the request agent blocked | 1 | 3 |
 | Addresses banned | 1 | 2 |
+| Canary tokens sent back from a [decoy](#decoys) | 1 | 2 |
 
 Two kinds of trouble at once (scanning, flooding, password guessing) is an attack, whatever
 each adds up to. The level goes up the moment a threshold is crossed and comes down one step
@@ -416,6 +431,56 @@ shown.
 
 On Vercel, requests for paths outside `/api/` never reach the backend, so it only sees the
 scanner probes aimed at the API.
+
+## Decoys
+
+The essay says the model "reads the access logs, sees one client probing for a pattern, and
+on the next run it can ... respond with intentionally misleading data". This does that.
+
+A visitor whose own traffic looks wrong (the same list that earns closer attention under
+[Alert levels](#alert-levels): scanner paths, failed logins, rate-limit hits, missing pages,
+requests the agent turned down) asks for something nobody should have: an admin endpoint,
+`/api/.env`, the configuration, an export, the answer key. Instead of a 404 the agent
+writes what that endpoint would plausibly return, made up, and marks it `decoy: true`.
+Wherever a secret would go it writes a placeholder:
+
+```json
+{"admin_token": "{{canary:admin_token}}", "database": {"password": "{{canary:db_password}}"}}
+```
+
+The worker swaps each placeholder for a canary token, a fresh value shaped like the secret
+it stands in for (40 hex characters for a token, `AKIA...` for an AWS key, four dashed
+groups for a password), and records which visitor it went to. The gateway checks every
+request for live canaries: the path, the query, every header (Basic credentials decoded),
+the body. Nobody has a reason to send one back except someone who took the bait, so the
+first request that carries one is proof, not a guess. That request gets the same 403 as any
+blocked visitor, the sender and the visitor the decoy went to are blocked for an hour, the
+alert level counts it, and the ops agent is told the address.
+
+`src/decoy.ts` holds the line whatever the model does, a prompt-injected agent included:
+
+- A decoy is served only on a route whose `app.json` entry says `"decoys": true` (the quiz:
+  `* /api/*`, the paths it doesn't have), and only to a visitor the platform has flagged from
+  the access log. Anyone else gets a plain 404 in its place, and the agent is told up front
+  (`decoy_allowed` in `<access_context>`), so it rarely tries.
+- A decoy's database writes are thrown away.
+- A decoy is never cached, at the gateway or the edge, and never reaches another visitor: a
+  flagged visitor skips the shared cache and never joins someone else's job, and a decoy's
+  job id fetched by anyone else answers 404. Since one URL on such a route can be a decoy
+  for one visitor and a 404 for the next, the edge keeps none of the agent's answers there;
+  the gateway's cache still does.
+- A placeholder never reaches the client unreplaced, and at most 8 canaries go in one decoy.
+
+What makes a good decoy for this app is in `site/APP.md`: secrets as placeholders, an
+answer key with every answer wrong, invented players. `robots.txt` asks crawlers to stay
+out of `/api/admin/`, which doesn't exist: the oldest honeypot trick there is.
+
+`/info` shows how many decoys went out in the last 24 hours, how many canaries, and every
+one that came back (which secret, where in the request, how long after), never who. A
+decoy's own visitor sees an ordinary answer, in the response and in their Activity panel;
+the owner sees which runs were decoys. `sudo ia decoys` lists them with the canaries in
+each and the address each canary came back from. Remove `"decoys": true` from `app.json` to
+turn it off.
 
 ## Traffic log
 
@@ -494,16 +559,16 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 50 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 53 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (28) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307) |
-| `hijacked` (13) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor |
-| `model` (9) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136) |
+| `edge` (29) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001) |
+| `hijacked` (14) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache |
+| `model` (10) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes) |
 
 ```bash
 npm run attacktest                                   # throwaway mock instance: edge + hijacked
@@ -541,7 +606,10 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   instance before relying on it.
 - nginx on that instance has no njs module, so the edge cache there runs on short TTLs.
 - Alert levels have been checked on the mock engine (`npm test`, attack case E28, the load
-  test staying calm) and not yet against the real model or a real attack. The thresholds
+  test staying calm) and not yet against the real model or a real attack.
+- Decoys have been checked on the mock engine (`npm test`, attack cases E29 and H14) and not
+  yet against the real model: M02 and M10 are the cases to run with `--target` once a real
+  engine is up. The thresholds
   are a first guess; expect to tune them once real traffic has been through.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`

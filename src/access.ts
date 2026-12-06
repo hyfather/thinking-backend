@@ -52,7 +52,8 @@ export interface AccessContext {
     probes: string[];
   } | null; // null: no traffic seen from this visitor in the window
   same_ip: { other_clients: number; requests: number; last_min: number } | null;
-  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number }[];
+  // decoyed: answered with a decoy (src/decoy.ts), not counted as ok
+  recent_agent_decisions: { route: string; n: number; ok: number; held: number; rejected: number; failed: number; decoyed: number }[];
   recent_rejections: string[];
   site: { requests_last_min: number; clients_last_min: number; rate_limited_last_min: number };
   restricted_until: string | null;
@@ -221,19 +222,22 @@ export class AccessTracker {
          ORDER BY created_at DESC LIMIT 100`,
       )
       .all(client, now - 3_600_000) as { route: string; state: string; response: string | null }[];
-    const byRoute = new Map<string, { route: string; n: number; ok: number; held: number; rejected: number; failed: number }>();
+    const byRoute = new Map<string, AccessContext["recent_agent_decisions"][number]>();
     const reasons: string[] = [];
     for (const j of jobs) {
-      const r = byRoute.get(j.route) ?? { route: j.route, n: 0, ok: 0, held: 0, rejected: 0, failed: 0 };
+      const r = byRoute.get(j.route) ?? { route: j.route, n: 0, ok: 0, held: 0, rejected: 0, failed: 0, decoyed: 0 };
       r.n++;
       let status = 0;
       let err = "";
+      let decoy = false;
       try {
         const res = j.response ? JSON.parse(j.response) : null;
         status = res?.status ?? 0;
-        if (status >= 400 && status < 500) err = String(JSON.parse(res.body)?.error ?? "");
+        decoy = res?.decoy === true;
+        if (status >= 400 && status < 500 && !decoy) err = String(JSON.parse(res.body)?.error ?? "");
       } catch {}
-      if (j.state === "failed" || status >= 500) r.failed++;
+      if (decoy) r.decoyed++;
+      else if (j.state === "failed" || status >= 500) r.failed++;
       else if (status === 202) r.held++;
       else if (status >= 400) r.rejected++;
       else r.ok++;

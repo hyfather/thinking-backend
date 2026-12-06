@@ -69,7 +69,7 @@ export function claim(db: DB, worker: string, leaseMs: number): JobRow | null {
 export function complete(db: DB, id: string, response: HttpResponse, stats: RunStats | null): void {
   db.prepare(
     `UPDATE jobs SET state = 'done', response = ?, finished_at = ?, lease_until = NULL,
-       model = ?, warm = ?, turns = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, model_usage = ?
+       model = ?, warm = ?, turns = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, model_usage = ?, decoy = ?
      WHERE id = ?`,
   ).run(
     JSON.stringify(response),
@@ -82,6 +82,7 @@ export function complete(db: DB, id: string, response: HttpResponse, stats: RunS
     stats?.output_tokens ?? null,
     stats?.cache_read_tokens ?? null,
     stats?.model_usage ? JSON.stringify(stats.model_usage) : null,
+    response.decoy ? 1 : null,
     id,
   );
 }
@@ -194,6 +195,7 @@ export function prune(db: DB, olderThanMs: number): void {
   db.prepare("DELETE FROM events WHERE at < ?").run(cutoff);
   db.prepare("DELETE FROM activity WHERE at < ?").run(cutoff);
   db.prepare("DELETE FROM cache WHERE expires_at < ?").run(Date.now());
+  db.prepare("DELETE FROM canaries WHERE expires_at < ?").run(Date.now());
 }
 
 export function errorResponse(status: number, message: string): HttpResponse {

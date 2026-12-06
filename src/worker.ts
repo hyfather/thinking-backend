@@ -4,12 +4,13 @@ import { expireBans } from "./bans.ts";
 import { cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, effectiveModels, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, knobDefaults, type Knobs, noteEdgeRoute, openDb } from "./db.ts";
+import { decoysOn, finishDecoy, wantsDecoy } from "./decoy.ts";
 import { ClaudeEngine, EngineError } from "./engine/claude.ts";
 import { MockEngine } from "./engine/mock.ts";
 import type { Engine, Profile } from "./engine/types.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
-import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, RESPONSE_SCHEMA } from "./prompt.ts";
+import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
 import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
 import { AppStore } from "./store.ts";
 import { toolsFor } from "./tools.ts";
@@ -124,7 +125,7 @@ export class Worker {
         maxTurns,
         systemPrompt,
         tools: toolsFor(kind, this.cfg, this.app),
-        schema: (kind === "ops" ? OPS_SCHEMA : RESPONSE_SCHEMA) as unknown as Record<string, unknown>,
+        schema: kind === "ops" ? (OPS_SCHEMA as unknown as Record<string, unknown>) : responseSchema(decoysOn(this.app)),
       };
       this.profiles.set(key, p);
     }
@@ -267,10 +268,13 @@ export class Worker {
     let message: string;
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
+    let access: { alert?: { visitor?: string[] } } | undefined; // platform-computed when the request was queued
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
-      const { access, ...request } = JSON.parse(job.request) as NormalizedRequest & { access?: unknown };
+      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access };
+      const { access: a, ...request } = parsed;
+      access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
       profile = this.profileFor("http", route, level);
@@ -316,8 +320,15 @@ export class Worker {
         return;
       }
 
-      const response = sanitizeResponse(res.output);
-      if (response.status < 500) {
+      let response = sanitizeResponse(res.output);
+      if (wantsDecoy(res.output, response)) {
+        // A decoy (src/decoy.ts). Whether it is served or replaced by a plain 404, nothing it
+        // wrote is committed: a made-up answer never changes real data.
+        const d = finishDecoy(this.db, response, { route, visitor: access?.alert?.visitor }, { client: job.client, job: job.id, route: job.route });
+        trace.add({ kind: "decoy", served: d.served, canaries: d.served ? d.canaries : [], discarded: tx.pendingWrites().length, ...(d.served ? {} : { why: d.why }) });
+        if (!d.served) log.warn("decoy.refused", { job: job.id, route: job.route, why: d.why });
+        response = d.response;
+      } else if (response.status < 500) {
         const writes = tx.pendingWrites();
         const conflict = tx.commit();
         if (conflict) {
