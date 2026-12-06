@@ -5,6 +5,7 @@ import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
+import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_FILES, type ReleaseFile, rollBack, rollbackCheck, rollForward, servingNow, storedRelease, who } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { ticketList } from "./support.ts";
 import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
@@ -315,6 +316,105 @@ switch (cmd) {
     break;
   }
 
+  case "releases": {
+    // every release the backend has run, which one is live and how it got there, and whether the
+    // ops agent could roll back now (src/releases.ts)
+    const live = liveRelease(db);
+    const disk = diskReleaseId(db);
+    const all = periods(db);
+    const ids = [...new Set(all.map((p) => p.release).reverse())].slice(0, 12);
+    const iso = (t: number | null) => (t ? new Date(t).toISOString().replace(/\.\d+Z$/, "Z") : "");
+    table(
+      ids.map((id) => {
+        const r = storedRelease(db, id);
+        const last = all.filter((p) => p.release === id).pop()!;
+        const runs = db.prepare("SELECT COUNT(*) AS n, SUM(state = 'failed' OR CAST(json_extract(response, '$.status') AS INTEGER) >= 500) AS bad FROM jobs WHERE kind = 'http' AND release = ?").get(id) as { n: number; bad: number | null };
+        return {
+          release: id,
+          label: r?.label ?? "",
+          "": [id === live?.release ? "LIVE" : "", id === disk ? "on disk" : ""].filter(Boolean).join(", "),
+          "last went live": iso(last.at),
+          how: `${last.how} (${who(last.by)})`,
+          runs: runs.n,
+          "failed %": runs.n ? Math.round(((runs.bad ?? 0) / runs.n) * 1000) / 10 : 0,
+          stored: r ? "yes" : "pruned",
+        };
+      }),
+    );
+    const c = comparison(db);
+    if (c) {
+      const pick = (h: typeof c.now) => ({ runs: h.runs, failed: h.failed, "5xx": h.server_errors, "4xx": h.refused, complaints: h.complaints.bug + h.complaints.dispute + h.complaints.slow, "trouble %": h.trouble_pct, "trouble from addresses": h.trouble_addresses, "top address %": h.top_address_share_pct, "p50 ms": h.p50_ms, "$/run": h.usd_per_run });
+      console.log(`\nlive ${c.live.release} since its deploy, against ${c.live.prev} while it was live:`);
+      table([{ release: c.live.release, ...pick(c.now) }, { release: c.live.prev!, ...pick(c.before) }]);
+    }
+    const chk = rollbackCheck(db);
+    out(`\nthe ops agent ${chk.ok ? `could roll back now, to ${chk.to}` : `can't roll back now: ${chk.why}`}`);
+    // Which release each process actually runs: a release that won't load leaves one behind.
+    const sv = servingNow(db);
+    const fresh = (x: { release: string; at: number } | null) => (x && Date.now() - x.at < 30_000 ? x.release : null);
+    const g = fresh(sv.gateway);
+    const w = fresh(sv.worker);
+    out(`running: gateway ${g ?? "(no recent heartbeat)"}, worker ${w ?? "(no recent heartbeat)"}`);
+    if ((g && g !== live?.release) || (w && w !== live?.release)) out(`WARNING: not every process runs the live release ${live?.release}: see \`ia events\` for release.load_failed`);
+    const changes = all.slice(-8).reverse().filter((p) => p.how !== "deploy");
+    if (changes.length) {
+      console.log("\nrollbacks and rollforwards:");
+      table(changes.map((p) => ({ at: iso(p.at), how: p.how, from: p.prev ?? "", to: p.release, by: p.by, reason: p.reason.slice(0, 100) })));
+    }
+    out("\nia release <id> [file]   a release's files | ia rollback [<id>|<label>] [reason]   | ia rollforward [reason]");
+    break;
+  }
+
+  case "release": {
+    // ia release <id|label> [APP.md|app.json|models.json|bff.js]: what a stored release ran
+    const [want, file] = args;
+    const found = want ? findRelease(db, want) : { error: "no release given" };
+    const r = "id" in found ? storedRelease(db, found.id) : null;
+    if (!r) {
+      out(`${"error" in found ? `${found.error}. ` : ""}usage: release <id, its start, or label> [APP.md|app.json|models.json|bff.js]   (ia releases lists them)`);
+      process.exitCode = 1;
+      break;
+    }
+    if (file) {
+      if (!(RELEASE_FILES as readonly string[]).includes(file)) {
+        out(`no such file in a release: ${file} (${RELEASE_FILES.join(", ")})`);
+        process.exitCode = 1;
+      } else console.log(r.files[file as ReleaseFile] ?? `(${file} was not in this release)`);
+      break;
+    }
+    out({ id: r.id, label: r.label, first_seen: new Date(r.first_seen).toISOString(), migrations: r.migrations, files: Object.fromEntries(RELEASE_FILES.map((f) => [f, r.files[f] === null ? null : `${r.files[f]!.length} chars`])) });
+    break;
+  }
+
+  case "rollback": {
+    // ia rollback                    back to the release before the live one
+    // ia rollback <id|label> [why]   to any stored release
+    // The first word names a release only if it is one; the rest is the reason (shown on /info).
+    const [first, ...rest] = args;
+    const named = !!first && "id" in findRelease(db, first);
+    const reason = (named ? rest : args).join(" ") || "rolled back by the operator";
+    const r = rollBack(db, { by: "operator", reason, to: named ? first : null, dirs: config });
+    if (!r.ok) {
+      out(`not rolled back: ${r.why}`);
+      process.exitCode = 1;
+      break;
+    }
+    out(`live: ${r.to} (was ${r.from}). The gateway and the worker switch within 2 s; a new deploy, or \`ia rollforward\`, puts the release on disk back.`);
+    if (r.schema.length) out(`note: the schema has moved on since ${r.to} (${r.schema.join(", ")}): migrations only go forward, so it runs on today's tables.`);
+    break;
+  }
+
+  case "rollforward": {
+    const r = rollForward(db, { by: "operator", reason: args.join(" ") || "rolled forward by the operator", dirs: config });
+    if (!r.ok) {
+      out(`nothing to do: ${r.why}`);
+      process.exitCode = 1;
+      break;
+    }
+    out(`live: ${r.to}, the release on disk (was ${r.from}). The ops agent won't roll this one back: it is yours now.`);
+    break;
+  }
+
   case "cache-clear":
     cacheInvalidateAll(db);
     out("gateway cache cleared (nginx: sudo find /var/cache/nginx/ia -type f -delete)");
@@ -337,6 +437,10 @@ switch (cmd) {
   db                       app database: tables, rows, schema, migrations
   sql "<select>"           read-only query on the app database
   migrate                  apply pending site/migrations now
+  releases                 what the site runs, every release before it, and the way back
+  release <id> [file]      one stored release, or one of its files (APP.md, app.json, models.json, bff.js)
+  rollback [<id>] [why]    put the site back on the previous release (or a stored one); the why is shown on /info
+  rollforward [why]        put the release on disk back live, after a rollback; the why is shown on /info
   escalations              tickets the agent handed to humans
   restrictions             visitors the agent temporarily blocked
   tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals

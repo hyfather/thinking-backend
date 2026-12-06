@@ -91,7 +91,7 @@ const json = (status: number, body: unknown, cache: "public" | "private" | "none
 // A mechanical version of site/APP.md (no judgement of usernames or bots). It stores
 // sealed values the way the model is told to: by placeholder, without seeing them.
 export const quiz: MockScript = async ({ profile, message, call }) => {
-  if (profile.kind === "ops") return { healthy: true, summary: "mock ops check", actions: [] };
+  if (profile.kind === "ops") return mockOps(message, call);
   const req = parseRequest(message);
   let body: Record<string, unknown> = {};
   try {
@@ -142,6 +142,22 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);
   return json(404, { error: "Not found" });
 };
+
+// The ops agent, mechanically: healthy, unless the live release (src/releases.ts) is a fresh
+// deploy with plenty of trouble that isn't one address's doing, and the platform says a rollback
+// would go through. The model weighs more than this; the platform's limits hold either way.
+async function mockOps(message: string, call: MockCall) {
+  const rel = parseTag(message, "releases");
+  const now = rel?.since_deploy;
+  if (rel?.rollback?.possible && now && now.trouble_pct >= 20 && now.top_address_share_pct < 50 && now.trouble_pct > (rel.previous_release_when_live?.trouble_pct ?? 0) * 2) {
+    const reason = `Since release ${rel.live.id} went live ${now.runs} runs: ${now.trouble_pct}% in trouble across ${now.trouble_addresses} addresses, against ${rel.previous_release_when_live.trouble_pct}% for ${rel.previous.id} (mock)`;
+    const r = await call("rollback_release", { reason });
+    return r.error
+      ? { healthy: false, summary: `Release ${rel.live.id} looks bad; the platform refused the rollback: ${r.error}`, actions: [] }
+      : { healthy: false, summary: `Rolled back release ${r.from} to ${r.to}: ${reason}`, actions: [`rollback_release ${r.from} -> ${r.to}`] };
+  }
+  return { healthy: true, summary: "mock ops check", actions: [] };
+}
 
 // What a probing visitor reaches for: secrets, settings, admin and debug endpoints, the answer key.
 const SENSITIVE = /(^|\/)(\.env|admin|config|debug|internal|export|backup|secrets?|keys?|credentials?|tokens?|answers?)(\/|\.|$)/i;

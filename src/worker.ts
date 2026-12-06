@@ -14,6 +14,7 @@ import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { httpSystemPrompt, httpUserMessage, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
 import { claim, complete, enqueue, errorResponse, fail, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
+import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { AppStore } from "./store.ts";
 import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
 import { toolsFor } from "./tools.ts";
@@ -68,6 +69,11 @@ export class Worker {
   private spared = new Map<string, Profile>(); // profiles that have warm spares now
   private alertCache: { at: number; v: Assessment } = { at: 0, v: calmAssessment(0) };
   private ops = { lastAt: Date.now(), lastLevel: "calm" as Level }; // the last scheduled ops check
+  // Releases (src/releases.ts): the one on disk, the one this process runs, and one that
+  // wouldn't load (not tried again until the live release changes).
+  private diskRelease = "";
+  serving = "";
+  private unloadable: { id: string; at: number } | null = null; // tried again a minute later, or when the live one changes
   // The page-view log (traffic.duckdb). This process is its only writer; null = off or failed to open.
   traffic: TrafficStore | null = null;
 
@@ -76,20 +82,62 @@ export class Worker {
     this.store = store;
     this.cfg = cfg;
     this.engine = engine;
+    this.noteDisk();
     this.loadConfig();
   }
 
   // Re-read site/APP.md, app.json, models.json and apply new migrations (SIGHUP).
   async reload(): Promise<void> {
-    const { app } = loadApp(this.cfg.siteDir); // validate before touching anything
-    void app;
+    loadApp(this.cfg.siteDir); // validate before touching anything
     const applied = await this.store.migrate(this.db);
     if (applied.length) event(this.db, "info", "store.migrated", { migrations: applied });
+    this.noteDisk();
+    this.unloadable = null;
     this.loadConfig();
   }
 
+  // What is on disk, recorded as a release: a deploy, when it is new (src/releases.ts). It was
+  // validated first, so a deploy that doesn't load never becomes the live release.
+  private noteDisk(): void {
+    loadApp(this.cfg.siteDir);
+    const r = readRelease(this.cfg.siteDir);
+    this.diskRelease = r.id;
+    noteDisk(this.db, r);
+  }
+
+  // The live release changed (a rollback, or a deploy the gateway noticed first): load it.
+  follow(): void {
+    try {
+      const live = liveRelease(this.db)?.release ?? this.diskRelease;
+      const u = this.unloadable;
+      if (live !== this.serving && (!u || u.id !== live || Date.now() - u.at > 60_000)) this.loadConfig();
+    } catch (e) {
+      log.error("release.follow_failed", { error: (e as Error).message });
+    }
+  }
+
+  // Load the live release: the site directory when it is the one on disk, else its stored copy.
+  // One that won't load leaves the current settings in place (at start, the release on disk).
   private loadConfig(): void {
-    const { app, instructions } = loadApp(this.cfg.siteDir);
+    const want = liveRelease(this.db)?.release ?? this.diskRelease;
+    let loaded: { app: AppConfig; instructions: string };
+    let release = want;
+    try {
+      loaded = loadRelease(this.db, this.cfg, want);
+      this.unloadable = null;
+    } catch (e) {
+      this.unloadable = { id: want, at: Date.now() };
+      log.error("release.load_failed", { release: want, error: (e as Error).message });
+      try {
+        event(this.db, "error", "release.load_failed", { release: want, by: "worker", error: (e as Error).message.slice(0, 300) });
+      } catch {}
+      if (this.serving) return;
+      loaded = loadApp(this.cfg.siteDir);
+      release = this.diskRelease;
+    }
+    const { app, instructions } = loaded;
+    if (this.serving && release !== this.serving) log.warn("release.serving", { release, was: this.serving, by: "worker" });
+    this.serving = release;
     this.store.setHidden(app.hidden_columns);
     // A grant that names a table or column the schema doesn't have refuses every write it was meant for.
     for (const problem of grantProblems(app, (t) => this.store.tableInfo(t))) log.error("grants.problem", { problem });
@@ -154,6 +202,16 @@ export class Worker {
     this.timers.push(setInterval(() => this.beat(), 5_000));
     this.timers.push(setInterval(() => recoverExpired(this.db, this.cfg.maxAttempts), 10_000));
     this.timers.push(setInterval(() => prune(this.db, this.cfg.retainDays * 86_400_000), 10 * 60_000));
+    this.timers.push(setInterval(() => this.follow(), 2_000));
+    this.timers.push(
+      setInterval(() => {
+        try {
+          sweepDirs(this.db, this.cfg.dataDir);
+        } catch (e) {
+          log.warn("release.sweep_failed", { error: (e as Error).message });
+        }
+      }, 3600_000),
+    );
     if (this.cfg.opsIntervalS > 0) {
       // The first check comes one interval after start, at the level the site is at now.
       this.ops = { lastAt: Date.now(), lastLevel: this.alertNow().level };
@@ -186,6 +244,7 @@ export class Worker {
       running: this.running.size,
       rss_mb: Math.round(process.memoryUsage().rss / 1048576),
       knobs: this.knobs(),
+      release: this.serving,
       ...this.stats,
     });
   }
@@ -239,7 +298,7 @@ export class Worker {
       while (!this.stopping && this.running.size < knobs.concurrency) {
         let job: JobRow | null;
         try {
-          job = claim(this.db, this.id, this.cfg.leaseMs);
+          job = claim(this.db, this.id, this.cfg.leaseMs, this.serving || null);
         } catch (e) {
           log.error("worker.claim_failed", { error: (e as Error).message });
           break;
@@ -307,7 +366,7 @@ export class Worker {
       try {
         trigger = String(JSON.parse(job.request).trigger ?? "schedule");
       } catch {}
-      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), deskOn(this.app) ? supportForOps(this.db) : undefined);
+      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), deskOn(this.app) ? supportForOps(this.db) : undefined, releasesForOps(this.db));
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
@@ -377,7 +436,9 @@ export class Worker {
       traceResult(response.status);
       // An answer for a visitor who could be given a decoy is theirs alone, even one the agent
       // made up without saying so: it never goes in the shared cache.
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true) {
+      // Nor does an answer from a release that stopped being live while this run was going (a
+      // rollback): the cache would hand it out under the release that replaced it.
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && (!job.release || liveRelease(this.db)?.release === job.release)) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);
