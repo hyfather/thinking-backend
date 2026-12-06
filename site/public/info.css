@@ -277,6 +277,27 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 }
 .lvl-tag { margin-left: 8px; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lvl); }
 
+/* blast radius: what the agent on each route may write, and the writes the platform refused */
+.blast { padding: 36px 0 8px; border-top: 1px solid var(--border); }
+.blast-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
+.blast figcaption code, .hidden-cols code, .grants code, #blast-log code { font: 12.5px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
+.grants { margin-top: 6px; font-size: 14px; }
+.grants th, .grants td { vertical-align: top; padding: 8px 14px 8px 0; }
+.grants td.route { white-space: nowrap; font-weight: 500; }
+.grants td.route .m { display: block; color: var(--text-secondary); font: 11.5px var(--mono); font-weight: 400; margin-top: 2px; }
+.grants ul { list-style: none; margin: 0; padding: 0; }
+.grants li + li { margin-top: 6px; }
+.grants .none { color: var(--text-secondary); }
+.grants .own { margin-left: 6px; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--good); }
+.grants .what { display: block; margin-top: 2px; color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.hidden-cols { margin: 14px 0 26px; font-size: 14px; line-height: 1.9; max-width: 70ch; }
+.hidden-cols code { white-space: nowrap; }
+.hidden-cols code + code { margin-left: 6px; }
+@media (max-width: 560px) {
+  .grants td.route { white-space: normal; }
+  .grants th, .grants td { padding-right: 10px; }
+}
+
 /* decoys: misleading answers for probing visitors, and the canaries that came back */
 .decoys { padding: 36px 0 8px; border-top: 1px solid var(--border); }
 .decoy-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }

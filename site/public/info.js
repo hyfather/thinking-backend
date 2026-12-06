@@ -8,7 +8,8 @@
 // /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back) and
 // /_ia/info/budget (what the site spends on models, against what its owner allows) and
 // /_ia/info/support (the support desk's tickets by category, and appeals: counts only) and
-// /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason).
+// /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason) and
+// /_ia/info/grants (what the agent on each route may write, and the writes it was refused).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -75,7 +76,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { budget: null, decoys: null, support: null, releases: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   const stat = (k, v, d) => {
     const f = el("div");
@@ -174,6 +175,96 @@
       log.append(li);
     }
     reveal("alert");
+  }
+
+  // ---------------------------------------------------------------- blast radius
+  // What the agent answering each route may write (src/grants.ts), what no agent can read, and
+  // the writes the platform refused. Routes, tables and counts: never who, never what they sent.
+  const list = (xs) => xs.join(", ");
+  const rowsOf = (n) => (n === 1 ? "1 row" : `up to ${n} rows`);
+  function tableWrites(t) {
+    const parts = [];
+    if (t.insert) parts.push(`add ${t.rows ? rowsOf(t.rows) : "rows"}${t.insert === "*" ? "" : `, giving ${list(t.insert)}`}`);
+    if (t.update) parts.push("change " + (t.update === "*" ? "any column" : list(Object.entries(t.update).map(([c, v]) => (v === "*" ? c : `${c} only to ${v.join(" or ")}`)))));
+    if (t.increment) parts.push("count " + (t.increment === "*" ? "in any column" : list(Object.entries(t.increment).map(([c, n]) => (n == null ? c : `${c} by ${n} at most`)))));
+    if (t.delete) parts.push("delete rows");
+    if (t.rows && !t.insert) parts.push(`${rowsOf(t.rows)} per request`);
+    return parts.join("; ");
+  }
+  const REFUSED = {
+    table: (r) => ["write to ", el("code", null, r.table), ", which its route doesn't"],
+    op: (r) => [{ insert: "add", update: "change", delete: "delete", increment: "count in" }[r.op] ?? r.op, " ", el("code", null, r.table), " rows, which its route doesn't"],
+    column: (r) => ["set a column of ", el("code", null, r.table), " its route doesn't"],
+    value: (r) => ["set a column of ", el("code", null, r.table), " to a value its route can't"],
+    owner: (r) => (r.op === "insert" ? ["add a ", el("code", null, r.table), " row for another player"] : [`${{ increment: "count in", delete: "delete" }[r.op] ?? "change"} another player's `, el("code", null, r.table), " row"]),
+    login: (r) => ["write ", el("code", null, r.table), " with nobody logged in"],
+    rows: (r) => ["write more ", el("code", null, r.table), " rows than one request may"],
+    amount: (r) => ["move a counter in ", el("code", null, r.table), " further than one request may"],
+  };
+  function renderBlast() {
+    const g = state.blast;
+    if (!g) return;
+    $("blast").hidden = false;
+    const r = g.refused_24h;
+    const stats = $("blast-stats");
+    stats.textContent = "";
+    stats.append(
+      stat("Writes refused", compact(r.writes), r.writes ? "in the last 24 hours" : "none in the last 24 hours"),
+      stat("Runs that tried", compact(r.runs), r.runs ? "each an agent asked to step outside its route" : "every agent kept to its route"),
+      stat("Visitors flagged for it", compact(r.visitors), "a stronger model and a smaller budget for an hour"),
+    );
+    const t = $("blast-table");
+    t.textContent = "";
+    const thead = el("thead");
+    const hr = el("tr");
+    hr.append(el("th", null, "Route"), el("th", null, "Its agent may"));
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const v of g.routes) {
+      const tr = el("tr");
+      const name = el("td", "route", label(v.route));
+      name.append(el("span", "m", v.route));
+      const what = el("td");
+      if (v.writes === "anything") what.append(el("span", "none", "write anything: this app's routes don't say what they write"));
+      else if (v.writes === "nothing") what.append(el("span", "none", v.thrown_away ? "write nothing (and what it tried would be thrown away)" : "write nothing"));
+      else {
+        const ul = el("ul");
+        for (const w of v.writes) {
+          const li = el("li");
+          li.append(el("code", null, w.table));
+          if (w.own_rows) li.append(el("span", "own", "own rows only"));
+          li.append(el("span", "what", tableWrites(w)));
+          ul.append(li);
+        }
+        what.append(ul);
+      }
+      tr.append(name, what);
+      tbody.append(tr);
+    }
+    t.append(thead, tbody);
+    const hidden = $("blast-hidden");
+    hidden.textContent = "";
+    if (g.hidden.length) {
+      hidden.append("No agent can read ");
+      g.hidden.forEach((c) => hidden.append(el("code", null, c)));
+      hidden.append(": each reads as nothing in every query. The app's own code, which can, tells the agent what it needs to know, such as how many accounts came from a visitor's address.");
+    }
+    const log = $("blast-log");
+    log.textContent = "";
+    if (!g.recent.length) log.append(el("li", "empty-note", "No agent has tried a write its route doesn't allow in the last 24 hours."));
+    for (const x of g.recent) {
+      const li = el("li", "t-crit");
+      const text = el("span");
+      const said = (REFUSED[x.why] ?? REFUSED.table)(x);
+      text.append(`${label(x.route)}: an agent tried to `, ...said, x.n > 1 ? ` (${x.n} writes in that run)` : "", ". Refused.");
+      li.append(el("span", "dot"), el("span", "when", ago(x.at)), text);
+      li.title = new Date(x.at).toLocaleString();
+      log.append(li);
+    }
+    $("blast-note").textContent = !g.enabled
+      ? "No route in this app's site/app.json says what it writes, so every route may write anything, as before grants. Add \"writes\" to each route to turn them on."
+      : `Grants are set per route in site/app.json and checked for the agent's tools and for any code a person promotes alike. A value that changes nothing passes: a column's own default on a new row, or what a row already holds. A route that doesn't say writes nothing.${g.problems.length ? ` Misconfigured: ${g.problems.join("; ")}.` : ""}`;
+    reveal("blast");
   }
 
   // ---------------------------------------------------------------- decoys
@@ -1110,6 +1201,12 @@
       renderDecoys();
     } catch {}
   }
+  async function loadBlast() {
+    try {
+      state.blast = await getJSON("/_ia/info/grants");
+      renderBlast();
+    } catch {}
+  }
   async function loadReleases() {
     try {
       state.releases = await getJSON("/_ia/info/releases");
@@ -1161,7 +1258,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1178,13 +1275,14 @@
   let rz;
   addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget(), loadSupport(), loadReleases()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast()));
 
   loadAlert();
   loadBudget();
   loadDecoys();
   loadSupport();
   loadReleases();
+  loadBlast();
   loadOverview();
   loadFeed();
   setRange(state.range);

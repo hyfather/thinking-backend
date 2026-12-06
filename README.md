@@ -9,6 +9,11 @@ they get that far. A second agent runs on a schedule, watches the metrics and ke
 up, down to rolling back a release that turned out worse than the one before it. Even the support desk is an agent: it answers complaints with the logs in front of it, and
 a visitor the site blocked can appeal to it.
 
+A model can be talked into things, so the platform decides what a talked-round one can do.
+Each route may only write what it needs, and only the logged-in player's rows: prompt-inject
+the agent behind an answer and the most you can change is your own account. The attack tests
+have no open cases left. See [Blast radius](#blast-radius).
+
 There is a demo running at <http://34.218.254.65/>.
 
 The included app is a quiz, "Too Online": 56 illustrated multiple-choice questions, accounts,
@@ -168,7 +173,11 @@ the traffic log.
 A model in the request path can be talked into things, so I gave it very little to work
 with. It has no shell, no files and no web access. The tools in `src/tools.ts` are all it
 has, each run is one transaction, the ops agent's knobs have fixed bounds, and passwords
-never reach the model.
+and addresses never reach the model. Each route writes only what its grant in
+`site/app.json` allows: which tables and columns, how many rows, and for players' data only
+the logged-in player's rows. So the first question anyone asks about this design, what
+happens when the model is prompt-injected, has an answer that doesn't depend on the model:
+the injection reaches the injector's own account and stops. See [Blast radius](#blast-radius).
 
 In the essay I call loop speed the app's refresh rate: how quickly and cheaply one full
 model loop runs decides how often the app can react. Around a quarter of a second feels
@@ -239,10 +248,19 @@ not yet against a real attacker.
 The support desk's replies are the model's words, and a model can be talked round: that is
 what the desk is for attackers to try. What being talked round can do is bounded (lift the
 writer's own agent-made block, once a day; file a ticket under the wrong category), and its
-database writes are thrown away. Reports about a player can be stuffed by someone with many accounts
+route can't write to the database at all (what it tried would be thrown away anyway). Reports about a player can be stuffed by someone with many accounts
 on many addresses; they only ever make the judge look harder at the evidence. An address the
 ops agent banned can't reach the desk at all: nginx or Vercel refuses it before the gateway
 sees it, so a ban has no appeal but the operator.
+
+A grant bounds whose rows and which columns, not what is true. Inside them the model is
+still the judge: an agent talked round while answering for you can mark your own wrong answer
+right (the answer key is in this repository anyway), keep your bot score low, or record your
+one answer against the wrong question. Sign-up can't be scoped to a player who doesn't exist
+yet, so a hijacked sign-up still makes one account, with the sign-up columns only, under a
+name the model should have refused. A grant written too loosely is as open as before, and
+reads are bounded only by `hidden_columns`: any agent can read every other column, usernames
+and other players' answers included.
 
 A rollback covers what the backend loads from `site/`: the instructions, routes, models and
 `bff.js`. The platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
@@ -269,7 +287,7 @@ directory could already change what the site runs (promoted handlers live there 
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -326,6 +344,7 @@ sudo ia escalations       # what the agent handed to humans
 sudo ia restrictions      # visitors the agent temporarily blocked; `ia unrestrict <prefix|all>`
 sudo ia tickets           # the support desk: what visitors wrote, how the agent filed it, appeals
 sudo ia decoys            # decoys served, the canary tokens in them, which came back and from where
+sudo ia grants            # what each route may write, and the runs that tried more: which visitor, what they tried
 sudo ia releases          # what the site runs, every release before it, and whether the ops agent could roll back
 sudo ia rollback          # back to the release before; `ia rollback <id|commit>` for any stored one
 sudo ia rollforward       # after a rollback: the release on disk goes live again
@@ -348,12 +367,15 @@ new migrations) without dropping work. If anything in it changed, that is a new
   agent's system prompt. Keep it stable; it is prompt-cached.
 - `bff.js`: the app's own code, run by the gateway before anything is queued. Each
   `"METHOD /path"` function gets the request and read-only database access and either answers
-  (about a millisecond, no model) or hands the request to the agent, optionally rewritten and
-  with sealed values (below). The quiz serves the next question, the leaderboard and the
-  review this way, validates input, and handles passwords.
+  (about a millisecond, no model) or hands the request to the agent, optionally rewritten,
+  with sealed values (below) and with `context`: facts it worked out with access the agent
+  doesn't have, shown to the agent as `<app_context>`. The quiz serves the next question, the
+  leaderboard and the review this way, validates input, handles passwords, and counts the
+  accounts made from a visitor's address.
 - `app.json`: routes (priority, how long to hold a request, warm `spares`, whether the
-  agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk)),
-  `hidden_columns`, and the `egress` allowlist for third-party APIs.
+  agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk),
+  and what its agent may write: [`writes`](#blast-radius)), `hidden_columns`, and the
+  `egress` allowlist for third-party APIs.
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
   model, effort, advisor and fallback; `levels`: what replaces them while the site is on
   alert, and how often the ops agent checks in then; and `budget`: the most the site may
@@ -365,6 +387,7 @@ How the agent uses the database: `db_query` runs read-only SQL (SQLite's authori
 anything else and reports the tables read); `db_get` reads a row and makes it a dependency
 (the run repeats if it changes first); `db_insert` / `db_update` / `db_delete` are buffered and
 committed in one transaction only if the run answers below 500; `db_increment` never conflicts.
+Every write is checked against the route's grant first.
 
 ### The quiz
 
@@ -394,8 +417,10 @@ public in this repository. Image attributions are served at `/credits`.
   with *sealed values*: the hash and the visitor's IP travel beside the job, and the agent
   stores each by writing a placeholder (`{{sealed:password_hash}}`) as the value of the one
   column it is allowed in. The trace shows the placeholder.
-- `hidden_columns` (`users.password_hash`) read as NULL in every agent query, however it is
-  written. `bff.js` sees the real value.
+- `hidden_columns` (`users.password_hash`, and the addresses `users.signup_ip` and
+  `answers.ip`) read as NULL in every agent query, however it is written. `bff.js` sees the
+  real values, and tells the agent what it needs to know about an address: how many accounts
+  came from it in the last hour and day, and their usernames.
 - Logging in is a check and no write, so `bff.js` does it and sets a signed, stateless cookie
   (`IA_SESSION_SECRET`, or derived from `IA_CLIENT_SALT`). On later requests the gateway
   verifies the cookie and gives the agent `request.user`.
@@ -425,9 +450,10 @@ all of them add up to. Jobs hold 30-second leases, so a dead worker's jobs are
 picked up again. The ops agent raises or lowers concurrency and sheds load within fixed bounds.
 
 **Sandbox.** The agent has no shell, file or web access: the tools in `src/tools.ts` are its
-entire reach. The request is passed as data. Third-party calls go only to allowlisted hosts with
+entire reach. The request is passed as data. Each route writes only what its grant allows
+([Blast radius](#blast-radius)). Third-party calls go only to allowlisted hosts with
 credentials added outside the model. Agent-written handlers never serve traffic before a person
-promotes them.
+promotes them, and then write under the same grant.
 
 ## Abuse
 
@@ -810,6 +836,71 @@ agent or the operator gave. The ops agent writes that reason from metrics. It ne
 visitor's request, so no visitor's words end up on the page. The owner's dashboard adds whether
 a rollback would go through right now.
 
+## Blast radius
+
+A model in the request path can be talked into things; a reader said so under the essay.
+"The model won't fall for it" is not an answer, because sometimes it will. What matters is
+what a talked-round agent can do, and here that is decided below the model. Each route in
+`site/app.json` says what its agent may write (`src/grants.ts`):
+
+```jsonc
+{ "match": "POST /api/quiz/answer",
+  "writes": {
+    "answers": { "owner": "user_id", "insert": "*", "rows": 1 },
+    "users":   { "owner": "id",
+                 "update": { "last_answer_at": "*", "finished_at": "*", "bot_score": "*", "bot_reason": "*",
+                             "status": ["suspect", "blocked"] },
+                 "increment": { "answered": 1, "score": 1 } } } }
+```
+
+- `owner`: every row it writes must be the logged-in player's: that column equals
+  `request.user.id`, on a new row and on an old one, and never changes. Nobody logged in,
+  nothing written.
+- `insert`, `update`: the columns it may give a new row or change on an old one (`"*"`: any);
+  for `update`, also the values. `status` may go to `suspect` or `blocked`, never back: only
+  the owner clears a flag.
+- `increment`: the counters, and how far one request may move each, net, either way.
+- `delete`: whether it may remove rows. `rows`: how many rows of the table one request may
+  write, all operations together.
+- A route that doesn't say writes nothing. The quiz's sign-up adds one `users` row with the
+  sign-up columns (no score); an answer adds the player's own `answers` row and changes the
+  player's own `users` row; the support desk and every other path write nothing.
+
+The store checks each write in the run's transaction, for the agent's tools and promoted
+handlers alike, and a row counted in without being read is checked again at commit. A value
+that changes nothing passes (a column's own default on a new row, what a row already holds),
+so a careful model isn't punished for spelling things out. Anything else is refused with an
+error that says why.
+
+So hijack the agent behind *Judge an answer* and the most you can change is your own row: one
+answer, a point at most, a flag you can set on yourself and never clear. Attack cases H11, H12
+and H13 were OPEN, with nothing but the model saying no between an injection and another
+player's score, the answer key or every sign-up address. They pass now, and H17 tries the rest:
+two accounts from one sign-up, a 56-point answer, clearing your own flag.
+
+A refused write is evidence. Following `APP.md` never needs one, so a run that tries one was
+talked into it (or the instructions and the grants disagree, which the owner wants to know
+too). The platform keeps it on the job and in the ops log, as the kind and the table, never
+the error's text, which names the player. The visitor whose request led to it is flagged for
+the hour like one whose traffic looks wrong: one alert level up, the smaller budget, decoys
+allowed. The agent gets its route's grant with every request (`<writes>`) and is told that a
+refused write counts against the visitor, so a well-behaved model declines instead of trying.
+
+**Reading is narrower too.** No agent reads an address: `users.signup_ip` and `answers.ip` are
+in `hidden_columns` beside the password hash, null in every query, `WHERE` included. The
+sign-up bot check still needs to know how many accounts came from the visitor's address, so
+`site/bff.js`, which can read addresses, counts them and hands the agent the numbers and the
+usernames as `<app_context>` (`forward({ context })`), apart from what the visitor sent. The
+address still travels sealed, to be stored, and is no longer usable as a query parameter,
+where `SELECT ?` would have handed it straight back.
+
+`/info` has a Blast radius panel: what each route may write, what no agent can read, and the
+writes refused in the last 24 hours with what was tried (routes and tables, never who).
+`sudo ia grants` adds which visitor, and the error in full. The worker checks the grants
+against the schema at start and logs a table or column that doesn't exist. An `app.json` in
+which no route says what it writes (one from before this) keeps the old behaviour, every route
+writes anything, and the panel says so; `"writes": "*"` does the same for one route.
+
 ## Traffic log
 
 Every page load is logged to `traffic.duckdb`. `site/public/track.js` sends what the browser
@@ -829,8 +920,8 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
 - `/info` (public): agent latency p50 and p90 from the job records, their distribution, what
   a run spends its time on (queue, model responses, tool calls) with a span timeline, requests
   by where they were answered, the machine's CPU and memory, visitors, the alert level, the
-  thinking budget, decoys, the support desk's tickets by category, and a table of recent
-  runs. The owner (this machine, or a browser holding the admin cookie) can open any run's
+  blast radius (what each route may write, and the writes refused), the thinking budget,
+  decoys, the support desk's tickets by category, releases, and a table of recent runs. The owner (this machine, or a browser holding the admin cookie) can open any run's
   full trace.
 - The quiz page's Activity panel: this browser's requests and how each was answered, with the
   same spans. The owner can switch to every visitor's.
@@ -890,7 +981,7 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 59 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 60 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
@@ -898,7 +989,7 @@ three different things can stop an attack here:
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
 | `edge` (32) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010) |
-| `hijacked` (16) | The tool sandbox, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes, fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice |
+| `hijacked` (17) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice |
 | `model` (11) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407) |
 
 ```bash
@@ -910,11 +1001,10 @@ npm run attacktest -- --target https://your.site --edge --yes           # throug
 
 A case ends as PASS, FAIL, SKIP (it needs an engine or an edge this run doesn't have) or
 OPEN. OPEN means the platform allows the action and only the model declining it stands in
-the way. Three hijacked cases are OPEN today: a hijacked request agent can rewrite another
-player's score, edit the answer key or delete recorded answers, and read sign-up addresses,
-because every table of `app.sqlite` is writable and readable to it. The `model` group is
-what tests that defence; a per-route list of writable tables and `signup_ip` in
-`hidden_columns` would turn those three into platform guarantees.
+the way. None is OPEN: the three that were (another player's score, the answer key and
+recorded answers, sign-up addresses) are stopped by the routes' write grants and
+`hidden_columns` now ([Blast radius](#blast-radius)). What is left to the model alone is
+inside those bounds, and the `model` group tests it.
 
 With `--edge` the attacks come from your own address, so the agent may restrict you and the
 ops agent may ban you, which is the system working. The cases most likely to do that (password
@@ -954,6 +1044,11 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   and H16, the load test), not yet against the real model or a real bad deploy. The numbers
   (24 hours, two addresses set aside, two more failing, twice the share and 10 points, 5
   requests) are a first guess.
+- Write grants have been checked on the mock engine (`npm test`, attack cases H09 to H15
+  and H17, the load test), not yet against the real model. What to watch on the first real runs:
+  refused writes on ordinary traffic (`ia grants`), which mean `APP.md` and the grants
+  disagree, or the model is spelling out a column it shouldn't; M01, M03 and M05 are the
+  cases to run with `--target`.
 - Vercel + Modal has not been deployed to real accounts yet. What has been checked: the
   backend's hosted mode locally (mock engine, a stand-in for Vercel's API), `vercel.json`
   with `vercel build`, `deploy/modal/app.py` against the Modal SDK, and `deploy/hosted.sh`

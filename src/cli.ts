@@ -3,6 +3,7 @@ import { config, effectiveModels, loadApp } from "./config.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
 import { HOUR_MS, readBudget } from "./budget.ts";
 import { event, getKnobs, knobDefaults, type Knobs, openDb, setKnob } from "./db.ts";
+import { grantsSummary } from "./grants.ts";
 import { metrics } from "./metrics.ts";
 import { enqueue, getJob } from "./queue.ts";
 import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_FILES, type ReleaseFile, rollBack, rollbackCheck, rollForward, servingNow, storedRelease, who } from "./releases.ts";
@@ -272,6 +273,31 @@ switch (cmd) {
     break;
   }
 
+  case "grants": {
+    // ia grants [n]   what the agent on each route may write (src/grants.ts), and the latest runs
+    // that tried a write their grant refused: which visitor, and the tool's error in full
+    const store = await AppStore.open(config.dataDir, config.siteDir, db);
+    const { app } = loadApp(config.siteDir);
+    const g = grantsSummary(db, app, (t) => store.tableInfo(t));
+    store.close();
+    out({ enabled: g.enabled, routes: g.routes, hidden_from_agents: g.hidden, problems: g.problems, refused_24h: g.refused_24h });
+    const runs = db
+      .prepare("SELECT id, client, route, created_at, refused, trace FROM jobs WHERE refused > 0 ORDER BY created_at DESC LIMIT ?")
+      .all(Number(args[0] ?? 15)) as { id: string; client: string; route: string; created_at: number; refused: number; trace: string | null }[];
+    console.log("\nruns that tried a write their route doesn't allow:");
+    table(
+      runs.map((r) => {
+        let first = "";
+        try {
+          first = (JSON.parse(r.trace ?? "[]") as { kind: string; error?: boolean; result?: string }[]).find((s) => s.kind === "tool" && s.error && /"error":".*(can't|may only|may not|may set|may write|may change)/.test(s.result ?? ""))?.result ?? "";
+        } catch {}
+        return { at: new Date(r.created_at).toISOString(), job: r.id.slice(0, 12), visitor: r.client.slice(0, 12), route: r.route, refused: r.refused, first: first.slice(0, 140) };
+      }),
+    );
+    console.log("full trace of one: ia job <job>");
+    break;
+  }
+
   case "unrestrict": {
     const prefix = args[0] ?? "";
     if (prefix.length < 6) {
@@ -445,6 +471,7 @@ switch (cmd) {
   restrictions             visitors the agent temporarily blocked
   tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals
   decoys [n]               decoys served, their canary tokens, which ones came back
+  grants [n]               what each route may write, and the runs that tried more (who, and what)
   unrestrict <prefix|all>  lift a restriction
   bans                     IP addresses nginx is refusing
   ban <ip> [hours] [why]   refuse an address at nginx (default 24 h)
