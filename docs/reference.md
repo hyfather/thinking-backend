@@ -672,6 +672,14 @@ the right.
   turns, tokens, cost, whether the agent was warm, and what the model was told about this
   browser's recent traffic.
 
+On these pages the panel under an answer no longer repeats the run: it is one line while the
+request is out, disappears once it is answered, and stays only for a refusal or a failure,
+with a link that opens that run in the inspector.
+
+Nothing in it moves just because it was redrawn: a row arrives once, a step still going on
+keeps a steady flow, and the bar's line changes as the model moves on. With reduced motion
+set, nothing moves.
+
 It resizes by its top edge, fills the window, and minimizes (Esc, or the Inspector button in the
 nav) to a one-line bar that still says what the backend is doing; it remembers its size and
 whether it was minimized, and starts minimized on a phone. It reads only what the gateway

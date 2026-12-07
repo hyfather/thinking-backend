@@ -23,12 +23,36 @@
   border-top: 1px solid var(--i-line);
   box-shadow: 0 -10px 30px rgba(0, 0, 0, .10);
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  transition: height .18s ease;
+  transition: height .32s cubic-bezier(.2, .8, .2, 1), box-shadow .3s ease;
 }
+.insp.insp-drag { transition: none; }
 @media (prefers-color-scheme: dark) {
   .insp { --i-think: var(--agent, #b29cf5); --i-tool: var(--bff, #6fc3d0); --i-queue: var(--deemph, #5d5a54); box-shadow: 0 -10px 30px rgba(0, 0, 0, .45); }
 }
-@media (prefers-reduced-motion: reduce) { .insp { transition: none; } }
+/* ---- motion: a thing arrives once, quietly; what is still going on keeps a slow, steady pace.
+   The script sets each running animation's phase from the clock (inspector.js), so repainting
+   never restarts one. ---- */
+@keyframes insp-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes insp-unfold { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes insp-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes insp-ripple { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--i-live) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+@keyframes insp-flow { from { background-position: 200% 0; } to { background-position: 0 0; } }
+@keyframes insp-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+@keyframes insp-swap { from { opacity: 0; transform: translateY(40%); } to { opacity: 1; transform: none; } }
+.insp-in { animation: insp-in .34s cubic-bezier(.2, .8, .2, 1) both; }
+.insp-io.insp-in { animation: insp-unfold .26s cubic-bezier(.2, .8, .2, 1) both; }
+.insp-turn { animation: insp-in .26s cubic-bezier(.2, .8, .2, 1) both; }
+.insp-rise { animation: insp-in .36s cubic-bezier(.2, .8, .2, 1) .06s both; }
+.insp-closing .insp-body { opacity: 0; transform: translateY(8px); transition: opacity .18s ease, transform .22s ease; }
+.insp-swap { animation: insp-swap .3s cubic-bezier(.2, .8, .2, 1) both; }
+.insp-grow { transform-origin: left center; animation: insp-grow .55s cubic-bezier(.2, .8, .2, 1) both; }
+.insp-req, .insp-row, .insp-chip, .insp-tab, .insp-icon, .insp-toggle, .insp-live, .insp-more, .insp-link { transition: background-color .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease; }
+.insp-sweep { position: absolute; top: -1px; left: 0; right: 0; height: 2px; overflow: hidden; opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+.insp-sweep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; background: linear-gradient(90deg, transparent, var(--i-live), transparent); animation: insp-sweep 1.9s cubic-bezier(.45, 0, .55, 1) infinite; }
+.insp-busy .insp-sweep { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .insp, .insp *, .insp *::after { animation: none !important; transition: none !important; }
+}
 .insp button { font: inherit; color: inherit; cursor: pointer; }
 .insp :focus-visible { outline: 2px solid var(--i-live); outline-offset: -2px; }
 .insp-grip { position: absolute; top: -4px; left: 0; right: 0; height: 9px; cursor: ns-resize; touch-action: none; }
@@ -51,12 +75,10 @@
 .insp-sum { flex: none; color: var(--i-muted); font-size: 12px; padding: 0 4px; white-space: nowrap; }
 .insp-icon { flex: none; width: 26px; height: 26px; display: grid; place-items: center; background: none; border: 0; border-radius: 6px; color: var(--i-muted); font-size: 14px; line-height: 1; }
 .insp-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--i-queue); }
-.insp-busy .insp-live .insp-dot, .insp-req.insp-live .insp-dot, .insp-head.insp-live .insp-dot { background: var(--i-live); animation: insp-pulse 1.2s ease-in-out infinite; }
+.insp-busy .insp-live .insp-dot, .insp-req.insp-live .insp-dot, .insp-head.insp-live .insp-dot { background: var(--i-live); animation: insp-ripple 1.6s ease-out infinite; }
 .insp-ok > .insp-dot { background: var(--i-ok); }
 .insp-no > .insp-dot { background: var(--i-no); }
 .insp-bad > .insp-dot { background: var(--i-bad); }
-@keyframes insp-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
-@media (prefers-reduced-motion: reduce) { .insp-dot, .insp-fill { animation: none !important; } }
 
 /* ---- the body: requests on the left, the selected one on the right ---- */
 .insp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(250px, 340px) minmax(0, 1fr); }
@@ -150,7 +172,8 @@ button.insp-row:hover { background: var(--i-shade); }
 .insp-lane { position: relative; height: 10px; border-radius: 3px; background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), var(--i-shade2) calc(25% - 1px) 25%); }
 .insp-fill { position: absolute; top: 1px; bottom: 1px; min-width: 2px; border-radius: 3px; background: var(--c); }
 .insp-k-mark .insp-fill, .insp-k-note .insp-fill { width: 2px !important; top: -2px; bottom: -2px; border-radius: 0; }
-.insp-open .insp-fill { animation: insp-pulse 1.2s ease-in-out infinite; }
+/* a step still going on: its bar flows, at a walking pace */
+.insp-open .insp-fill { background: linear-gradient(90deg, var(--c) 0%, color-mix(in srgb, var(--c) 45%, transparent) 50%, var(--c) 100%); background-size: 200% 100%; animation: insp-flow 1.4s linear infinite; }
 
 .insp-io { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin: 0 0 0 2px; padding: 8px 10px 10px 72px; border-bottom: 1px solid var(--i-shade); border-left: 2px solid var(--i-tool); background: var(--i-shade); }
 .insp-io-h { font-size: 10.5px; color: var(--i-muted); text-transform: uppercase; letter-spacing: .06em; padding-top: 3px; }
