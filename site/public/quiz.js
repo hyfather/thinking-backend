@@ -242,8 +242,10 @@
         }
         authPanel.clear();
         creds.set({ username, password });
-        // Signing up logs you in: the agent that made the account started its session.
-        if (r.body.user) {
+        // Signing up logs you in: the agent that made the account started its session, and says
+        // so by sending the new player's progress. (A backend from before that doesn't: the
+        // frontend can be deployed ahead of it, so then log in the long way, below.)
+        if (r.body.user && r.body.progress) {
           authStatus("");
           me = r.body.user;
           welcomeBack(false);
