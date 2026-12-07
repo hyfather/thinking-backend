@@ -135,6 +135,27 @@
     return `${r.status} ${r.status === 429 || r.status === 503 ? "turned away" : r.status >= 500 ? "failed" : "refused"}`;
   }
 
+  // ---------- motion ----------
+  // The panel is repainted whole, several times a second while a run is out, so nothing may
+  // animate just because it was drawn again. A thing enters once (`enter`), and what keeps
+  // moving (a live dot, the bar of a step still going on) is set to the phase the clock says it
+  // is at (`phase`), so a repaint never restarts it.
+  const seen = new Set();
+  const enter = (node, key, delay = 0) => {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (seen.size > 4000) seen.clear();
+    node.classList.add("insp-in");
+    if (delay) node.style.animationDelay = delay + "ms";
+    return true;
+  };
+  const phase = (node, period) => ((node.style.animationDelay = -(Date.now() % period) + "ms"), node);
+  const liveDot_ = (cls = "insp-dot") => {
+    const d = el("span", cls);
+    d.setAttribute("aria-hidden", "true");
+    return phase(d, 1600);
+  };
+
   // ---------- state ----------
   const live = []; // this page's requests, oldest first
   let history = []; // this browser's earlier ones (or, for the owner, everyone's), newest first
@@ -241,6 +262,8 @@
   grip.setAttribute("aria-hidden", "true");
 
   const bar = el("div", "insp-bar");
+  const sweep = el("span", "insp-sweep"); // a line across the top edge while a model is working
+  sweep.setAttribute("aria-hidden", "true");
   const toggle = btn("insp-toggle", null);
   const chev = el("span", "insp-chev");
   chev.setAttribute("aria-hidden", "true");
@@ -311,8 +334,9 @@
   side.append(tools, list, foot);
   const detail = el("div", "insp-detail");
   body.append(side, detail);
-  root.append(grip, bar, body);
+  root.append(sweep, grip, bar, body);
 
+  let closing = null;
   function layout() {
     const max = Math.max(MIN_H, window.innerHeight - 64);
     height = Math.min(Math.max(height, MIN_H), max);
@@ -323,7 +347,15 @@
     document.body.style.paddingBottom = h + "px";
     toggle.setAttribute("aria-expanded", String(!minimized));
     toggle.title = minimized ? "Open the inspector" : "Minimize the inspector";
-    body.hidden = minimized;
+    // Closing: what is inside fades as the panel comes down, then goes. Opening: it rises in.
+    clearTimeout(closing);
+    if (minimized && !body.hidden) {
+      root.classList.add("insp-closing");
+      closing = setTimeout(() => ((body.hidden = true), root.classList.remove("insp-closing")), 240);
+    } else if (!minimized) {
+      root.classList.remove("insp-closing");
+      if (body.hidden) (body.hidden = false), body.classList.remove("insp-rise"), void body.offsetWidth, body.classList.add("insp-rise");
+    }
     maxBtn.hidden = minBtn.hidden = sum.hidden = minimized;
     maxBtn.textContent = maximized ? "⤡" : "⤢";
     maxBtn.title = maximized ? "Back to its size" : "Fill the window";
@@ -391,6 +423,7 @@
     if (minimized) return;
     e.preventDefault();
     maximized = false;
+    root.classList.add("insp-drag"); // the height follows the pointer, not an easing
     grip.setPointerCapture(e.pointerId);
     const startY = e.clientY, startH = root.offsetHeight;
     const move = (m) => {
@@ -401,6 +434,7 @@
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
       grip.removeEventListener("pointercancel", up);
+      root.classList.remove("insp-drag");
       persist();
     };
     grip.addEventListener("pointermove", move);
@@ -424,15 +458,23 @@
     const busy = live.filter((r) => r.state === "pending");
     const r = busy[busy.length - 1] ?? live[live.length - 1] ?? null;
     root.classList.toggle("insp-busy", busy.length > 0);
+    let text;
     if (!r) {
-      liveText.textContent = "Every request this page sends is read and answered by a model. Each one shows up here as it works.";
+      text = "Every request this page sends is read and answered by a model. Each one shows up here as it works.";
       liveClock.textContent = "";
     } else if (r.state === "pending") {
-      liveText.textContent = `${titleOf(r)} · ${headline(r)}${busy.length > 1 ? ` · and ${busy.length - 1} more` : ""}`;
+      text = `${titleOf(r)} · ${headline(r)}${busy.length > 1 ? ` · and ${busy.length - 1} more` : ""}`;
       liveClock.textContent = dur(elapsed(r));
     } else {
-      liveText.textContent = `${titleOf(r)} · ${outcome(r)} · ${ranModel(r) ? (modelOf(r) ?? "a model") : (VIA[r.via]?.[0] ?? "no run")}`;
+      text = `${titleOf(r)} · ${outcome(r)} · ${ranModel(r) ? (modelOf(r) ?? "a model") : (VIA[r.via]?.[0] ?? "no run")}`;
       liveClock.textContent = dur(r.ms);
+    }
+    // The line changes when the model moves on: the new one comes up as the old one goes.
+    if (text !== liveText.textContent) {
+      liveText.textContent = text;
+      liveText.classList.remove("insp-swap");
+      void liveText.offsetWidth;
+      liveText.classList.add("insp-swap");
     }
     // What this page has cost so far, in model time and money.
     const runs = live.filter((x) => x.state === "done" && x.run);
@@ -474,8 +516,8 @@
       }
       const li = el("li");
       const b = btn(`insp-req insp-${tone(r)}${cur && r.key === cur.key ? " insp-sel" : ""}${outcome(r) === "wrong" ? " insp-plain" : ""}`, null);
-      const dot = el("span", "insp-dot");
-      dot.setAttribute("aria-hidden", "true");
+      if (r.live) enter(b, "req:" + r.key);
+      const dot = liveDot_();
       const main = el("span", "insp-main");
       main.append(el("span", "insp-t1", titleOf(r)), el("span", "insp-t2", r.who ? `${r.method} ${r.path} · ${r.who}` : `${r.method} ${r.path}`));
       const right = el("span", "insp-right");
@@ -553,11 +595,12 @@
     const all = btn("insp-link", expandable.length ? (allOpen ? "Collapse all" : "Expand all") : "");
     all.hidden = !expandable.length;
     all.addEventListener("click", () => {
-      for (const x of expandable) allOpen ? open.delete(`${r.key}:${x.n}`) : open.add(`${r.key}:${x.n}`);
+      for (const x of expandable) (allOpen ? open.delete(`${r.key}:${x.n}`) : open.add(`${r.key}:${x.n}`)), seen.delete(`io:${r.key}:${x.n}`);
       render();
     });
     axis.append(all, ticks, el("span"));
     box.append(axis);
+    let fresh = 0; // rows drawn for the first time in this paint come in one after another
     for (const x of rows) {
       const key = `${r.key}:${x.n}`;
       const can = x.k === "tool" && (x.args != null || x.result != null);
@@ -567,6 +610,7 @@
         row.setAttribute("aria-expanded", String(open.has(key)));
         row.addEventListener("click", () => {
           open.has(key) ? open.delete(key) : open.add(key);
+          seen.delete("io:" + key); // it unfolds again the next time it is opened
           render();
         });
       }
@@ -580,10 +624,16 @@
       fill.style.left = left + "%";
       fill.style.width = Math.max(0.6, Math.min(100 - left, (x.ms / total) * 100)) + "%";
       lane.append(fill);
+      if (enter(row, `row:${r.key}:${x.k}:${x.k === "tool" ? x.n : Math.round(x.at)}`, Math.min(fresh, 12) * 28)) {
+        if (!x.open) (fill.classList.add("insp-grow"), (fill.style.animationDelay = Math.min(fresh, 12) * 28 + 60 + "ms"));
+        fresh++;
+      }
+      if (x.open) phase(fill, 1400);
       row.append(el("span", "insp-at", "+" + (dur(Math.max(0, x.at)) || "0")), what, lane, el("span", "insp-ms", x.k === "mark" || x.k === "note" ? "" : dur(x.ms) + (x.open ? "…" : "")));
       box.append(row);
       if (can && open.has(key)) {
         const io = el("div", "insp-io");
+        enter(io, "io:" + key);
         io.append(el("span", "insp-io-h", "asked"), el("pre", "", pretty(x.args) || "{}"), el("span", "insp-io-h", x.err ? "error" : "got back"), el("pre", x.err ? "insp-pre-err" : "", pretty(x.result) || "(nothing)"));
         box.append(io);
       }
@@ -670,8 +720,7 @@
       return;
     }
     const head = el("div", `insp-head insp-${tone(r)}`);
-    const dot = el("span", "insp-dot");
-    dot.setAttribute("aria-hidden", "true");
+    const dot = liveDot_();
     const titles = el("div", "insp-titles");
     titles.append(el("h3", "insp-title", titleOf(r)), el("span", "insp-route", `${r.method} ${r.path}`));
     const chipsEl = el("div", "insp-facts");
@@ -698,15 +747,21 @@
       tabs.append(b);
     }
     detail.append(tabs);
-    if (tab === "timeline") detail.append(timeline(r));
-    else if (tab === "numbers") detail.append(numbers(r));
+    // Another request, or another tab: what is under the tabs fades in. Not on a repaint.
+    const view = `${r.key}:${tab}`;
+    const turned = view !== lastView;
+    lastView = view;
+    const pane = (node) => (turned && node.classList.add("insp-turn"), detail.append(node));
+    if (tab === "timeline") pane(timeline(r));
+    else if (tab === "numbers") pane(numbers(r));
     else if (tab === "request") {
       const text = r.body === undefined || r.body === null ? "(no body)" : pretty(redact(typeof r.body === "object" ? r.body : (parse(r.body) ?? r.body)));
       const box = codeBox(`${r.method} ${r.path}`, text);
       box.querySelector(".insp-code-h").append(copyBtn(curl(r), "Copy as cURL"));
-      detail.append(box);
-    } else detail.append(r.state === "pending" ? el("p", "insp-none", "Not answered yet.") : codeBox(r.status ? `HTTP ${r.status}` : "no answer", pretty(r.response)));
+      pane(box);
+    } else pane(r.state === "pending" ? el("p", "insp-none", "Not answered yet.") : codeBox(r.status ? `HTTP ${r.status}` : "no answer", pretty(r.response)));
   }
+  let lastView = "";
 
   function paint() {
     paintBar();

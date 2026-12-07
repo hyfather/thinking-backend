@@ -319,6 +319,11 @@
     detail.id = id + "-detail";
     detail.hidden = true;
     root.append(head, rail, split, steps, foot, detail);
+    // Where the page has the inspector (inspector.js), that is where a run is shown: its stages,
+    // timeline, steps and numbers. Here it is one line while the request is out (who has it, for
+    // how long), gone once it is answered well, and kept for a refusal or a failure, with a link
+    // that opens the run in the inspector. The page doesn't say it all twice.
+    if (window.IA?.inspector) root.dataset.slim = "1"; // (an attribute: the class list is rewritten as the panel changes state)
 
     let t0 = 0, timer = null, reached = -1, handedUp = false, stage = "sent", shown = 0, seenModel = null;
     let modelless = false; // answered with no model run: the stops between sent and answered never happened
