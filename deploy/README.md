@@ -45,7 +45,7 @@ gzip -9 -k -f -n /opt/intelligent-app/site/public/<file>
 
 | Changed | Apply with |
 |---|---|
-| `site/APP.md`, `app.json`, `models.json`, a new migration | `sudo systemctl reload ia-worker ia-gateway` (a new [release](../README.md#releases): `sudo ia releases`, and `sudo ia rollback` if it goes wrong) |
+| `site/APP.md`, `app.json`, `models.json`, a new migration | `sudo systemctl reload ia-worker ia-gateway` (a new [release](../docs/reference.md#releases): `sudo ia releases`, and `sudo ia rollback` if it goes wrong) |
 | anything under `src/` | `sudo systemctl restart ia-worker ia-gateway` |
 | `site/public/` | nothing (nginx serves the files), but refresh the `.gz` copies |
 | `deploy/nginx/` | render and install as above |
@@ -77,8 +77,10 @@ What it does, in order:
 5. Sets `IA_ORIGIN_URL` and `IA_ORIGIN_SECRET` on the Vercel project, deploys `site/public`
    with the routes in `vercel.json`, and checks `/healthz` through Vercel.
 
-`deploy/hosted.sh modal` and `deploy/hosted.sh vercel` do one half. It has **not been run
-against real Vercel and Modal accounts yet** (see "What has been tested").
+`deploy/hosted.sh modal` and `deploy/hosted.sh vercel` do one half. The Modal half has been run
+on a real account (through the Deploy to Modal workflow); the Vercel half and the all-in-one
+run have **not been run against real accounts yet**. When Modal skips a deploy because the
+code is unchanged, the script restarts the container so changed settings still take effect.
 
 | File | What it is |
 |---|---|
@@ -90,13 +92,24 @@ against real Vercel and Modal accounts yet** (see "What has been tested").
 
 **With the two buttons** in the main README, no terminal needed:
 
-- *Deploy to Modal* is `../.github/workflows/deploy-modal.yml`, run by hand from a fork. It
+- *Deploy to Modal* is `../.github/workflows/deploy-modal.yml`, run by hand from a fork (or from
+  the repository itself, if it is already yours). It
   takes `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` and `IA_ORIGIN_SECRET` (and optionally
   `ANTHROPIC_API_KEY`, `IA_ADMIN_TOKEN`) as repository secrets, runs `deploy/hosted.sh modal`
   and writes the backend's URL to the run's summary. You choose `IA_ORIGIN_SECRET` yourself
   because a workflow's log can be public, so the script never prints it there.
 - *Deploy to Vercel* is Vercel's own button. It asks for `IA_ORIGIN_URL` and
   `IA_ORIGIN_SECRET` and builds the frontend from Git on every push.
+
+### When it doesn't work
+
+| What you see | Cause |
+|---|---|
+| The site loads but says "The site is having trouble", and `/healthz` and `/api/me` answer Vercel's `404 NOT_FOUND` | `IA_ORIGIN_URL` isn't set for Production, or was set after the last deploy. Set it and redeploy. |
+| `/healthz` answers 403 | `IA_ORIGIN_SECRET` on Vercel differs from the repository secret. |
+| `/healthz` answers 502, or times out | The backend isn't running. Look at the app's logs on modal.com, or `modal app logs thinking-backend`. |
+| `/healthz` says `"engine":"mock"` | The last deploy ran with **mock** ticked. Add `ANTHROPIC_API_KEY` and run the workflow again without it. |
+| `/healthz` says `"model_auth_ok":false` | The model refused the key on a run in the last five minutes. Check `ANTHROPIC_API_KEY` and run the workflow again. |
 
 A backend deployed this way has no Vercel API token until you add `VERCEL_TOKEN`,
 `VERCEL_PROJECT_ID`, `VERCEL_ORG_ID` and `IA_PUBLIC_HOST` as repository secrets and run the
