@@ -23,7 +23,7 @@ const port = 21000 + Math.floor(Math.random() * 20000);
 const REPO_SITE = path.resolve(import.meta.dirname, "../site");
 const SITE = path.join(dir, "site");
 mkdirSync(SITE);
-for (const f of ["APP.md", "app.json", "models.json", "bff.js"]) copyFileSync(path.join(REPO_SITE, f), path.join(SITE, f));
+for (const f of ["APP.md", "app.json", "models.json"]) copyFileSync(path.join(REPO_SITE, f), path.join(SITE, f));
 for (const d of ["public", "quiz", "migrations"]) symlinkSync(path.join(REPO_SITE, d), path.join(SITE, d));
 Object.assign(process.env, {
   IA_ENGINE: "mock", IA_PORT: String(port), IA_HOST: "127.0.0.1", IA_DATA_DIR: path.join(dir, "data"), IA_SITE_DIR: SITE,

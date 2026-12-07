@@ -3,11 +3,12 @@
 A web backend where the business logic is a prompt. This is the toy app for my essay
 [Production Is No Place for Code](https://engmanager.substack.com/p/production-is-no-place-for-code).
 
-Requests that need judgement or change state go to a pool of Claude Code agents. An agent
-reads your app's instructions (`site/APP.md`), runs SQL through a small set of tools and
-returns the HTTP response. Lookups and validation are answered by ordinary code before they
-get that far, and the platform limits what each route's agent can write, so a prompt-injected
-one can't do much.
+Every request goes to a pool of Claude Code agents: a login, a lookup and a malformed body as
+much as a write. An agent reads your app's instructions (`site/APP.md`), runs SQL through a
+small set of tools and returns the HTTP response. The app has no code of its own in the
+request path, so nothing is answered before a model has read it, or instead of one. The
+platform limits what each route's agent can read and write, so a prompt-injected one can't
+do much.
 
 It ships with a quiz, "Too Online", as the example app. Demo: <http://34.218.254.65/>.
 How it all works, in detail: [docs/reference.md](docs/reference.md).
@@ -83,8 +84,7 @@ engine only knows the quiz, so develop your own app against the real model.
 |---|---|
 | `migrations/` | Your schema, as numbered `.sql` files applied in order. |
 | `APP.md` | The business logic in plain language: tables, endpoints, rules. This is the agent's system prompt. |
-| `bff.js` | Code that runs before the agent: lookups, input validation, login. Read-only database access. |
-| `app.json` | Which routes go to the agent and what each may write. |
+| `app.json` | The routes, what each one's agent may write and what it can't read, and where accounts live. |
 | `models.json` | Which model runs each route, and the spending caps. |
 | `public/` | The frontend, served as static files. |
 
@@ -108,9 +108,19 @@ A notes app, start to finish:
 
    ```markdown
    ### POST /api/notes
-   Body: `{"body": string}`. Refuse spam and abuse with `422 {"error": "..."}`.
+   No `request.user`: `401 {"error": "Log in first."}`. Body: `{"body": string}`, else
+   `422 {"error": "Send {\"body\": \"...\"}."}`. Refuse spam and abuse with `422 {"error": "..."}`.
    Otherwise insert a `notes` row for `request.user.id` and answer `201 {"id": ...}`.
+
+   ### GET /api/notes
+   No `request.user`: `401`. Stage the player's notes with `db_rows` `{name: "notes", sql:
+   "SELECT id, body FROM notes WHERE user_id = ? ORDER BY created_at DESC", params:
+   [request.user.id]}` and answer `200` with the body `{"notes": {{rows:notes}}}`.
    ```
+
+   There is nowhere else to put a rule. Nothing validates a request or looks anything up
+   before the agent, so `APP.md` says what each endpoint must check. `db_rows` puts a
+   query's rows straight into the response, so a list costs the model one line.
 
 3. List the route in `app.json` with a write grant. A route without `writes` can't write
    anything. `owner` pins every row to the logged-in user.
@@ -123,38 +133,29 @@ A notes app, start to finish:
      "routes": [
        { "match": "POST /api/notes",
          "writes": { "notes": { "owner": "user_id", "insert": "*", "rows": 1 } } },
+       { "match": "GET /api/notes" },
        { "match": "* /api/*" }
      ]
    }
    ```
 
-4. Put everything that needs no judgement in `bff.js`. Return a response to answer directly
-   (about a millisecond, no model), or `forward()` to hand the request to the agent:
-
-   ```js
-   export default {
-     "GET /api/notes"({ db, json, user }) {
-       if (!user) return json(401, { error: "Log in first." });
-       return json(200, { notes: db.all("SELECT id, body FROM notes WHERE user_id = ?", [user.id]) });
-     },
-     "POST /api/notes"({ body, json, forward }) {
-       if (typeof body?.body !== "string") return json(422, { error: 'Send {"body": "..."}.' });
-       return forward({ body: { body: body.body } });
-     },
-   };
-   ```
-
-5. In `models.json`, drop the per-route entries that name quiz routes (it refuses to start
+4. In `models.json`, drop the per-route entries that name quiz routes (it refuses to start
    on a route that isn't in `app.json`) and set the budget to what your app is worth.
 
-6. Run it on a fresh database: `rm -rf .data && ANTHROPIC_API_KEY=sk-ant-... npm run dev`.
-   Each response's `x-ia-path` header says who answered: `agent`, `bff`, `cache`, `handler`
-   or `reflex`.
+5. Run it on a fresh database: `rm -rf .data && ANTHROPIC_API_KEY=sk-ant-... npm run dev`.
+   Each response's `x-ia-path` header says who answered: `agent`, or something an agent
+   decided earlier: `cache` (an answer it marked public, until the data it read changes) or
+   `reflex` (an attack it taught the gateway to turn away).
 
-For accounts, copy the quiz's register and login handlers from `site/bff.js`: the password is
-hashed in code and reaches the agent sealed, so the model never sees it. The quiz's
-`app.json` also shows the optional parts worth keeping: the support desk, `hidden_columns`,
-`tripwires` (SQL checks on what the agent wrote), decoys and reflexes. Each has a section in
+For accounts, copy the quiz's `users` table, the `accounts`, `sealed` and `hidden_columns`
+entries of its `app.json`, and the register, login and logout sections of its `APP.md`. The
+gateway takes the password out of the request and seals it, so the model never sees it. The
+agent asks `check_password` whether it is the account's and gets a yes or a no, decides
+whether to let them in, and calls `start_session`, which the platform allows only for the
+account that request proved a password for. The quiz's
+`app.json` also shows the optional parts worth keeping: the support desk, `hide` (columns a
+route's agent reads as NULL), `tripwires` (SQL checks on what the agent wrote), decoys and
+reflexes. Each has a section in
 [the reference](docs/reference.md#the-app-site).
 
 Two things to know before you start. `npm test` and `npm run attacktest` test the quiz, so

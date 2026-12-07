@@ -1,7 +1,8 @@
 "use strict";
 // "Too Online" quiz page. It shows what the server says and sends what the player
 // picks; it keeps no score and knows no answers. Accounts, judging, scores and the
-// leaderboard live with the agent and the database (site/APP.md, site/bff.js).
+// leaderboard live with the agent and the database (site/APP.md): every request this page sends,
+// a login and a lookup as much as an answer, is read and answered by a model.
 //
 // Requests go through status.js (window.IAStatus): slow answers come back as 202 with what the
 // model is doing so far, long-polled until done, and the page shows each step as it happens in a
@@ -241,15 +242,29 @@
         }
         authPanel.clear();
         creds.set({ username, password });
+        // Signing up logs you in: the agent that made the account started its session, and says
+        // so by sending the new player's progress. (A backend from before that doesn't: the
+        // frontend can be deployed ahead of it, so then log in the long way, below.)
+        if (r.body.user && r.body.progress) {
+          authStatus("");
+          me = r.body.user;
+          welcomeBack(false);
+          await loadQuiz();
+          return;
+        }
       }
-      authStatus("Logging you in…");
-      const r = await api("/api/login", { method: "POST", body: { username, password } });
+      // A login is a model's decision like any other request, so it shows its steps too.
+      authStatus("");
+      authPanel.sending();
+      const r = await api("/api/login", { method: "POST", body: { username, password } }, authPanel.progress);
       if (r.status !== 200) {
-        authStatus(r.status === 0 ? "Couldn't reach the server. Try again." : r.body.error ?? "Login failed.", "bad");
+        if (r.status === 0) authPanel.fail("Couldn't reach the server. Try again.");
+        else authPanel.done({ ...r, verdict: "no", text: r.ran ? `Turned down: ${r.body.error ?? "the model said no"}` : (r.body.error ?? "Login failed.") });
+        authStatus(r.status === 0 ? "" : r.body.error ?? "Login failed.", "bad", budgetLink(r));
         return;
       }
+      authPanel.clear();
       creds.set({ username, password });
-      authStatus("");
       me = r.body.user;
       welcomeBack(false);
       await loadQuiz();

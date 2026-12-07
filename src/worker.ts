@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { adminContext, type AdminRun, applyPicks, picksVersion, type Picks, type ProbeResult, probeProfile, readPicks, slotViews, writePicks } from "./admin.ts";
 import { type Catalog, sharedCatalog } from "./aigateway.ts";
-import type { SealedMap } from "./auth.ts";
+import { hashPassword, openSecret, type SealedMap, sessionSecretOf } from "./auth.ts";
 import { expireBans } from "./bans.ts";
 import { budgetForOps, estimateUsd, readBudget, recordSpend } from "./budget.ts";
 import { cacheKey, cachePut } from "./cache.ts";
@@ -12,7 +12,7 @@ import { decideHandUp, type DuressRun, duressForOps, duressOn, handUpBlock, hand
 import { ClaudeEngine, EngineError } from "./engine/claude.ts";
 import { MockEngine } from "./engine/mock.ts";
 import type { Engine, Profile } from "./engine/types.ts";
-import { grantProblems, guardFor, recordRefusals, writesFor } from "./grants.ts";
+import { grantProblems, guardFor, mayWrite, recordRefusals, writesFor } from "./grants.ts";
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { adminSystemPrompt, adminUserMessage, httpSystemPrompt, httpUserMessage, RESPONSE_SCHEMA, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
@@ -21,7 +21,7 @@ import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepD
 import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
 import { AppStore, type Txn } from "./store.ts";
 import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
-import { fileEscalation, toolsFor } from "./tools.ts";
+import { type AuthRun, fileEscalation, fillRows, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
 import { finishTrap, itemOf, markCopier, recordTraps, type TrapRun, trapProblems, trapRoute, trapsOn } from "./traps.ts";
@@ -45,7 +45,10 @@ export function sanitizeResponse(out: unknown): HttpResponse {
   if (Buffer.byteLength(r.body!) > MAX_RESPONSE_BYTES) throw new EngineError("agent response body over 1 MB", false);
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(r.headers ?? {})) {
-    if (ALLOWED_HEADER.test(k) && typeof v === "string" && !/[\r\n]/.test(v)) headers[k.toLowerCase()] = v;
+    if (!ALLOWED_HEADER.test(k) || typeof v !== "string" || /[\r\n]/.test(v)) continue;
+    // The session cookie is the platform's to set (start_session, end_session): never the agent's own.
+    if (/^set-cookie$/i.test(k) && /^\s*ia_(session|admin)\s*=/i.test(v)) continue;
+    headers[k.toLowerCase()] = v;
   }
   return {
     status: r.status!,
@@ -377,11 +380,12 @@ export class Worker {
     let duress: DuressRun | undefined; // where this request could be handed up, and whether it was (src/duress.ts)
     let trapRun: TrapRun | undefined; // on a route with trap streets: whether this is one, and what mark_copier asked for (src/traps.ts)
     let adminRun: AdminRun | undefined; // the owner's request to change the models (src/admin.ts): what set_models staged
+    let authRun: AuthRun | undefined; // in an app with accounts: the password this run proved, the session it asked for (src/auth.ts)
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
-      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence; app_context?: unknown; admin?: boolean };
-      const { access: a, desk: d, app_context: appContext, admin: byOwner, ...request } = parsed;
+      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence; admin?: boolean };
+      const { access: a, desk: d, admin: byOwner, ...request } = parsed;
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
@@ -392,7 +396,8 @@ export class Worker {
       // The platform picked this request for a trap street (the gateway did, from a secret the
       // model never sees): only then may the route's trap column be written (src/grants.ts).
       if (trapRoute(route)) trapRun = { copying: !!access?.copying, trap_street: access?.copying?.trap_street === true, item: itemOf(route, req) };
-      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id, { trapStreet: trapRun?.trap_street === true }), this.checks);
+      // What the route doesn't need to read, it reads as NULL (site/app.json "hide").
+      tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id, { trapStreet: trapRun?.trap_street === true }), this.checks, route?.hide ?? null);
       profile = this.profileFor("http", route, level);
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
@@ -412,7 +417,16 @@ export class Worker {
         duress = { from: { level, model: profile.model, effort: profile.effort }, to: g.to, ...(g.to ? {} : { why_not: g.why }), ...(prior ? { prior } : {}) };
       }
       const writes = writesFor(this.app, route);
-      message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), appContext, duress ? handUpBlock(duress) : undefined);
+      // Accounts (src/auth.ts). A password came sealed with the request: on a route that may
+      // store a password hash (sign-up), it is hashed here, for the agent to store by its
+      // placeholder. Checking one, and starting a session, are tools the agent calls.
+      const acc = this.app.accounts;
+      if (acc) authRun = {};
+      if (acc && sealed?.password?.secret && mayWrite(writes, acc.table, acc.password)) {
+        const plain = openSecret(sealed.password.value, sessionSecretOf(this.cfg));
+        if (plain !== null) sealed = { ...sealed, password_hash: { value: await hashPassword(plain), columns: [`${acc.table}.${acc.password}`] } };
+      }
+      message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), duress ? handUpBlock(duress) : undefined);
     } else {
       profile = this.profileFor("ops", null);
       let trigger = "schedule";
@@ -430,7 +444,7 @@ export class Worker {
     // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
     // the owner sees its steps, size or cost.
     if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun, duress };
+    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun, duress, auth: authRun, rows: job.kind === "http" ? new Map<string, string>() : undefined };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -461,7 +475,10 @@ export class Worker {
       // writes, and the request goes back in the queue for the stronger model.
       if (duress?.handedUp) return this.handUp(job, duress, trace, tx, t0, stats);
 
-      let response = sanitizeResponse(res.output);
+      // Rows the agent staged with db_rows go where it wrote their placeholders, before anything
+      // else looks at the answer.
+      const out = res.output as { body?: unknown } | null;
+      let response = sanitizeResponse(out && typeof out.body === "string" ? { ...out, body: fillRows(out.body, ctx.rows) } : out);
       let decoyed = false;
       let wrote = 0;
       const isDecoy = wantsDecoy(res.output, response);
@@ -487,8 +504,9 @@ export class Worker {
         // A support desk ticket (src/support.ts). The desk changes nothing in the app's data,
         // whatever it is talked into: its writes are thrown away, like a decoy's. Answered below
         // 500: lift the block if the agent asked and may, and record the ticket, before the
-        // answer is published.
-        if (response.status < 500) {
+        // answer is published. A message the agent turned away as not a ticket at all (empty, far
+        // too long: a 4xx it never triaged) is not filed.
+        if (response.status < 400 || (response.status < 500 && deskRun.triage)) {
           try {
             const t = finishTicket(this.db, { job_id: job.id, client: job.client, addr: job.addr, user_id: req?.user?.id ?? null, appeal: !!desk?.blocked, run: deskRun });
             const discarded = tx.pendingWrites().length;
@@ -514,6 +532,11 @@ export class Worker {
         wrote = writes.length;
         if (trap.declared) response = trap.response; // never cached
         trapDone = this.trapStreets(job, req, trapRun, trap, trace);
+        // A session the agent started or ended (src/auth.ts): the platform allowed it when the
+        // tool was called; it takes effect now that the run has answered and its writes stand.
+        // The gateway sets the cookie, for the visitor whose request this was and nobody else.
+        const s = authRun?.session;
+        if (s && (s === "end" || response.status < 400)) response = { ...response, session: s, cache: "none", cache_ttl_s: 0 };
       }
       // A reflex the agent asked for (src/reflex.ts): learned now that the run has answered, if
       // that answer is a plain refusal, so the gateway turns the next one away without a run.

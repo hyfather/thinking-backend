@@ -6,8 +6,7 @@ import type { AccessContext } from "./access.ts";
 import { arenaBoard, type Card, cardFor, modelLabel, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
 import { applyPicks, changes, picksVersion, readPicks, slotViews } from "./admin.ts";
 import { sharedCatalog } from "./aigateway.ts";
-import { readSession, redactBody } from "./auth.ts";
-import { Bff, type Forward } from "./bff.ts";
+import { clearSessionCookie, passwordIn, readSession, redactBody, type SealedMap, sealSecret, sessionCookie, sessionSecretOf } from "./auth.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
 import { cacheGet, cacheInvalidateAll, cacheKey, cachePut } from "./cache.ts";
 import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
@@ -37,19 +36,24 @@ import { recordTrips, runnableTripwires, type TripwireConfig, tripwireSummary } 
 import { inboxAdd, makeHit } from "./traffic.ts";
 import type { HttpResponse, JobRow, NormalizedRequest } from "./types.ts";
 
-// The backend-for-frontend. nginx in front of it has already buffered the
-// whole request (slow clients never tie up this process), rate-limited it and
-// tried its own cache. Here every request takes the cheapest path that can
-// answer it:
+// The gateway. nginx in front of it has already buffered the whole request
+// (slow clients never tie up this process), rate-limited it and tried its own
+// cache. No code of the app's runs here: every request to the app is answered
+// by an agent run, or by something an agent run decided earlier:
 //
-//   0. the app's own BFF code (site/bff.js): lookups from state,
-//      input validation; anything else falls through                ~1 ms
-//   1. response cache  (agent said cache: "public")            ~0.1 ms
-//   2. active compiled handler (agent-written, human-approved)   ~1 ms
-//      a reflex: an attack the agent turned down once, turned
+//   1. a reflex: an attack the agent turned down once, turned
 //      away here the next time (src/reflex.ts)                     ~0.01 ms
-//   3. coalesce onto an identical job already in flight
-//   4. new job in the queue for the agent pool                   seconds
+//   2. response cache  (the agent said cache: "public")          ~0.1 ms
+//   3. active compiled handler (agent-written, human-approved,
+//      off unless IA_HANDLERS is set)                              ~1 ms
+//   4. coalesce onto an identical job already in flight
+//   5. new job in the queue for the agent pool                   seconds
+//
+// What the gateway does to a request on the way is the platform's, the same
+// for any app: it verifies the session cookie, takes the password out of the
+// body and seals it (src/auth.ts), seals the visitor's address, and turns away
+// visitors an agent blocked and requests the budget or the queue can't take.
+// It validates nothing, looks nothing up and logs nobody in.
 //
 // Requests carrying an X-IA-Session header (a random id the frontend keeps in
 // localStorage) are recorded in the activity log, which /_ia/activity returns
@@ -110,10 +114,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   };
   const catalog = sharedCatalog(cfg); // the Vercel AI Gateway's models, for the admin page
   store.setHidden(app.hidden_columns);
-  const sessionSecret = cfg.sessionSecret || createHash("sha256").update(`session|${cfg.clientSalt}`).digest("hex");
+  const sessionSecret = sessionSecretOf(cfg);
   const handlers = new HandlerTable(db, cfg.handlerTimeoutMs);
-  const bff = new Bff(store, cfg.siteDir);
-  let bffReady: Promise<void> = Promise.resolve();
   if (cfg.handlersEnabled) handlers.refresh();
 
   // Releases (src/releases.ts): what is on disk is recorded (a deploy, when it is new; it loaded
@@ -165,8 +167,6 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       } catch {}
       if (!serving) {
         // At start, with nothing loaded yet: the release on disk, which loaded above.
-        bff.use(cfg.siteDir);
-        bffReady = bff.load();
         serving = diskRelease;
         noteServing();
       }
@@ -175,8 +175,6 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     store.setHidden(loaded.app.hidden_columns);
     base = loaded.app;
     repick();
-    bff.use(loaded.dir);
-    bffReady = bff.load();
     if (serving && serving !== want) log.warn("release.serving", { release: want, was: serving, by: "gateway" });
     serving = want;
     unloadable = null;
@@ -333,9 +331,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // how the backtest went: that would tell whoever sent the request what to change.
   // A run that handed its request up (src/duress.ts) shows that it did and the kind of trick it
   // suspected, never the first model's note about what gave it away, for the same reason.
-  const hidden = (s: TraceStep) => s.kind === "reflex" || (s.kind === "tool" && (s.name === "learn_reflex" || s.name === "hand_up"));
+  // A run that asked which accounts came from its visitor's address (db_match_sealed) shows how
+  // many, never the rows: an address can be an office or a household, and those are other people.
+  const hidden = (s: TraceStep) => s.kind === "reflex" || (s.kind === "tool" && (s.name === "learn_reflex" || s.name === "hand_up" || s.name === "db_match_sealed"));
   const hideFromVisitor = (s: TraceStep): TraceStep =>
-    s.kind === "tool" && s.name === "learn_reflex"
+    s.kind === "tool" && s.name === "db_match_sealed"
+      ? { ...s, result: s.error ? '{"error":"no match"}' : JSON.stringify({ count: Number(/"count":(\d+)/.exec(s.result)?.[1] ?? 0) }) }
+    : s.kind === "tool" && s.name === "learn_reflex"
       ? { ...s, args: "", result: s.error ? '{"error":"not learned"}' : '{"ok":true}' }
       : s.kind === "tool" && s.name === "hand_up"
         ? { ...s, args: JSON.stringify({ why: /"why"\s*:\s*"([a-z]{1,20})"/.exec(s.args)?.[1] ?? "" }), result: s.error ? '{"error":"not handed up"}' : '{"ok":true}' }
@@ -1054,7 +1056,17 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
   // 404 for the next, and on one with trap streets (src/traps.ts) a made-up answer for a copier
   // and the truth for everyone else. The edge can't tell them apart, so an answer the agent gave
   // there is never kept by the edge. The gateway's own cache, which those visitors skip, still is.
-  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse => ((route?.decoys || route?.traps) && r.cache === "public" ? { ...r, cache: "private" } : r);
+  //
+  // An answer the gateway keeps until the data it read changes can have a long life here (the
+  // agent gives a leaderboard minutes: it is only written again when a score changes). A browser,
+  // or an edge that isn't in sync with our epochs, can't know when that is, so what they are told
+  // to keep it for is short; asking again costs a cache lookup, not a run.
+  const BROWSER_MAX_AGE_S = 5;
+  const forEdge = (route: RouteConfig | null | undefined, r: HttpResponse): HttpResponse =>
+    r.cache !== "public" ? r
+    : route?.decoys || route?.traps ? { ...r, cache: "private" }
+    : !route?.stale_ok && (r.cache_ttl_s ?? 0) > BROWSER_MAX_AGE_S ? { ...r, cache_ttl_s: BROWSER_MAX_AGE_S }
+    : r;
 
   // Long edge caching for a shareable GET answer, when the edge is in sync with our epochs.
   const edgeHeaders = (res: http.ServerResponse, method: string, r: HttpResponse, staleOk: boolean | undefined): Record<string, string> =>
@@ -1335,12 +1347,22 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     return h;
   }
 
-  async function sendJob(res: http.ServerResponse, job: JobRow | null, head: boolean, path: string, client: string) {
+  async function sendJob(res: http.ServerResponse, job: JobRow | null, head: boolean, path: string, client: string, secure = false) {
     if (!job) return send(res, errorResponse(404, "Unknown job"), head);
     if ((job.state === "done" || job.state === "failed") && job.response) {
       // A desk run may have lifted its writer's block: in force before they read that it is.
       if (isDeskRoute(app, job.route)) loadRestrictions();
       let r = JSON.parse(job.response) as HttpResponse;
+      // A session the agent started or ended in this run (src/auth.ts): the cookie is made here,
+      // for the visitor whose request it was. Anyone else holding the job's id gets the answer
+      // without it. The job row keeps who was logged in, never the cookie.
+      if (r.session) {
+        const { session, ...rest } = r;
+        r = rest;
+        if (client === job.client && job.state === "done") {
+          r = { ...r, cache: "none", headers: { ...(r.headers ?? {}), "set-cookie": session === "end" ? clearSessionCookie() : sessionCookie(session, sessionSecret, secure) } };
+        }
+      }
       // A decoy (src/decoy.ts) is for the visitor it was made for. Anyone else who reached
       // this job (joined it, or holds its id) gets the answer for a path the app doesn't have.
       if (r.decoy && client !== job.client) r = errorResponse(404, "Not found");
@@ -1505,7 +1527,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const wait = Math.min(30, Math.max(0, Number(url.searchParams.get("wait") ?? 25))) * 1000;
       const seen = url.searchParams.get("seen");
       const who = clientId(req);
-      return await sendJob(res, await waitFor(jm[1], wait, seen && /^[a-f0-9]{1,64}$/.test(seen) ? { v: seen, client: who } : undefined), head, "agent", who);
+      return await sendJob(res, await waitFor(jm[1], wait, seen && /^[a-f0-9]{1,64}$/.test(seen) ? { v: seen, client: who } : undefined), head, "agent", who, req.headers["x-forwarded-proto"] === "https");
     }
     if (url.pathname.startsWith("/_ia/")) return send(res, errorResponse(404, "Not found"), head);
     if (serveStatic && !url.pathname.startsWith("/api/") && (method === "GET" || head)) {
@@ -1530,7 +1552,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       const via = iaPath.get(res);
       const status = res.statusCode;
       const tier: Tier =
-        typeof via === "string" && ["bff", "cache", "handler", "reflex", "agent", "coalesced", "blocked"].includes(via)
+        typeof via === "string" && ["cache", "handler", "reflex", "agent", "coalesced", "blocked"].includes(via)
           ? (via as Tier)
           : status === 202
             ? "pending"
@@ -1538,7 +1560,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
               ? "error"
               : status === 429 || status === 503
                 ? "shed"
-                : "bff";
+                : "gateway"; // the platform's own refusals: a missing owner's key, the wrong content type
       obs.origin(tier, performance.now() - tStart, status, method, url.pathname, realIp(req), String(req.headers["user-agent"] ?? ""));
     });
     let body: string | null = null;
@@ -1562,13 +1584,20 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       headers,
       client,
       user: readSession(req.headers.cookie, sessionSecret),
-      // Password-like fields never go into the queue, the logs or a prompt. Only the
-      // app's frontend-server code (below) gets the body as it was sent.
+      // Password-like fields never go into the queue, the logs or a prompt.
       body: redactBody(body),
     };
-    let sealed: Forward["sealed"];
-    let appContext: Forward["context"]; // what site/bff.js worked out for the agent: <app_context>
     const route = matchRoute(app, method, url.pathname);
+    // What travels beside the request, for the agent to use without reading (src/auth.ts): the
+    // visitor's address, and the password a body carried, encrypted until the worker opens it
+    // for check_password or to hash it for a new account. Never on the owner's admin route.
+    const sealed: SealedMap = {};
+    if (route?.admin !== true) {
+      const ipColumns = app.sealed?.ip ?? [];
+      if (ipColumns.length) sealed.ip = { value: realIp(req).replace(/^::ffff:/, ""), columns: ipColumns, match: ipColumns };
+      const password = app.accounts ? passwordIn(body) : null;
+      if (password !== null) sealed.password = { value: sealSecret(password, sessionSecret), columns: [], secret: true, length: [...password].length };
+    }
     const knobs = knobsNow();
     const ck = method === "GET" || head ? cacheKey(method, url.pathname, query) : null;
     const session = sessionOf(req);
@@ -1626,42 +1655,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       send(res, r, head, { "x-ia-path": "reflex", "x-ia-reflex": String(rx.id) });
       return true;
     };
-    await bffReady;
-    const br = adminRoute ? null : bff.match(method, url.pathname); // no app code stands in front of the admin route
-    // On a route app.json names exactly, before the app's own code runs (sign-up's password
-    // hashing included): the reflex was learned from that route's requests. On a prefix route,
-    // only for a path the app's own code has nothing for, so a reflex never stands in front of an
-    // answer that code gives; anywhere else, after it, on what it hands on.
+    // Asked first: the reflex was learned from this route's requests, and nothing else of the
+    // app's stands between a request and the model.
     const reflexed = !adminRoute && reflexRoute(route) && reflexes.size > 0;
-    const reflexEarly = reflexed && (!br || !route!.match.includes("*"));
-    if (reflexEarly && reflexAnswer()) return;
-
-    // 0. the app's own BFF code
-    if (br) {
-      try {
-        const ran = await bff.run(br, { ...nreq, body }, {
-          ip: realIp(req).replace(/^::ffff:/, ""),
-          userAgent: String(req.headers["user-agent"] ?? ""),
-          secure: req.headers["x-forwarded-proto"] === "https",
-          secret: sessionSecret,
-        });
-        if (ran && "forward" in ran) {
-          if (ran.body !== undefined) nreq.body = redactBody(ran.body);
-          sealed = ran.sealed;
-          appContext = ran.context;
-        } else if (ran) {
-          // Unsynced edge: a 1 s micro-cache instead of no-store, so nginx's cache lock
-          // collapses concurrent reads of a URL instead of serializing them.
-          const out = !edge.synced && ran.response.cache === "public" && !ran.response.cache_ttl_s ? { ...ran.response, cache_ttl_s: 1 } : ran.response;
-          if (ck && out.cache === "public" && out.status < 400) learnRoute(url.pathname, ran.deps);
-          record(req, session, nreq, "bff", { response: out, ms: Date.now() - t0 });
-          return send(res, out, head, { "x-ia-path": "bff", ...edgeHeaders(res, method, out, false) });
-        }
-      } catch (e) {
-        log.warn("bff.failed", { route: `${br.method} ${br.path}`, error: (e as Error).message });
-        // fall through: the agent can still answer
-      }
-    }
+    if (reflexed && reflexAnswer()) return;
 
     // Decoys (src/decoy.ts): on a route that allows them, a visitor the platform has flagged
     // may get a different answer from everyone else, so (until they have had this hour's
@@ -1722,9 +1719,6 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         }
       }
     }
-
-    // A reflex on what the app's own code handed on (a prefix route it has code for).
-    if (reflexed && !reflexEarly && reflexAnswer()) return;
 
     // 3/4. the agent
     const reject = (status: number, message: string, retryAfter: string) => {
@@ -1787,11 +1781,10 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
         access: { ...access, ...(copying ? { copying } : {}), alert: alert.context, ...(route?.decoys ? { decoy_allowed: decoyable } : {}) },
         // On the support desk: the platform's evidence about whoever wrote the ticket (src/support.ts).
         ...(route?.support ? { desk: deskEvidence(db, client) } : {}),
-        ...(appContext ? { app_context: appContext } : {}),
       },
       coalesceKey,
       idemKey,
-      sealed,
+      sealed: Object.keys(sealed).length ? sealed : undefined,
       level: adminRoute ? "calm" : alert.level,
       addr,
     }, (): Refused | null => {
@@ -1835,7 +1828,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     res.on("close", () => (closed = true));
     const job = await waitFor(id, waitMs);
     if (closed) return; // client left; the job still finishes and its result stays fetchable
-    await sendJob(res, job, head, reused ? "coalesced" : "agent", client);
+    await sendJob(res, job, head, reused ? "coalesced" : "agent", client, req.headers["x-forwarded-proto"] === "https");
   }
 
   const server = http.createServer((req, res) => {
@@ -1869,7 +1862,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       unloadable = null;
       follow(true); // a reload reads the live release again, changed or not
     },
-    ready: () => bffReady,
+    ready: () => Promise.resolve(),
     // The release this gateway runs (src/releases.ts), and a check for a new live one now (tests).
     serving: () => serving,
     follow,

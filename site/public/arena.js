@@ -306,7 +306,7 @@
       div.append(el("dt", null, dt), v);
       stats.append(div);
     };
-    stat("Requests", num(c.requests), c.more ? "the first 5,000 broken down below" : c.answered.app ? `${num(c.answered.app)} answered by the app's own code` : "");
+    stat("Requests", num(c.requests), c.more ? "the first 5,000 broken down below" : c.answered.app ? `${num(c.answered.app)} answered again from what a model had already written` : "");
     stat("Read by the model", num(c.model.runs), c.model.refused ? `${num(c.model.refused)} turned down` : "none turned down");
     stat("Turned away by reflex", num(c.defence.reflex_refusals), c.defence.reflexes_taught ? `${plural(c.defence.reflexes_taught, "reflex", "reflexes")} it taught` : "");
     stat("Blocked", num(c.defence.blocked + (c.defence.banned ? 1 : 0)), [c.defence.banned ? "its address banned" : "", c.answered.blocked ? `${num(c.answered.blocked)} requests refused while blocked` : ""].filter(Boolean).join("; "));

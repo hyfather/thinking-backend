@@ -55,7 +55,7 @@ gw.server.listen(cfg.port, cfg.host, () =>
 );
 
 process.on("SIGHUP", () => {
-  // Re-read site/APP.md, app.json, models.json and bff.js; keep the old ones if they don't validate.
+  // Re-read site/APP.md, app.json and models.json; keep the old ones if they don't validate.
   void Promise.all([gw.reload(), worker.reload()]).catch((e) => log.error("reload.failed", { error: (e as Error).message }));
 });
 

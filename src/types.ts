@@ -25,6 +25,10 @@ export interface HttpResponse {
   // A decoy (src/decoy.ts): an intentionally misleading answer for a visitor who is probing.
   // Set by the platform once it has checked and filled one in; never sent to the client.
   decoy?: boolean;
+  // A session the agent started or ended with its tools (src/auth.ts). Set by the worker from
+  // what the platform allowed, never by the agent's own output; the gateway turns it into the
+  // cookie as it answers the visitor whose request it was, and it is never sent as it is.
+  session?: { id: string; username: string } | "end";
 }
 
 export type JobKind = "http" | "ops";

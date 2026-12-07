@@ -279,7 +279,7 @@ describe("what the stronger model is told, and what goes back in the queue", () 
     assert.deepEqual(handUpBlock({ from: opusRung, to: null, prior }), { handed_up_by: HAIKU, suspected: "impersonation", you_are: OPUS });
     assert.deepEqual(handUpBlock({ from: calmRung, to: opusRung }), { available: true, you_are: HAIKU, to: OPUS });
     assert.deepEqual(handUpBlock({ from: opusRung, to: null, why_not: "you are the strongest model" }), { available: false, why: "you are the strongest model" });
-    const msg = httpUserMessage({ request_id: "r", received_at: "t", method: "GET", path: "/", query: {}, headers: {}, client: "c", body: null }, undefined, undefined, undefined, undefined, undefined, handUpBlock({ from: opusRung, to: null, prior }));
+    const msg = httpUserMessage({ request_id: "r", received_at: "t", method: "GET", path: "/", query: {}, headers: {}, client: "c", body: null }, undefined, undefined, undefined, undefined, handUpBlock({ from: opusRung, to: null, prior }));
     assert.match(msg, /<hand_up source="platform">\n\{"handed_up_by":/);
   });
 

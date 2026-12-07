@@ -21,7 +21,7 @@ const REPO_SITE = path.resolve(import.meta.dirname, "../site");
 // The site this instance runs: its own copy of the four release files, the rest shared.
 const SITE = path.join(dir, "site");
 mkdirSync(SITE);
-for (const f of ["APP.md", "app.json", "models.json", "bff.js"]) copyFileSync(path.join(REPO_SITE, f), path.join(SITE, f));
+for (const f of ["APP.md", "app.json", "models.json"]) copyFileSync(path.join(REPO_SITE, f), path.join(SITE, f));
 for (const d of ["public", "quiz", "migrations"]) symlinkSync(path.join(REPO_SITE, d), path.join(SITE, d));
 const APP_MD = readFileSync(path.join(REPO_SITE, "APP.md"), "utf8");
 Object.assign(process.env, {

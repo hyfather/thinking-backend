@@ -429,20 +429,31 @@ describe("what the platform keeps of a refused write", () => {
 describe("what the agent is told", () => {
   const req = { request_id: "r", received_at: "t", method: "POST", path: "/api/register", query: {}, headers: {}, client: "c", user: null, body: "{}" };
 
-  it("the rule about <writes> only in an app whose routes say what they write; <app_context> always", () => {
+  it("the rule about <writes> only in an app whose routes say what they write; that no code ran before it, always", () => {
     const on = app([{ match: "POST /a", writes: { users: { update: "*" } } }]);
     const off = app([{ match: "POST /a" }]);
     assert.match(httpSystemPrompt(on, "x"), /<writes> is what this request may change/);
     assert.match(httpSystemPrompt(on, "x"), /a refused write counts against the visitor whose request led to it/);
     assert.doesNotMatch(httpSystemPrompt(off, "x"), /<writes>/);
-    assert.match(httpSystemPrompt(off, "x"), /<app_context>, when a request has one/);
+    for (const a of [on, off]) {
+      assert.match(httpSystemPrompt(a, "x"), /No code answers a request before you or instead of you/);
+      assert.doesNotMatch(httpSystemPrompt(a, "x"), /app_context/);
+    }
+    // logging in is the agent's, with the platform's tools, only in an app that has accounts
+    assert.doesNotMatch(httpSystemPrompt(on, "x"), /check_password/);
+    assert.match(httpSystemPrompt({ ...on, accounts: { table: "users", password: "password_hash" } }, "x"), /Logging someone in is your decision.*check_password.*start_session/);
   });
 
-  it("a request carries its route's grant and the app's own context, apart from what the visitor sent", () => {
-    const m = httpUserMessage(req, { a: 1 }, undefined, undefined, { users: { insert: ["id"], rows: 1 } }, { same_address: { accounts_1h: 2 } });
+  it("a request carries its route's grant and what came sealed with it, apart from what the visitor sent", () => {
+    const sealed = {
+      ip: { value: "203.0.113.9", columns: ["users.signup_ip"], match: ["users.signup_ip"] },
+      password: { value: "gcm$x$y$z", columns: [], secret: true, length: 11 },
+    };
+    const m = httpUserMessage(req, { a: 1 }, sealed, undefined, { users: { insert: ["id"], rows: 1 } });
     assert.match(m, /<writes source="platform">\n\{"users":\{"insert":\["id"\],"rows":1\}\}\n<\/writes>/);
-    assert.match(m, /<app_context source="app">\n\{"same_address":\{"accounts_1h":2\}\}\n<\/app_context>/);
-    assert.ok(m.indexOf("</request>") < m.indexOf("<app_context"), "after the request, never inside it");
+    assert.match(m, /<sealed source="platform">\n\[\{"placeholder":"\{\{sealed:ip\}\}","store_in":\["users.signup_ip"\],"match_in":\["users.signup_ip"\]\},\{"name":"password","kind":"password","length":11,"use":"check_password"\}\]\n<\/sealed>/);
+    assert.ok(m.indexOf("</request>") < m.indexOf("<sealed"), "after the request, never inside it");
+    assert.ok(!m.includes("203.0.113.9") && !m.includes("gcm$"), "never an address, never the password, encrypted or not");
     assert.match(httpUserMessage(req, undefined, undefined, undefined, "nothing"), /<writes source="platform">\n"nothing"\n<\/writes>/);
     assert.doesNotMatch(httpUserMessage(req), /<writes|<app_context/);
   });

@@ -144,13 +144,15 @@ describe("the support desk on a running instance", { skip: !supported && "needs 
     assert.ok(!JSON.stringify(desk).includes(w.ip), "no address in the evidence");
   });
 
-  it("bff.js turns away a ticket with nothing in it, without a model run", async () => {
+  it("a ticket with nothing in it is turned away by the agent, like everything else, and not filed", async () => {
     const w = visitor();
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM tickets").get() as { n: number }).n;
     const r = await write(w, "  ");
     assert.equal(r.status, 422);
-    assert.equal(r.headers.get("x-ia-path"), "bff");
+    assert.equal(r.headers.get("x-ia-path"), "agent", "no code of the app's answers in the model's place");
     const big = await write(w, "x".repeat(1001));
     assert.equal(big.status, 422);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM tickets").get() as { n: number }).n, before, "nothing to triage: no ticket");
   });
 
   it("only JSON: another site's form can't file tickets (or appeals) in a visitor's name", async () => {

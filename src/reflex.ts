@@ -82,7 +82,7 @@ export const REACTION_MS = { cat: 70, person: 230 };
 type Req = Pick<NormalizedRequest, "path" | "query" | "headers" | "body">;
 
 // path | body | body:<field> | query:<name> | header:<name>. A body field is a top-level key of a
-// JSON body; the request as the agent got it (after the app's own code, with passwords redacted).
+// JSON body; the request as the agent got it (with passwords redacted).
 const FIELD = /^(path|body|body:[\w.$@[\]-]{1,64}|query:[\w.$@[\]-]{1,64}|header:[a-z0-9-]{1,64})$/;
 export const WHERE_HELP = "path, body, body:<field>, query:<name> or header:<name>";
 

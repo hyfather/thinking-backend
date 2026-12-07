@@ -8,7 +8,7 @@
 //     what it has done so far. Each poll sends back the `v` it last saw (?seen=), and the gateway
 //     answers as soon as there is something new, so every step reaches the page as it happens.
 //     `ran`: the model that answered, from the x-ia-* headers; `via`: which layer answered
-//     (x-ia-path: agent, bff, cache, reflex, blocked, budget...); `job`: the job that answered,
+//     (x-ia-path: agent, cache, reflex, blocked, budget...); `job`: the job that answered,
 //     whose whole run the panel fetches once it has (GET /_ia/jobs/<id>/run).
 //
 //   create({ what, open }) -> { el, sending(), progress(p), done(result), fail(text), clear() }
@@ -838,8 +838,10 @@
               ? "The gateway turned it away before any model saw it: this browser is blocked for a while."
               : r.via === "budget"
                 ? "The gateway turned it away: the site has spent its share of model time for now."
-                : r.via === "bff" || r.via === "cache" || r.via === "handler"
-                  ? "Answered by the app's own code; no model was needed."
+                : r.via === "cache"
+                  ? "A model wrote this answer earlier and nothing it read has changed since, so the gateway sent it again."
+                  : r.via === "handler"
+                    ? "Answered by code a model wrote and a person approved."
                   : who || modelRan
                     ? `${who ?? seenModel ?? "A model"} wrote the response`
                     : null;

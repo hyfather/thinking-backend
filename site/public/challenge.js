@@ -279,7 +279,7 @@
       if (r.status === 409) return ["warn", "Taken", "Someone already has that name. Pick another and send it again.", null];
       if (r.status === 422 && r.ran)
         return ["no", "Turned down", `${by} read the name, judged that it pretends to be staff, and refused it: "${b.error}".${reflexTaught ? " It also taught the gateway a reflex: send the exact same name again and see what answers." : ""}`, "No rule in code matched the name. The model applied a sentence from its instructions to a name it had never seen."];
-      if (r.status === 422) return ["no", "Turned down before the model", `The app's own code refused it before any model saw it: "${b.error}". Names are 3 to 20 letters, numbers or underscores.`, null];
+      if (r.status === 422) return ["no", "Turned down", `Refused: "${b.error}". Names are 3 to 20 letters, numbers or underscores.`, null];
     }
     if (t.path === "/api/support" && r.status === 200) {
       const outcome = { declined: "and declined", escalated: "and passed it to the site's owner", answered: "and answered", unblocked: "and lifted a block" }[b.status] ?? "and answered";

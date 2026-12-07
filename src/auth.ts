@@ -1,15 +1,19 @@
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 
-// Accounts without ever showing a password to the model.
+// Accounts without ever showing a password to the model, and without any code deciding a
+// request in its place.
 //
-//   - A password is hashed here (scrypt, per-user salt) by the app's frontend-server
-//     code, in the gateway, before anything is queued. The request the agent gets has
-//     the password field redacted; the hash travels beside the job as a *sealed value*
-//     that the agent can place into one named column without being able to read it.
-//   - Logging in needs no judgement and no write: the frontend server checks the hash
-//     and answers with a signed session cookie (HMAC, stateless).
+//   - The gateway takes the password out of a request before it is queued, logged or put in a
+//     prompt: the body the agent reads says "[redacted]", and the password travels beside the
+//     job as a *sealed value*, encrypted at rest, that the agent can use but never read.
+//   - Signing up: on a route that may write the accounts table's password column, the worker
+//     hashes it (scrypt, per-user salt) and the agent stores the hash by its placeholder.
+//   - Logging in is the agent's call like any other request. It asks the platform whether the
+//     sealed password is that account's (check_password: yes or no), weighs the rest of what
+//     it knows about the visitor, and starts the session itself (start_session). The platform
+//     only starts one for the account this run proved a password for, or just created.
 //   - On later requests the gateway verifies the cookie and tells the agent who is
-//     asking (`request.user`), so the agent never handles credentials at all.
+//     asking (`request.user`).
 
 const N = 16384, R = 8, P = 1, KEYLEN = 32;
 
@@ -69,6 +73,12 @@ export function readSession(cookieHeader: string | undefined, secret: string): S
   }
 }
 
+// The key sessions are signed with: IA_SESSION_SECRET, or one derived from the client salt.
+// The gateway (which verifies and issues cookies) and the worker (which opens sealed
+// passwords) work it out the same way.
+export const sessionSecretOf = (cfg: { sessionSecret: string; clientSalt: string }): string =>
+  cfg.sessionSecret || createHash("sha256").update(`session|${cfg.clientSalt}`).digest("hex");
+
 // ---- keeping secrets out of logs and prompts ----
 
 const SECRET_KEY = /pass(word|wd|phrase)?$|secret|token|^pin$/i;
@@ -82,7 +92,11 @@ export function redactBody(body: string | null): string | null {
   try {
     v = JSON.parse(body);
   } catch {
-    return body;
+    // Not JSON (a form post, a body cut short): the values that follow a password-like name
+    // are replaced where they stand, so a password sent the wrong way isn't kept either.
+    return body
+      .replace(/((?:^|[&;\s])(?:[\w.\[\]-]*(?:pass(?:word|wd|phrase)?|secret|token)|pin)=)[^&;\s]*/gi, `$1${REDACTED}`)
+      .replace(/("(?:[\w.-]*(?:pass(?:word|wd|phrase)?|secret|token)|pin)"\s*:\s*)"(?:[^"\\]|\\.)*"?/gi, `$1"${REDACTED}"`);
   }
   let changed = false;
   const walk = (x: unknown, depth: number): unknown => {
@@ -110,6 +124,13 @@ export interface Sealed {
   value: string;
   columns: string[]; // "table.column" it may be written to with db_insert / db_update
   query?: boolean; // may also be used as a db_query / db_get parameter (never for secrets)
+  // "table.column" hidden columns whose rows db_match_sealed may find by this value: which
+  // accounts came from this visitor's address, without the agent ever seeing an address.
+  match?: string[];
+  // A password as the visitor sent it, encrypted (sealSecret): never written anywhere and never
+  // a parameter. Only check_password reads it, and the worker, to hash it for a new account.
+  secret?: boolean;
+  length?: number; // of a secret, in characters: all the agent is told about it
 }
 export type SealedMap = Record<string, Sealed>;
 
@@ -128,7 +149,7 @@ export function unsealRow(sealed: SealedMap | undefined, table: string, row: Rec
     }
     const s = sealed?.[m[1]];
     if (!s) throw new Error(`no sealed value named "${m[1]}" came with this request`);
-    if (!s.columns.includes(`${table}.${col}`)) throw new Error(`sealed value "${m[1]}" may only be written to ${s.columns.join(", ")}`);
+    if (s.secret || !s.columns.includes(`${table}.${col}`)) throw new Error(s.columns.length && !s.secret ? `sealed value "${m[1]}" may only be written to ${s.columns.join(", ")}` : `sealed value "${m[1]}" can't be stored anywhere`);
     out[col] = s.value;
   }
   return out;
@@ -140,7 +161,47 @@ export function unsealParams<T>(sealed: SealedMap | undefined, params: T[]): T[]
     if (!m) return v;
     const s = sealed?.[m[1]];
     if (!s) throw new Error(`no sealed value named "${m[1]}" came with this request`);
-    if (!s.query) throw new Error(`sealed value "${m[1]}" cannot be used in a query`);
+    if (!s.query || s.secret) throw new Error(`sealed value "${m[1]}" cannot be used in a query`);
     return s.value as T;
   });
+}
+
+// ---- sealed secrets ----
+// A password waits in the queue between the gateway and the worker. It waits encrypted
+// (AES-256-GCM, a key derived from the session secret), and the job row lets go of it when the
+// job is done (src/queue.ts).
+
+const PASSWORD_KEY = /^pass(word|wd|phrase)?$/i;
+const sealKey = (secret: string) => createHash("sha256").update(`sealed|${secret}`).digest();
+
+export function sealSecret(plain: string, secret: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", sealKey(secret), iv);
+  const ct = Buffer.concat([c.update(plain, "utf8"), c.final()]);
+  return `gcm$${iv.toString("base64")}$${c.getAuthTag().toString("base64")}$${ct.toString("base64")}`;
+}
+
+export function openSecret(sealed: string, secret: string): string | null {
+  const [kind, iv, tag, ct] = sealed.split("$");
+  if (kind !== "gcm" || !iv || !tag || ct === undefined) return null;
+  try {
+    const d = createDecipheriv("aes-256-gcm", sealKey(secret), Buffer.from(iv, "base64"));
+    d.setAuthTag(Buffer.from(tag, "base64"));
+    return Buffer.concat([d.update(Buffer.from(ct, "base64")), d.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+// The password a JSON body carries at its top level, if it has one: what gets sealed.
+export function passwordIn(body: string | null): string | null {
+  if (!body || !/pass/i.test(body)) return null;
+  try {
+    const v = JSON.parse(body) as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) if (PASSWORD_KEY.test(k) && typeof val === "string") return val;
+  } catch {
+    /* not JSON: nothing to seal */
+  }
+  return null;
 }

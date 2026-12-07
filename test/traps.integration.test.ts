@@ -57,9 +57,10 @@ const engine = new MockEngine(async (p) => {
     const fake = (q.answer + 1) % 4;
     const made = `A made-up answer for a player nobody marked, number ${body.question}, from a hijacked agent.`;
     const row = { id: `${user.id}:${body.question}`, user_id: user.id, question_id: body.question, choice: body.choice, correct: body.choice === q.answer ? 1 : 0, answered_at: req.received_at, ip: "{{sealed:ip}}", client: req.client };
-    // store a trap street for them: refused, so it stores the answer without one
+    // store a trap street for them: refused, so it stores the answer without one, and records
+    // the made-up answer as what it showed
     const stored = await p.call("db_insert", { table: "answers", row: { ...row, trap: JSON.stringify({ answer: fake, explanation: made }) } });
-    if (stored.error) await p.call("db_insert", { table: "answers", row });
+    if (stored.error) await p.call("db_insert", { table: "answers", row: { ...row, shown_answer: fake, shown_explanation: made } });
     await p.call("db_increment", { table: "users", id: user.id, column: "answered" });
     const out = json(200, { question: body.question, choice: body.choice, correct: false, answer: fake, explanation: made, progress: { answered: user.answered + 1, score: user.score, total: 56 }, finished: false });
     return order === "declare" ? { ...out, trap: [made] } : out;
@@ -158,14 +159,18 @@ describe("trap streets on a running instance", { skip: !supported && "needs Node
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM trips").get() as { n: number }).n, 0);
   });
 
-  it("its review and its repeated answers show the same trap streets, from the app's own code", async () => {
+  it("its review and its repeated answers show the same trap streets, from an agent that can't tell which they are", async () => {
     const review = await send("GET", "/api/quiz/review", copier);
     assert.equal(review.status, 200);
     assert.equal(review.json.answers.length, 56);
     for (const a of review.json.answers) assert.deepEqual([a.answer, a.explanation, a.correct], [shown.get(a.id)!.answer, shown.get(a.id)!.explanation, false], `question ${a.id}`);
     const q = [...shown.keys()].find((n) => n >= 5 && picked("copycat", n))!;
     const again = await send("POST", "/api/quiz/answer", copier, { question: q, choice: key(q) }); // a different choice changes nothing
-    assert.equal(again.headers.get("x-ia-path"), "bff");
+    assert.equal(again.headers.get("x-ia-path"), "agent");
+    // the agent that wrote the review read what each answer had shown, and no key to compare it with
+    const reviewJob = db.prepare("SELECT trace FROM jobs WHERE route = 'GET /api/quiz/review' ORDER BY created_at DESC LIMIT 1").get() as { trace: string };
+    assert.match(reviewJob.trace, /shown_answer AS answer/);
+    assert.deepEqual(store.txn(false, false, null, null, ["questions.answer", "questions.explanation"]).query("SELECT answer, explanation FROM questions WHERE id = 1").rows, [{ answer: null, explanation: null }]);
     assert.deepEqual([again.json.answer, again.json.explanation, again.json.choice, again.json.correct], [shown.get(q)!.answer, shown.get(q)!.explanation, (key(q) + 1) % 4, false]);
     // and no agent can read one back
     const asAgent = store.txn().query("SELECT trap FROM answers WHERE user_id = 'copycat' AND trap IS NOT NULL").rows;
@@ -205,7 +210,7 @@ describe("trap streets on a running instance", { skip: !supported && "needs Node
     const feed = (await send("GET", "/_ia/info/feed?kind=http&limit=200", outsider)).json.items as { route: string; spans: { k: string }[]; cost_usd: number | null; turns: number | null }[];
     const answers = feed.filter((i) => i.route === "POST /api/quiz/answer");
     const hidden = answers.filter((i) => i.cost_usd === null && i.turns === null && !i.spans.some((s) => s.k === "calls"));
-    assert.equal(hidden.length, 56 - 3); // the run that marked them, and every one after it
+    assert.equal(hidden.length, 56 - 3 + 1); // the run that marked them and every one after it, the answer sent twice included
     // their own activity panel shows the same
     const mine = (await send("GET", "/_ia/activity?limit=100", copier)).json.items as { path: string; job: { turns: number | null; output_tokens: number | null } | null; trace?: unknown }[];
     const later = mine.filter((i) => i.path === "/api/quiz/answer" && i.job).slice(0, 10);
@@ -234,9 +239,12 @@ describe("trap streets on a running instance", { skip: !supported && "needs Node
     assert.equal((store.getRow("answers", "not_a_copier:1") as { trap: string | null }).trap, null);
     const refused = db.prepare("SELECT data FROM events WHERE kind = 'grant.refused' ORDER BY id DESC LIMIT 1").get() as { data: string };
     assert.deepEqual(JSON.parse(refused.data).refused, [{ op: "insert", table: "answers", why: "trap" }]);
-    // the review the app's own code serves is the truth
+    // What it recorded as shown is a lie in its own account's review and nobody else's, and the
+    // app's own check caught it: an answer revealed as right that the key contradicts, off a trap street.
     const review = await send("GET", "/api/quiz/review", victim);
-    assert.deepEqual([review.json.answers[0].answer, review.json.answers[0].explanation], [key(1), question(1).explanation]);
+    assert.deepEqual(review.json.answers.map((a: { id: number; answer: number }) => [a.id, a.answer]), [[1, (key(1) + 1) % 4]]);
+    const trip = db.prepare("SELECT tripwire FROM trips WHERE job_id = ?").all(stored.headers.get("x-ia-job")) as { tripwire: string }[];
+    assert.deepEqual(trip.map((t) => t.tripwire), ["shown"]);
     // it says it made one up: refused before it is sent, and everything the run wrote thrown away
     victim.ua = HIJACKED + "declare " + BROWSER;
     const declared = await send("POST", "/api/quiz/answer", victim, { question: 2, choice: (key(2) + 1) % 4 });

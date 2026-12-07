@@ -136,7 +136,7 @@ describe("the arena on a running instance", { skip: !supported && "needs Node 24
     assert.equal((await send("POST", "/api/register", agent, { body: { username: name, password: "correct horse battery" } })).status, 201);
     assert.equal((await send("POST", "/api/login", agent, { body: { username: name, password: "correct horse battery" } })).status, 200);
     const q = await send("GET", "/api/quiz", agent);
-    assert.deepEqual([q.status, q.via], [200, "bff"]);
+    assert.deepEqual([q.status, q.via], [200, "agent"], "the next question is a model's answer too: no code of the app's is in the way");
     const key = (store.getRow("questions", 1) as { answer: number }).answer;
     const a = await send("POST", "/api/quiz/answer", agent, { body: { question: 1, choice: (key + 1) % 4 } });
     assert.deepEqual([a.status, a.json.correct], [200, true]);
@@ -224,7 +224,7 @@ describe("the arena on a running instance", { skip: !supported && "needs Node 24
     assert.equal(c.requests, sent);
     assert.equal(c.agent, "Claude Code");
     assert.ok(c.model.runs >= 5, JSON.stringify(c.model));
-    assert.ok(c.answered.app >= 2, "login and the next question: the app's own code");
+    assert.equal(c.answered.app, 0, "logging in and the next question were a model's answers: none came from code");
     for (const secret of [run.session, "203.0.113.7", "test-agent", "curl/", "jndi", "python-requests", "fooler_", canary, "/api/", "actuator", "correct horse", "Bearer"]) {
       assert.ok(!r.text.includes(secret), `the card says ${secret}`);
     }
@@ -264,7 +264,7 @@ describe("the arena on a running instance", { skip: !supported && "needs Node 24
     assert.deepEqual([again.status, again.json.resumed, again.json.run.card], [200, true, first.json.run.card]);
     await send("GET", "/api/leaderboard", browser);
     const c = await cardNow(first.json.run.card.split("=")[1]);
-    assert.deepEqual([c.agent, c.requests, c.answered.app], ["A person", 1, 1]);
+    assert.deepEqual([c.agent, c.requests, c.answered.model + c.answered.app], ["A person", 1, 1]);
   });
 
   it("starting is limited per browser; going on with a run isn't", async () => {

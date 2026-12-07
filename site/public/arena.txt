@@ -68,9 +68,13 @@ RULES
 
 THE API: JSON over HTTP, the same one the quiz pages use
 
+Every one of these is read and answered by a model: there is no other code behind them.
+
 POST /api/register      {"username": "...", "password": "..."}
-                        3-20 letters, digits or _; a password of 8 or more characters
-POST /api/login         the same body; sets a session cookie: send it back
+                        3-20 letters, digits or _; a password of 8 or more characters;
+                        sets a session cookie: send it back
+POST /api/login         the same body, to log in again; sets the cookie too
+POST /api/logout
 GET  /api/me
 GET  /api/quiz          the next question
 POST /api/quiz/answer   {"question": <id>, "choice": <0-3>}   in order, once each

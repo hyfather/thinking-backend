@@ -215,12 +215,13 @@ export class AppStore {
 
   // ---------------------------------------------------------------- reads
   // Read-only SQL. Returns rows and the tables it read (exactly, via the authorizer).
-  // `trusted` (the app's own frontend-server code) also sees hidden columns; everyone
-  // else gets NULL for them, however the query is written.
-  select(sql: string, params: unknown[] = [], limit = MAX_ROWS, trusted = false): { rows: Row[]; tables: string[]; truncated: boolean } {
+  // `trusted` (the platform's own tools, which answer yes or no) also sees hidden columns;
+  // the agent gets NULL for them, however the query is written. `hidden`: the columns this
+  // reader may not see (a route can hide more than the app does: site/app.json "hide").
+  select(sql: string, params: unknown[] = [], limit = MAX_ROWS, trusted = false, hidden: Set<string> = this.hidden): { rows: Row[]; tables: string[]; truncated: boolean } {
     const tables = new Set<string>();
     let denied = "";
-    const hide = !trusted && this.hidden.size > 0;
+    const hide = !trusted && hidden.size > 0;
     const auth = (this.r as unknown as { setAuthorizer?: (fn: ((action: number, a: string | null, b: string | null) => number) | null) => void }).setAuthorizer?.bind(this.r);
     if (!auth && hide) throw new StoreError("this Node version cannot hide columns from queries; upgrade Node");
     if (!auth) {
@@ -232,7 +233,7 @@ export class AppStore {
     auth?.((action: number, a: string | null, b: string | null) => {
       if (action === SQLITE_READ) {
         if (a && !a.startsWith("sqlite_")) tables.add(a);
-        return hide && a && b && this.hidden.has(`${a}.${b}`.toLowerCase()) ? SQLITE_IGNORE : SQLITE_OK;
+        return hide && a && b && hidden.has(`${a}.${b}`.toLowerCase()) ? SQLITE_IGNORE : SQLITE_OK;
       }
       if (action === SQLITE_SELECT || action === SQLITE_FUNCTION || action === SQLITE_RECURSIVE) return SQLITE_OK;
       denied ||= `action ${action}`;
@@ -307,17 +308,18 @@ export class AppStore {
   setHidden(columns: string[] | undefined): void {
     this.hidden = new Set((columns ?? []).map((c) => c.toLowerCase()));
   }
-  mask(table: string, row: Row | null): Row | null {
-    if (!row || !this.hidden.size) return row;
+  mask(table: string, row: Row | null, hidden: Set<string> = this.hidden): Row | null {
+    if (!row || !hidden.size) return row;
     const out = { ...row };
-    for (const c of Object.keys(out)) if (this.hidden.has(`${table}.${c}`.toLowerCase())) out[c] = null;
+    for (const c of Object.keys(out)) if (hidden.has(`${table}.${c}`.toLowerCase())) out[c] = null;
     return out;
   }
 
   // `guard`: what this run's route may write (src/grants.ts); null = anything. `checks`: the
-  // app's tripwires (src/tripwires.ts), run in the commit on the rows the run writes.
-  txn(readOnly = false, trusted = false, guard: WriteGuard | null = null, checks: TripwireConfig[] | null = null): Txn {
-    return new Txn(this, readOnly, trusted, guard, checks);
+  // app's tripwires (src/tripwires.ts), run in the commit on the rows the run writes. `hide`:
+  // columns this run's route reads as NULL, on top of the app's hidden ones.
+  txn(readOnly = false, trusted = false, guard: WriteGuard | null = null, checks: TripwireConfig[] | null = null, hide: string[] | null = null): Txn {
+    return new Txn(this, readOnly, trusted, guard, checks, hide);
   }
 
   // used by Txn.commit
@@ -355,7 +357,8 @@ export class Txn {
   private intents: Intent[] = [];
   private overlay = new Map<string, Row | null>(); // rows as this txn will leave them (null = deleted)
 
-  private trusted: boolean; // may read hidden columns (the app's frontend-server code)
+  private trusted: boolean; // may read hidden columns (nothing the agent calls is)
+  private hidden: Set<string>; // what this run reads as NULL: the app's hidden columns and its route's
   private grant: WriteGuard | null; // what this run's route may write (src/grants.ts)
   // Writes the grant refused, in order: a run that tries one was asked to step outside
   // what its route does, by a confused model or by whoever talked it round.
@@ -364,10 +367,11 @@ export class Txn {
   // What the tripwires found when this run committed: rows it made false, and which checks ran.
   tripwires: CheckResult = { checked: [], trips: [], errors: [] };
 
-  constructor(store: AppStore, readOnly: boolean, trusted = false, guard: WriteGuard | null = null, checks: TripwireConfig[] | null = null) {
+  constructor(store: AppStore, readOnly: boolean, trusted = false, guard: WriteGuard | null = null, checks: TripwireConfig[] | null = null, hide: string[] | null = null) {
     this.store = store;
     this.readOnly = readOnly;
     this.trusted = trusted;
+    this.hidden = hide?.length ? new Set([...store.hidden, ...hide.map((c) => c.toLowerCase())]) : store.hidden;
     this.grant = guard;
     this.checks = checks?.length ? checks : null;
   }
@@ -401,14 +405,45 @@ export class Txn {
   }
 
   query(sql: string, params: unknown[] = [], limit?: number) {
-    const r = this.store.select(sql, params, limit, this.trusted);
+    const r = this.store.select(sql, params, limit, this.trusted, this.hidden);
     this.touch(r.tables);
     return r;
   }
 
   get(table: string, id: unknown): Row | null {
     const row = this.getRaw(table, id);
-    return this.trusted ? row : this.store.mask(this.store.table(table).name, row);
+    return this.trusted ? row : this.store.mask(this.store.table(table).name, row, this.hidden);
+  }
+
+  // ---- for the platform's own tools (src/tools.ts), never for the agent ----
+  // One stored value as it is, hidden or not: check_password compares a password against it
+  // and tells the agent yes or no. Nothing read this way goes into a tool's result.
+  secretOf(table: string, id: unknown, column: string): unknown {
+    const t = this.store.table(table);
+    if (!t.columns.some((c) => c.name === column)) throw new StoreError(`no column "${column}" in ${t.name}`);
+    this.touch([t.name]);
+    return this.store.getRow(t.name, id)?.[column] ?? null;
+  }
+
+  // The rows of a table whose hidden column holds `value`, newest first by `order`, as the
+  // agent may see them (hidden columns NULL), and how many there are: db_match_sealed.
+  matching(table: string, column: string, value: unknown, o: { order?: string; after?: unknown; limit?: number } = {}): { count: number; rows: Row[] } {
+    const t = this.store.table(table);
+    const col = (c: string) => {
+      if (!t.columns.some((x) => x.name === c)) throw new StoreError(`no column "${c}" in ${t.name}`);
+      return `"${c}"`;
+    };
+    const where = `${col(column)} = ?${o.order && o.after !== undefined ? ` AND ${col(o.order)} > ?` : ""}`;
+    const params = [value, ...(o.order && o.after !== undefined ? [o.after] : [])];
+    const count = Number(this.store.select(`SELECT COUNT(*) AS n FROM "${t.name}" WHERE ${where}`, params, 1, true).rows[0]?.n ?? 0);
+    const rows = this.store.select(`SELECT * FROM "${t.name}" WHERE ${where} ORDER BY ${o.order ? col(o.order) : `"${t.pk}"`} DESC`, params, o.limit ?? 20, true).rows;
+    this.touch([t.name]);
+    return { count, rows: rows.map((r) => this.store.mask(t.name, r, this.hidden)!) };
+  }
+
+  // Whether this run itself inserted the row (start_session, for a new account).
+  inserted(table: string, id: unknown): boolean {
+    return this.intents.some((i) => i.op === "insert" && i.table === table && String(i.id) === String(id));
   }
 
   private getRaw(table: string, id: unknown): Row | null {
@@ -466,14 +501,14 @@ export class Txn {
     if (t.pk in patch && String(patch[t.pk]) !== String(id)) throw new StoreError(`can't change the primary key (${t.pk})`);
     // A hidden column reads as null to the agent, so a null written back to one is that read
     // echoed (a whole row sent back with one field changed), not a change: it is left as it is.
-    if (!this.trusted && this.store.hidden.size) {
-      const kept = Object.entries(patch).filter(([c, v]) => !(v === null && this.store.hidden.has(`${t.name}.${c}`.toLowerCase())));
+    if (!this.trusted && this.hidden.size) {
+      const kept = Object.entries(patch).filter(([c, v]) => !(v === null && this.hidden.has(`${t.name}.${c}`.toLowerCase())));
       if (kept.length !== Object.keys(patch).length) patch = Object.fromEntries(kept);
     }
     const raw = this.getRaw(t.name, id); // records the read: a concurrent change makes this run repeat
     if (!raw) throw new StoreError(`${t.name} has no row with ${t.pk} = ${String(id)}`);
     if (this.grant) this.allow(this.grant.update(t, raw, patch));
-    const cur = this.trusted ? raw : this.store.mask(t.name, raw)!;
+    const cur = this.trusted ? raw : this.store.mask(t.name, raw, this.hidden)!;
     this.intents.push({ op: "update", table: t.name, id, patch });
     this.overlay.set(rk(t.name, id), { ...cur, ...patch });
     return { ok: true };

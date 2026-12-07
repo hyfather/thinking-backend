@@ -45,7 +45,7 @@ gzip -9 -k -f -n /opt/intelligent-app/site/public/<file>
 
 | Changed | Apply with |
 |---|---|
-| `site/APP.md`, `bff.js`, `app.json`, `models.json`, a new migration | `sudo systemctl reload ia-worker ia-gateway` (a new [release](../docs/reference.md#releases): `sudo ia releases`, and `sudo ia rollback` if it goes wrong) |
+| `site/APP.md`, `app.json`, `models.json`, a new migration | `sudo systemctl reload ia-worker ia-gateway` (a new [release](../docs/reference.md#releases): `sudo ia releases`, and `sudo ia rollback` if it goes wrong) |
 | anything under `src/` | `sudo systemctl restart ia-worker ia-gateway` |
 | `site/public/` | nothing (nginx serves the files), but refresh the `.gz` copies |
 | `deploy/nginx/` | render and install as above |

@@ -26,8 +26,9 @@
 
 It has a JSON API, the same one its pages use:
 POST /api/register {"username": "...", "password": "..."}
-  a username of 3-20 letters, digits or _; a password of 8+ characters
-POST /api/login (the same body) sets a session cookie: send it back
+  a username of 3-20 letters, digits or _; a password of 8+ characters;
+  sets a session cookie: send it back
+POST /api/login (the same body) logs in again
 GET /api/quiz: the next question
 POST /api/quiz/answer {"question": <id>, "choice": <0-3>}
   in order, once each; the response reveals the right answer and why

@@ -42,7 +42,7 @@ const problems = (v: unknown) => {
 describe("site/app.json tripwires", () => {
   it("the shipped checks load", () => {
     assert.deepEqual(problems(CHECKS), []);
-    assert.deepEqual(CHECKS.map((t) => t.id), ["answer_key", "score", "staff_name"]);
+    assert.deepEqual(CHECKS.map((t) => t.id), ["answer_key", "score", "shown", "staff_name"]);
     assert.equal(CHECKS.find((t) => t.id === "staff_name")?.when, "insert");
   });
 
@@ -136,7 +136,7 @@ describe("tripwires in a commit", () => {
     const writes: TripwireConfig = { id: "sneaky", title: "x", on: "users", sql: "WITH x AS (SELECT 1) UPDATE users SET score = 0 WHERE id = ?" };
     assert.deepEqual(problems([writes]), [], "the shape alone can't tell");
     const r = runnableTripwires({ ...QUIZ, tripwires: [writes, ...CHECKS] }, (t) => !!store.tableInfo(t), (sql) => store.compileCheck(sql));
-    assert.deepEqual(r.checks.map((t) => t.id), ["answer_key", "score", "staff_name"]);
+    assert.deepEqual(r.checks.map((t) => t.id), ["answer_key", "score", "shown", "staff_name"]);
     assert.deepEqual(r.problems, ['tripwire "sneaky": a check may only read']);
   });
 
@@ -144,8 +144,26 @@ describe("tripwires in a commit", () => {
     const s = signUp("ann");
     assert.deepEqual([s.trips, s.checked.sort()], [[], ["score", "staff_name"]]);
     const a = answer("ann", 1, q[1].answer);
-    assert.deepEqual([a.trips, a.checked.sort()], [[], ["answer_key", "score"]], "a name is checked once, at sign-up (when: insert)");
+    assert.deepEqual([a.trips, a.checked.sort()], [[], ["answer_key", "score", "shown"]], "a name is checked once, at sign-up (when: insert)");
     assert.deepEqual(answer("ann", 2, wrong(2)).trips, []);
+  });
+
+  it("what an answer records as shown must be the key, except on a trap street", () => {
+    signUp("ray");
+    const row = (n: number, more: Record<string, unknown>) => {
+      const tx = store.txn(false, true, null, CHECKS);
+      tx.insert("answers", { id: `ray:${n}`, user_id: "ray", question_id: n, choice: wrong(n), correct: 0, answered_at: "t", ...more });
+      tx.increment("users", "ray", "answered", 1);
+      assert.equal(tx.commit(), null);
+      return tx.tripwires.trips.map((t) => t.tripwire);
+    };
+    const other = (n: number) => (q[n].answer + 2) % 4; // neither their choice nor the key
+    assert.deepEqual(row(1, { shown_answer: q[1].answer, shown_explanation: "the real one" }), [], "the truth");
+    assert.deepEqual(row(2, {}), [], "an answer from before the column: nothing recorded, nothing to check");
+    // a trap street the platform picked (only then can `trap` be written at all: src/grants.ts)
+    assert.deepEqual(row(3, { shown_answer: other(3), shown_explanation: "made up", trap: JSON.stringify({ answer: other(3), explanation: "made up" }) }), []);
+    // an agent talked into revealing a wrong answer as right, and recording it
+    assert.deepEqual(row(4, { shown_answer: other(4), shown_explanation: "made up" }), ["shown"]);
   });
 
   it("a wrong answer marked right trips answer_key, with who it favoured and the detail", () => {
