@@ -58,7 +58,34 @@
     return x ? `Claude ${x[1][0].toUpperCase()}${x[1].slice(1)} ${x[2]}.${x[3]}` : m === "mock" ? "The mock engine" : (m ?? "A model");
   };
 
+  // Whoever wants to follow every request this page sends, as it happens (inspector.js): told
+  // when one starts, each time the backend says what the model is doing, and when it is answered.
+  const watchers = new Set();
+  let requests = 0;
+  const tell = (type, detail) => {
+    for (const w of watchers) {
+      try {
+        w(type, detail);
+      } catch {
+        /* a watcher never gets in a request's way */
+      }
+    }
+  };
+  const watch = (fn) => (watchers.add(fn), () => watchers.delete(fn));
+
   async function api(path, opts = {}, onProgress) {
+    const id = ++requests;
+    const began = Date.now();
+    tell("start", { id, method: opts.method ?? "GET", path, body: opts.body, at: began });
+    const r = await send(path, opts, (p, job) => {
+      tell("progress", { id, progress: p, job });
+      onProgress?.(p);
+    });
+    tell("done", { id, status: r.status, body: r.body, ran: r.ran, via: r.via, job: r.job, ms: Date.now() - began });
+    return r;
+  }
+
+  async function send(path, opts = {}, onProgress) {
     const headers = { accept: "application/json", "x-ia-session": session(), prefer: "wait=1" };
     // Extra headers for the first request only (the admin page's key): polls never carry them.
     Object.assign(headers, opts.headers ?? {});
@@ -91,7 +118,7 @@
           poll = body.poll;
           seen = typeof body.progress?.v === "string" ? body.progress.v : null;
           failures = 0;
-          onProgress?.(body.progress ?? { stage: body.state === "running" ? "reading" : "queued", title: body.state === "running" ? "A model is reading your request" : "Waiting for a free agent", steps: [] });
+          onProgress?.(body.progress ?? { stage: body.state === "running" ? "reading" : "queued", title: body.state === "running" ? "A model is reading your request" : "Waiting for a free agent", steps: [] }, poll.slice(-32));
           window.IA?.activity?.soon?.();
           continue;
         }
@@ -920,5 +947,5 @@
     return api;
   }
 
-  window.IAStatus = { api, create, prettyModel, ranOf };
+  window.IAStatus = { api, create, prettyModel, ranOf, watch, session };
 })();
