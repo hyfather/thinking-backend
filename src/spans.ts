@@ -1,7 +1,7 @@
 import type { TraceStep } from "./trace.ts";
 
 // Where a run's time went, from its trace: shared by /info's run list (src/gateway.ts), the
-// Activity panel and the live status under each answer (src/progress.ts).
+// inspector and the live status under each answer (src/progress.ts).
 
 // Tool calls reduced to what is safe to show anyone: the tool and the data
 // namespace it touched. No keys, values, notes, reasons or request content.

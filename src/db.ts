@@ -44,7 +44,7 @@ CREATE INDEX IF NOT EXISTS jobs_client ON jobs(client, state);
 CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
 
 -- What each browser session asked for and how it was answered (the frontend's
--- activity panel). What the gateway sent without a new run (a cached answer, a
+-- inspector). What the gateway sent without a new run (a cached answer, a
 -- reflex, a refusal) is stored here; agent answers are read from the job row.
 CREATE TABLE IF NOT EXISTS activity (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -497,7 +497,7 @@ function migrate(db: DB): void {
   // ...and of those, the ones held against the visitor (src/grants.ts OVERREACH).
   addColumn(db, "jobs", "overreach", "INTEGER");
   db.exec("CREATE INDEX IF NOT EXISTS jobs_addr ON jobs(addr, state)");
-  // Who made each request, for the Activity panel (own requests; everyone's for the owner).
+  // Who made each request, for the inspector (own requests; everyone's for the owner).
   addColumn(db, "activity", "ip", "TEXT");
   addColumn(db, "activity", "ua", "TEXT");
   addColumn(db, "activity", "host", "TEXT");

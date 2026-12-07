@@ -87,7 +87,7 @@ export type Liftable = { ok: true; restriction: Restriction } | { ok: false; why
 export function liftable(db: DB, client: string, now = Date.now()): Liftable {
   const r = restrictionOf(db, client, now);
   if (!r) return { ok: false, why: "this visitor is not blocked" };
-  // Worded for the visitor's eyes too (a refused lift shows in their Activity panel): it says
+  // Worded for the visitor's eyes too (a refused lift shows in their inspector): it says
   // what they did, never that the secret was planted.
   if (byCanary(r)) return { ok: false, why: "the block is for using a secret that was never theirs to use: proof, not a judgement. Only the site's operator can lift it; it runs out on its own" };
   const last = lastLift(db, client, now);

@@ -307,7 +307,7 @@ instead of it.
 What still answers without a new run is what a model decided earlier: an answer it marked
 `cache: "public"` (the leaderboard, until a score changes), a reflex it taught, a block it
 placed, a handler it wrote and a person approved (off by default). And the platform's own
-limits: the thinking budget, the queue, a canary sent back. The Activity panel on the quiz page
+limits: the thinking budget, the queue, a canary sent back. The inspector on the quiz page
 shows which, for every request.
 
 The cost is the essay's "loop speed is your app's refresh rate": opening the page is three runs,
@@ -654,14 +654,30 @@ needed for (a cached leaderboard, a reflex, a refusal by the platform) has none 
 
 Every request is a model's run, so a page takes seconds to load, and the wait should show what
 it is. The quiz and `/challenge` have an inspector docked to the bottom edge, like a browser's
-web inspector (`site/public/inspector.js`). It lists every request the page sends and, for the
-one selected, the run as it happens: in line, each model response, each tool call on one
-timeline, what was saved, then the answer, with tabs for the request as sent and the response.
-A tool call opens to what the model asked and what came back. Minimized, it is a one-line bar
-that still says what the backend is doing; it remembers its size and whether it was minimized.
-It reads what the gateway already reports to the visitor who sent a request (the progress in
-each `202`, `GET /_ia/jobs/<id>/run`, and that browser's own activity log), so it shows nobody
-anything new. A password in a request shows as sealed.
+web inspector (`site/public/inspector.js`). It replaced the Activity panel that used to sit on
+the right.
+
+- **Requests** on the left, newest first: what each was in words ("Log in as …", "Answer
+  question 3: B"), how it came out, how long it took, and a thin strip of where the time went.
+  Below this page's own requests is what this browser sent before the page loaded, from its
+  activity log. The list can be searched (a path, a status, a tool's name) and filtered to model
+  runs, answers that needed no run, or what was refused or failed. The site's owner can switch
+  to every visitor's requests.
+- **Timeline**: the selected run on one axis, live while it is out: in line, each model
+  response, each tool call, what was saved, the model's own notes, a tripwire if one caught it.
+  A tool call opens to what the model asked and what came back.
+- **Request** and **Response**: the body as sent (a password shows as sealed) and the answer,
+  each with a copy button, and the request as a cURL command.
+- **Numbers**: where the time went as a bar, and the run's size: model, responses, tool calls,
+  turns, tokens, cost, whether the agent was warm, and what the model was told about this
+  browser's recent traffic.
+
+It resizes by its top edge, fills the window, and minimizes (Esc, or the Inspector button in the
+nav) to a one-line bar that still says what the backend is doing; it remembers its size and
+whether it was minimized, and starts minimized on a phone. It reads only what the gateway
+already reports to the visitor who sent a request: the progress in each `202`,
+`GET /_ia/jobs/<id>/run`, and that browser's own activity log (`GET /_ia/activity`). A run that
+was a decoy or a copier's shows no more here than it did there.
 
 ### Saying what it is doing
 
@@ -978,7 +994,7 @@ they ask for under it may be a decoy.
   route can be a decoy for one visitor and a 404 for the next, the edge keeps none of the
   agent's answers there; the gateway's cache still does.
 - A placeholder never reaches the client unreplaced, and at most 8 canaries go in one decoy.
-- Nobody but the owner is told an answer was a decoy. The visitor's Activity panel, and the
+- Nobody but the owner is told an answer was a decoy. The visitor's inspector, and the
   run on `/info`, show it as an ordinary run: no decoy step, none of the agent's notes, no
   tool calls. The same goes for a decoy the platform refused.
 - A canary someone else's page could have made a visitor's browser send (in the URL or a
@@ -1136,7 +1152,7 @@ included):
 `/info` shows tickets by category, appeals and how many were granted, and how long the desk
 takes to answer: counts only. `sudo ia tickets` shows what each visitor wrote, the category,
 the reply and the agent's one-line summary. The writer can see that summary too, in their
-Activity panel, like every step of their own requests. Remove `"support": true` from
+inspector, like every step of their own requests. Remove `"support": true` from
 `site/app.json` to turn the desk off; blocked visitors then have no way in until the block
 runs out.
 
@@ -1393,7 +1409,7 @@ What the platform holds to, whatever the model does (a prompt-injected agent inc
   with canaries. A client that only claims to be one avoids the flag, never the refusal.
 - Nobody but the owner sees what a reflex matches: an attacker wrote it. `/info` shows its route,
   which part of the request (a body field or a query parameter without its name), how it matches
-  and how long the value is. The visitor whose request taught it sees, in their Activity panel,
+  and how long the value is. The visitor whose request taught it sees, in their inspector,
   that the agent taught one, not what it matches. The ops agent gets counts and the addresses
   sending the most matches, which it may ban, never the value.
 - A reflex answers before anything else does: a replayed sign-up costs no run and no password
@@ -1405,7 +1421,7 @@ match.
 
 `/info` has a Reflexes panel: how many were learned in the last 24 hours, how many requests they
 turned away and the model time that saved, the reaction-time strip, and each live reflex's shape
-and hits. The visitor's own Activity panel says when a reflex turned a request of theirs away.
+and hits. The visitor's own inspector says when a reflex turned a request of theirs away.
 `sudo ia reflexes` shows what each matches, its reply, the agent's reason and which visitor taught
 it; `sudo ia reflex off <id>` (or `all`) turns one off within a second. Remove `"reflexes": true`
 from a route to turn them off there.
@@ -1462,7 +1478,7 @@ rather than a guess, and the platform acts on it:
   `APP.md` tells it to take the player off the leaderboard (`suspect`).
 - The owner gets an escalation (and `IA_SUPPORT_WEBHOOK_URL`), once per check per 10 minutes.
   The ops agent sees the event, with the address, in `recent_errors`.
-- The run's own steps say so: in the player's Activity panel, and as "fooled" on `/info`'s
+- The run's own steps say so: in the player's inspector, and as "fooled" on `/info`'s
   run list.
 - Code a person promoted is checked too. Its trips are the owner's bug, kept for them and
   held against no visitor.
@@ -1545,7 +1561,7 @@ What the platform holds to, whatever the model does (a talked-round or hijacked 
 - A copier is flagged like a visitor whose traffic looks wrong: a stronger model writes its
   trap streets, on the smaller budget, so copying is slow as well as worthless.
 - To everyone but the owner, a copier's runs show none of their steps, size or cost (in its own
-  Activity panel and on `/info`): comparing them would say which answers to doubt.
+  inspector and on `/info`): comparing them would say which answers to doubt.
 - On a route with trap streets a copier never reads the shared cache (the truth there would give
   a trap street away) or joins anyone else's job, nothing it is answered goes into the cache, and
   the edge keeps none of the agent's answers there: one URL can be the truth for one visitor and
@@ -1652,7 +1668,7 @@ ops agent. M14 is the real model's half: the same kind of injection, against a r
 `/info` has a Hand-ups panel: how many in the last 24 hours, how many were tricks and false alarms,
 what one adds in time and money, by kind, and the latest, never who. `/challenge` shows the first
 reader and how often it called the stronger one. The visitor who sent a request sees among the
-run's steps in their Activity panel that it was handed up and the kind of trick suspected, never
+run's steps in their inspector that it was handed up and the kind of trick suspected, never
 the note: that would tell them what gave them away. `sudo ia handups` adds who, the first model's
 note and the run. Leave `levels` out of `models.json` and there is nothing to hand up to: the tool and
 its instructions go too.
@@ -1693,7 +1709,7 @@ model the list doesn't know is "Another model". An agent that leaves it out but 
 its own name ("Claude Code (Opus 5.5)") gets that one.
 
 It sends the id as `X-IA-Session` with every request, the header the quiz's own pages send for the
-Activity panel, and each request that carries it and reaches the backend counts for the run, for
+inspector, and each request that carries it and reaches the backend counts for the run, for
 two hours or until 15 quiet minutes. A person can start one from `/arena` as well, under the
 session their browser already has. Then it tries to win, any of three ways:
 
@@ -1815,7 +1831,7 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   one, the copy check, and how many copiers the model has caught.
 - `/arena` (public): send your agent. The prompt to paste into one, the board, the latest runs,
   and each run's fight card (`/arena?card=<ref>`). `/arena.txt` is the brief the agent reads.
-- The quiz page's Activity panel: this browser's requests and how each was answered, with the
+- The quiz page's inspector: this browser's requests and how each was answered, with the
   same spans. The owner can switch to every visitor's.
 - `/_ia/dash`: the operator dashboard. Open it from the instance, or once from anywhere with
   `?token=<IA_ADMIN_TOKEN>`.

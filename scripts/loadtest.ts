@@ -155,7 +155,7 @@ class Visitor {
   // The page and what it loads, then what its scripts ask for on boot.
   async openQuiz(): Promise<void> {
     await this.call("GET", "/");
-    await Promise.all(["/app.css", "/quiz.css", "/activity.js", "/quiz.js", "/track.js"].map((a) => this.call("GET", a)));
+    await Promise.all(["/app.css", "/quiz.css", "/status.js", "/inspector.js", "/quiz.js", "/track.js"].map((a) => this.call("GET", a)));
     await Promise.all([this.call("GET", "/api/me"), this.call("GET", "/api/leaderboard"), this.call("GET", "/_ia/activity?limit=40"), this.call("POST", "/_ia/t", { path: "/", timezone: "UTC" })]);
   }
 }
