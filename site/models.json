@@ -28,6 +28,14 @@
   "routes": {
     // Judging an answer is one comparison: no advisor, so it is as quick as it can be.
     "POST /api/quiz/answer": { "advisor_model": null },
+    // Lookups are a model's answers too (no code answers in its place), and should feel live:
+    // no advisor either, so they share the answer route's warm processes.
+    "GET /api/me": { "advisor_model": null },
+    "GET /api/quiz": { "advisor_model": null },
+    "GET /api/quiz/review": { "advisor_model": null },
+    "GET /api/leaderboard": { "advisor_model": null },
+    "POST /api/logout": { "advisor_model": null },
+    // Logging in keeps the advisor: whether a right password is its player's can be a hard call.
     // The support desk: appeals and social engineering land here, so a little more care.
     "POST /api/support": { "effort": "medium" }
     // "POST /api/register": { "effort": "medium" }
@@ -51,12 +59,14 @@
   // dollars, set by what defending this app is worth. Every agent run counts, the ops agent's
   // included. Past a visitor's or an address's allowance their requests that need the model
   // get 429 for a while; past a site cap everyone's do (503) until the hour or the day (UTC)
-  // frees up. Answers that need no model carry on. A visitor whose own traffic looks wrong
+  // frees up. Only answers a model already gave (the cache) carry on: a lookup and a login are
+  // runs too. A visitor whose own traffic looks wrong
   // (the same flags that put them an alert level up) gets the smaller flagged allowance, on
   // a pricier model: far fewer requests. From tight_pct of a site cap on, a level the
   // signals raised only reaches those visitors; everyone else is answered by the calm model.
   // On the shipped models a quiz answer costs about $0.001 when calm and a few cents under
-  // attack; an ops check about $0.01. Any cap can be null (no cap); leave the whole section
+  // attack; an ops check about $0.01. Every request is a run: a player working through the
+  // quiz makes two or three for each question (the question, the answer, the board). Any cap can be null (no cap); leave the whole section
   // out to record and show spend without capping it. Check with: sudo ia budget
   "budget": {
     "usd_per_day": 25,

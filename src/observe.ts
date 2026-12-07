@@ -28,9 +28,9 @@ import { AccessTracker } from "./access.ts";
 
 // Where a request was answered, cheapest first.
 // reflex: turned away by a reflex the agent learned (src/reflex.ts), without a model run.
-export const TIERS = ["edge", "static", "bff", "cache", "handler", "reflex", "coalesced", "agent", "pending", "poll", "limited", "blocked", "shed", "error"] as const;
+export const TIERS = ["edge", "static", "gateway", "bff", "cache", "handler", "reflex", "coalesced", "agent", "pending", "poll", "limited", "blocked", "shed", "error"] as const;
 export type Tier = (typeof TIERS)[number];
-const ORIGIN_TIERS = new Set<Tier>(["bff", "cache", "handler", "reflex", "coalesced", "agent", "pending", "blocked", "shed", "error"]);
+const ORIGIN_TIERS = new Set<Tier>(["gateway", "cache", "handler", "reflex", "coalesced", "agent", "pending", "blocked", "shed", "error"]);
 
 // Latency histogram bucket upper bounds, ms (Prometheus-style, cumulative on export).
 export const BUCKETS = [0.5, 1, 2, 3, 5, 7.5, 10, 15, 25, 50, 75, 100, 150, 250, 500, 750, 1000, 1500, 2500, 5000, 7500, 10000, 15000, 30000, 60000];
@@ -620,7 +620,7 @@ export class Observer {
     const L: string[] = [];
     const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
     const head = (name: string, type: string, help: string) => L.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
-    head("ia_requests_total", "counter", "Requests by where they were answered (edge, static, bff, cache, handler, coalesced, agent, ...).");
+    head("ia_requests_total", "counter", "Requests by where they were answered (edge, static, gateway, cache, handler, reflex, coalesced, agent, ...).");
     for (const t of TIERS) L.push(`ia_requests_total{tier="${t}"} ${this.totals.req[t] ?? 0}`);
     head("ia_responses_total", "counter", "Responses by status class.");
     for (const [k, v] of Object.entries(this.totals.status)) L.push(`ia_responses_total{class="${k}"} ${v}`);

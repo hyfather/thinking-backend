@@ -576,12 +576,12 @@ switch (cmd) {
   }
 
   case "release": {
-    // ia release <id|label> [APP.md|app.json|models.json|bff.js]: what a stored release ran
+    // ia release <id|label> [APP.md|app.json|models.json]: what a stored release ran
     const [want, file] = args;
     const found = want ? findRelease(db, want) : { error: "no release given" };
     const r = "id" in found ? storedRelease(db, found.id) : null;
     if (!r) {
-      out(`${"error" in found ? `${found.error}. ` : ""}usage: release <id, its start, or label> [APP.md|app.json|models.json|bff.js]   (ia releases lists them)`);
+      out(`${"error" in found ? `${found.error}. ` : ""}usage: release <id, its start, or label> [APP.md|app.json|models.json]   (ia releases lists them)`);
       process.exitCode = 1;
       break;
     }
@@ -689,7 +689,7 @@ switch (cmd) {
   sql "<select>"           read-only query on the app database
   migrate                  apply pending site/migrations now
   releases                 what the site runs, every release before it, and the way back
-  release <id> [file]      one stored release, or one of its files (APP.md, app.json, models.json, bff.js)
+  release <id> [file]      one stored release, or one of its files (APP.md, app.json, models.json)
   rollback [<id>] [why]    put the site back on the previous release (or a stored one); the why is shown on /info
   rollforward [why]        put the release on disk back live, after a rollback; the why is shown on /info
   escalations              tickets the agent handed to humans

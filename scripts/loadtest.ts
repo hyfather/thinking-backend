@@ -5,10 +5,11 @@
 //
 // A session loads the page and its assets as the frontend does, then either just
 // looks around (leaderboard, /info) or registers, logs in and answers some questions
-// with a reader's pauses in between. A few sessions send what the frontend server
-// should refuse: a bad login, a malformed body, an answer without a session.
+// with a reader's pauses in between. A few sessions send what the agent should
+// refuse: a bad login, a malformed body, an answer without a session.
 //
-// Every registration and every answer is one agent run. Against the real engine that
+// Every request to the app is one agent run, a lookup or a refusal as much as an answer
+// (only a leaderboard a model already answered comes from a cache). Against the real engine that
 // costs money and writes real accounts, so the script refuses a target that is not
 // local or is not running the mock engine unless you pass --yes.
 //
@@ -226,7 +227,7 @@ async function browser(v: Visitor): Promise<void> {
   if (rnd() < 0.1) await ticket(v, "How does this site work without a backend?");
 }
 
-// What the frontend server should turn away without an agent run.
+// What the agent should turn away: nothing else is there to.
 async function confused(v: Visitor): Promise<void> {
   await v.openQuiz();
   const tries: [string, () => Promise<Reply>, number[]][] = [

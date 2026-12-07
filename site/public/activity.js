@@ -224,11 +224,11 @@
     const BY = {
       agent: ["agent", "An AI agent handled it"],
       coalesced: ["agent, shared run", "Joined an identical request already in progress: one agent run answered both"],
-      bff: ["frontend server", "The frontend server answered from saved data or its own checks; no agent run"],
+      bff: ["frontend server (retired)", "Answered by the app's own code, from before this site stopped running any in front of the model: every request now goes to an agent"],
       handler: ["compiled handler", "Compiled code the agent wrote and a person approved; no agent run"],
       cache: ["cache", "The response cache: an earlier agent answer that is still current"],
       edge: ["edge cache", "nginx's edge cache: the data it shows hasn't changed since it was cached"],
-      gateway: ["gateway", "The gateway answered or turned it away before any app code ran"],
+      gateway: ["gateway", "The gateway turned it away itself: a block an agent placed, a missing owner's key, the wrong content type, a full queue. It runs no code of the app's and answers nothing else"],
       budget: ["thinking budget", "Turned away before any agent run: this visitor, their address or the whole site had used its share of the model's time for now (the thinking budget)"],
       desk: ["support desk limit", "Turned away before any agent run: this visitor had written to the support desk as often as an hour allows"],
       reflex: ["reflex", "Turned away by a reflex: an agent had turned down a request like this one as an attack and taught the gateway to refuse the next without a model run"],

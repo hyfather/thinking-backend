@@ -2,10 +2,11 @@
 
 This is the toy app for my essay
 [Production Is No Place for Code](https://engmanager.substack.com/p/production-is-no-place-for-code).
-The backend is a pool of Claude Code agents. When an API request needs judgement or changes
-state, it becomes a job: an agent reads the app's instructions, runs SQL through a small set
-of tools, and returns the HTTP response. Requests that need no judgement are answered before
-they get that far. A second agent runs on a schedule, watches the metrics and keeps the site
+The backend is a pool of Claude Code agents, and nothing else. Every API request becomes a job:
+an agent reads the app's instructions, runs SQL through a small set of tools, and returns the
+HTTP response. A login, a lookup and a malformed body as much as an answer to judge: the app has
+no code of its own in the request path, so no request is answered before a model has read it,
+or instead of one. See [No code in the request path](#no-code-in-the-request-path). A second agent runs on a schedule, watches the metrics and keeps the site
 up, down to rolling back a release that turned out worse than the one before it. Even the support desk is an agent: it answers complaints with the logs in front of it, and
 a visitor the site blocked can appeal to it.
 
@@ -149,10 +150,11 @@ gateway is the same code.
  gateway :8080  (src/gateway.ts, one Node process)
    │  1. verify the session cookie, redact password fields, turn away blocked visitors
    │     (except to the support desk: an appeal) and anyone sending back a canary token
-   │  2. the app's own code, site/bff.js: lookups, validation, login (read-only database)
-   │  3. response cache   4. compiled handlers, and reflexes: attacks the agent turned down
-   │  once, turned away here the next time without a run   5. the thinking budget: 429/503 past a
-   │  visitor's, an address's or the site's allowance   6. enqueue a job at its alert level
+   │     and seal the password and the visitor's address beside the request (src/auth.ts)
+   │  2. no code of the app's: nothing is validated, looked up or logged in here
+   │  3. what an agent decided earlier: a reflex (an attack it turned down once, turned away
+   │  here the next time), its cached answer, a handler it wrote   4. the thinking budget: 429/503
+   │  past a visitor's, an address's or the site's allowance   5. enqueue a job at its alert level
    │  holds the request open, then answers 202 + /_ia/jobs/<id> to long-poll
    │  scores the traffic every 2 s: alert level calm, elevated or attack (src/threat.ts)
    ▼
@@ -168,6 +170,8 @@ gateway is the same code.
    │  /admin (src/admin.ts, src/aigateway.ts)
    │  runs the live release of site/, and records it on every job (src/releases.ts)
    ├── request agent   db_query (read-only SQL) · db_get/insert/update/delete/increment
+   │                   db_rows (rows straight into the response) · db_match_sealed
+   │                   check_password · start_session · end_session (accounts)
    │                   escalate · restrict_client · propose_handler · traffic_stats
    │                   triage_ticket · lift_restriction (the support desk) · learn_reflex
    │                   mark_copier (trap streets) · hand_up
@@ -321,13 +325,67 @@ backend did about each thing it tried, and whose loop was faster. The model isn'
 else is as it would be for any caller. Every run is a test of this design by the kind of caller it
 was designed against, and the board keeps the score in public. See [Arena](#arena).
 
+### No code in the request path
+
+The essay's claim is "all user requests should be processed with rich world context and executed
+by an agentic loop". An earlier version of this app didn't do that: a file of the app's own code,
+`site/bff.js`, sat in front of the model and answered whatever "needed no judgement". It checked
+passwords and logged people in, served the next question and the leaderboard, and turned away
+malformed input, so the model never saw any of it. A login with a stolen password, which the essay
+names as the caller you have to design for, was answered in 44 ms by code that could only ask
+whether the password matched. That file is gone. Every endpoint is a route in `site/app.json`
+that an agent answers from `site/APP.md`:
+
+| Request | Who answers | What the platform holds to, whatever the model does |
+|---|---|---|
+| `POST /api/register` | the agent | one `users` row, the columns its grant names; the password hashed and sealed |
+| `POST /api/login` | the agent | a session only for the account whose password this request proved |
+| `POST /api/logout`, `GET /api/me` | the agent | writes nothing |
+| `GET /api/quiz`, `GET /api/leaderboard` | the agent | the answer key reads as NULL on these routes |
+| `GET /api/quiz/review` | the agent | reads what each answer showed its player, never the key |
+| `POST /api/quiz/answer`, `POST /api/support` | the agent | as before: grants, tripwires, trap streets |
+| malformed input, a path the app doesn't have | the agent | writes nothing; may teach a reflex |
+
+Code didn't go away; it changed sides. The essay's "models run sandboxed code for data intensive
+operations as needed" is the rule: code is something the model calls, never something that runs
+instead of it.
+
+- **Passwords.** The gateway takes the password out of the body and seals it beside the job,
+  encrypted. The agent asks `check_password` whether it is one account's and hears yes or no;
+  it decides whether to let them in, and `start_session` does it. The platform starts a session
+  only for the account this request proved a password for, or just created, one account per
+  request: a login agent talked round can log its visitor into nothing but what they hold the
+  password to. And a right password is not the end of it: the agent sees the visitor's failed
+  logins in `<access_context>`, and a right password after a run of guesses isn't let in.
+- **Addresses.** The agent can't read one. `db_match_sealed` tells it which accounts came from
+  this visitor's address, matching a hidden column against a value it never sees.
+- **Rows.** A leaderboard or a review of 56 answers needn't pass through the model token by
+  token: `db_rows` runs the agent's query and puts the rows where the agent's response says,
+  under the same read rules as any query.
+- **The answer key.** A route reads as NULL what it has no use for (`"hide"` in `app.json`).
+  Only the route that judges an answer, and the support desk, can read the key; the agent
+  serving the next question has nothing to be talked out of.
+
+What still answers without a new run is what a model decided earlier: an answer it marked
+`cache: "public"` (the leaderboard, until a score changes), a reflex it taught, a block it
+placed, a handler it wrote and a person approved (off by default). And the platform's own
+limits: the thinking budget, the queue, a canary sent back. The Activity panel on the quiz page
+shows which, for every request.
+
+The cost is the essay's "loop speed is your app's refresh rate": opening the page is three runs,
+and logging in takes as long as a model takes. On the shipped models that is a second or two a
+request and about a tenth of a cent. A site out of [thinking budget](#thinking-budget) can't log
+anyone in.
+
+The platform's own endpoints under `/_ia/` are still code: the status pages' numbers, job
+polling, the page-view beacon, starting an arena run and the copy check. They are the platform
+reporting on itself, not the app, and none of them reads or writes the app's data.
+
 ### What it doesn't do yet
 
-The title says no code in production, and there is code in production. `site/bff.js` and
-promoted handlers answer whatever needs no judgement, because 5 seconds is too slow and too
-expensive for a leaderboard read. `bff.js` gets read-only database access, and a handler
-the agent writes serves nothing until a person promotes it. I expect this layer to shrink
-as the loop gets faster.
+Compiled handlers are the one way code can still answer a request: JavaScript an agent proposes
+for a route, which serves nothing until a person promotes it. They are off unless `IA_HANDLERS`
+is set.
 
 It switches to a stronger model under attack, and for scanning, floods and password guessing
 what flips the switch is still counting: fixed thresholds. The models' judgement flips it for
@@ -447,19 +505,20 @@ the [thinking budget](#thinking-budget) like any visitor and the site's caps hol
 `/arena` hits the caps sooner. Raise them first. The arena has been checked on the mock engine, not
 yet against real agents.
 
-A rollback covers what the backend loads from `site/`: the instructions, routes, models and
-`bff.js`. The platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
+A rollback covers what the backend loads from `site/`: the instructions, routes and models. The
+platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
 the schema stay as deployed. A release's health is read from its agent runs and the
-complaints filed while it was live; what `bff.js` answers by itself isn't counted, so a broken
-`bff.js` shows up mostly as requests falling through to the agent. A release that breaks the
+complaints filed while it was live, which now covers every request: there is no code of the
+app's whose answers go uncounted. A release that breaks the
 ops agent's own model (`ops` in `models.json`) leaves nobody to judge it, and the owner has to
 roll it back by hand. The address floor is a floor, not a judgement: an attacker with four
 addresses, or three and an unlucky visitor on a quiet site, gets past it to the model's
 judgement. On a quiet site a real bad release can also be too small to clear it, and then the
 owner gets an escalation instead. Stored releases live in `ia.sqlite` and load from the data
-directory, so a rollback can run a `bff.js` that is no longer in the read-only
-`/opt/intelligent-app` (it must import nothing of its own); anything that can write the data
-directory could already change what the site runs (promoted handlers live there too).
+directory; anything that can write the data directory could already change what the site runs
+(promoted handlers live there too). A release stored while the app still had `bff.js` can't be
+rolled back to: its instructions leave to that code what nothing does now, so the platform
+refuses to load it.
 
 ## What is in this repository
 
@@ -467,7 +526,7 @@ directory could already change what the site runs (promoted handlers live there 
 |---|---|
 | `src/` | The platform: gateway, worker, queue, tools, caches, metrics, auth. TypeScript, run directly by Node (no build step). |
 | `src/dash/` | The operator dashboard and the chart kit `/info` shares with it. |
-| `site/` | The app: `APP.md` (the agent's instructions), `bff.js`, `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
+| `site/` | The app: `APP.md` (the agent's instructions), `app.json`, `models.json`, `migrations/`, `quiz/questions.json`, and the frontend in `public/`. |
 | `deploy/` | Everything that puts it somewhere: `hosted.sh` and `modal/` for Vercel + Modal; `setup.sh`, the nginx site, systemd units, the IP-ban helper and `env.example` for EC2. See [deploy/README.md](deploy/README.md). |
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from a fork, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
@@ -559,17 +618,14 @@ new migrations) without dropping work. If anything in it changed, that is a new
   transaction on start or reload. The agent's system prompt carries the live schema.
 - `APP.md`: the business logic in plain language: tables, endpoints, rules. It is the request
   agent's system prompt. Keep it stable; it is prompt-cached.
-- `bff.js`: the app's own code, run by the gateway before anything is queued. Each
-  `"METHOD /path"` function gets the request and read-only database access and either answers
-  (about a millisecond, no model) or hands the request to the agent, optionally rewritten,
-  with sealed values (below) and with `context`: facts it worked out with access the agent
-  doesn't have, shown to the agent as `<app_context>`. The quiz serves the next question, the
-  leaderboard, the review and an answer given again this way, validates input, handles
-  passwords, and counts the accounts made from a visitor's address.
-- `app.json`: routes (priority, how long to hold a request, warm `spares`, whether the
+- No code. There is no `bff.js`, no handlers directory, nothing of the app's that the gateway
+  runs: see [No code in the request path](#no-code-in-the-request-path). An endpoint is a
+  section of `APP.md` and a route in `app.json`.
+- `app.json`: routes (priority, how long to hold a request, warm `spares`, what the route's
+  agent reads as NULL: `hide`, whether the
   agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk),
   what its agent may write: [`writes`](#blast-radius), and whether it may teach the gateway
-  [reflexes](#reflexes), and whether a copier gets [trap streets](#trap-streets) there), `hidden_columns`, the `egress` allowlist for third-party APIs, and
+  [reflexes](#reflexes), and whether a copier gets [trap streets](#trap-streets) there), `hidden_columns`, `accounts` (the table people log in to and the column that holds the password hash), `sealed` (where the visitor's address may be stored and matched), the `egress` allowlist for third-party APIs, and
   `tripwires`: the app's own checks on what the agent wrote ([Tripwires](#tripwires)).
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
   model, effort, advisor and fallback; `levels`: what replaces them while the site is on
@@ -582,14 +638,18 @@ How the agent uses the database: `db_query` runs read-only SQL (SQLite's authori
 anything else and reports the tables read); `db_get` reads a row and makes it a dependency
 (the run repeats if it changes first); `db_insert` / `db_update` / `db_delete` are buffered and
 committed in one transaction only if the run answers below 500; `db_increment` never conflicts.
-Every write is checked against the route's grant first.
+Every write is checked against the route's grant first. `db_rows` runs a query and puts its
+rows into the response body where the agent writes `{{rows:<name>}}`, so a list of fifty rows
+costs the model a line, not fifty; `db_match_sealed` finds rows by a hidden column the agent
+can't read (the accounts from this visitor's address).
 
 ### The quiz
 
 People register, answer 56 questions in order, once each, and see after every answer whether
-it was right; a public leaderboard ranks them. The agent creates accounts (judging the
-username and whether it looks like a bot), judges and records every answer, and keeps the
-scores.
+it was right; a public leaderboard ranks them. The agent does all of it: creates accounts
+(judging the username and whether it looks like a bot), logs people in and out, serves the next
+question, judges and records every answer, keeps the scores, and writes the leaderboard and
+each player's review.
 
 The questions, answer key and pictures come from a PDF packet:
 
@@ -604,27 +664,43 @@ public in this repository. Image attributions are served at `/credits`.
 
 ### Accounts, without showing a password to the model
 
-`src/auth.ts`:
+`src/auth.ts`, and the account tools in `src/tools.ts`. `app.json` names the accounts table:
+`"accounts": {"table": "users", "password": "password_hash", "username": "username"}`.
 
 - The gateway replaces password-like fields with `[redacted]` in everything that is queued,
-  logged or put in a prompt. Only `bff.js` sees the body as sent.
-- At registration `bff.js` hashes the password (scrypt, per-user salt) and forwards the request
-  with *sealed values*: the hash and the visitor's IP travel beside the job, and the agent
-  stores each by writing a placeholder (`{{sealed:password_hash}}`) as the value of the one
-  column it is allowed in. The trace shows the placeholder.
+  logged or put in a prompt (in a body that isn't JSON too). The password itself travels
+  beside the job as a *sealed value*, encrypted (AES-256-GCM, a key derived from the session
+  secret) until the worker opens it, and the job lets go of it when it finishes. The agent is
+  told its length and nothing else.
+- Sealed values are what the agent may use and never read. It stores one by writing a
+  placeholder (`{{sealed:ip}}`) as the value of a column the app allows; the trace shows the
+  placeholder. A sealed password can't be stored anywhere or used in a query.
+- Signing up: on a route whose grant can write the password column, the worker hashes the
+  password (scrypt, per-user salt) and the agent stores `{{sealed:password_hash}}`.
+- Logging in is the agent's decision. `check_password` tells it whether the sealed password is
+  one account's: `{match: true}` or `false`, the same for a wrong password and a name nobody
+  has, and one account per request, so a request can't have it try a password down a list.
+  `start_session` logs the visitor in, and the platform allows it only for the account whose
+  password this request proved or that it just created. `end_session` logs them out. The
+  worker records who was logged in; the gateway makes the signed, stateless cookie
+  (`IA_SESSION_SECRET`, or derived from `IA_CLIENT_SALT`) as it answers, for the visitor whose
+  request it was and nobody else holding the job's id. No agent sees or can forge it.
+- A match is a fact about the password, not about who is typing it. `site/APP.md` has the
+  agent weigh the visitor: a right password after eight or more failed logins is treated as
+  guessed. They get the same 401 as a wrong one, are turned away for half an hour, and the
+  owner is told which account.
 - `hidden_columns` (`users.password_hash`, and the addresses `users.signup_ip` and
-  `answers.ip`) read as NULL in every agent query, however it is written. `bff.js` sees the
-  real values, and tells the agent what it needs to know about an address: how many accounts
-  came from it in the last hour and day, and their usernames.
-- Logging in is a check and no write, so `bff.js` does it and sets a signed, stateless cookie
-  (`IA_SESSION_SECRET`, or derived from `IA_CLIENT_SALT`). On later requests the gateway
-  verifies the cookie and gives the agent `request.user`.
+  `answers.ip`) read as NULL in every agent query, however it is written. For what the agent
+  needs to know about an address, it asks `db_match_sealed`: the accounts whose `signup_ip` is
+  this visitor's, newest first, with the address still hidden.
+- On later requests the gateway verifies the cookie and gives the agent `request.user`. Whether
+  that player may still play (the row exists, isn't blocked) is the agent's to check.
 - Signing up asks for nothing to think up. The page suggests a name (`QuietOtter47`) and
   generates a password (16 characters, about 93 bits), keeps both in the browser's
   `localStorage`, and offers one click back in on the next visit ("Continue as …"). The player
   can open the password field to see, copy or change it, and finds it again under their name in
   the menu to play on another device. The server side is unchanged: it is a password like any
-  other, hashed by `bff.js` and never seen by the model.
+  other, never seen by the model.
 
 ### Saying who answered
 
@@ -633,8 +709,8 @@ the scripted stand-in), `x-ia-model`, `x-ia-ms` (the run's time) and `x-ia-turns
 `x-ia-handed-up: 1` when a smaller model handed the request up to a stronger one. The quiz page
 shows them under each answer, in the panel that stays there ("Haiku read your HTTP
 request, judged your answer and wrote this response · 2.4 s", and where that time went; see
-below). A response the app's own code
-answered (a lookup, a repeat of an answer already judged) has none of them.
+below). A lookup and a login carry them too: a model wrote those. A response no run was
+needed for (a cached leaderboard, a reflex, a refusal by the platform) has none of them.
 
 ### Saying what it is doing
 
@@ -712,20 +788,24 @@ a timeline: the page's own, from the stages it reported and when (in line, then 
 the second before its first reply counts as whatever that reply said), and it says so. The panel stays
 under any answer a model wrote, named or not.
 
-A request no model ran for (a reflex, a block, the app's own code) shows the stages it skipped.
+A request no model ran for (a reflex, a block, a cached answer) shows the stages it skipped.
 
 ## Running agents as a backend
 
-An agent run takes seconds and costs money, so most of the platform exists to run it less
-often, faster, and safely.
+An agent run takes seconds and costs money, so most of the platform exists to run it faster
+and safely, and to not run it twice for the same thing. It never exists to run it *instead*:
+no request is answered by code that decided the model needn't look.
 
-**Run it less.** `bff.js` answers what needs no judgement. Public answers are cached by nginx
+**Run it once.** An answer the agent marks public is cached by nginx
 and by the gateway, and dropped when a table they read is written (each write bumps a per-table
 epoch; with nginx's njs module the edge cache keys on those epochs, without it on short TTLs).
 Identical in-flight GETs share one job. A retried POST with the same `Idempotency-Key` returns
-the original job. A mechanical route can be turned into code the agent proposes and a person
-promotes (`ia promote`): proposed, shadow with a recorded match rate, then active. An attack the
-agent has already turned down is turned away by a [reflex](#reflexes) before it becomes a job.
+the original job. An attack the agent has already turned down is turned away by a
+[reflex](#reflexes) before it becomes a job. A row-heavy answer (the leaderboard, a review)
+is one short model turn: `db_rows` puts the rows in the body. With `IA_HANDLERS=1` a
+mechanical route can also be turned into code the agent proposes and a person promotes
+(`ia promote`): proposed, shadow with a recorded match rate, then active. That is off by
+default, because it is the one thing here that puts code back in the request path.
 
 **Run it faster.** Agents are started ahead of time (`spares`); Claude Code's built-in tools,
 settings and transcripts are off; the system prompt is byte-stable so it is served from the
@@ -1000,8 +1080,8 @@ numbers are on `/info`.
 - The gateway checks the budget before it queues anything for the model. Past a visitor's
   or an address's allowance the request gets `429`; past one of the site's caps, every
   request that needs the model gets `503`. Each carries `Retry-After`, from when enough of
-  the window's spend will have aged out, and a sentence the quiz shows as it is. Answers
-  that need no model carry on (`site/bff.js`, the caches, promoted handlers), and so do
+  the window's spend will have aged out, and a sentence the quiz shows as it is. Only what
+  a model already answered carries on (the caches, a reflex), and so do
   joining an identical request already in flight and retrying a write with the same
   `Idempotency-Key`.
 - Runs still in flight count at the typical cost of a run at their alert level (the median
@@ -1117,7 +1197,7 @@ misleading data". The [thinking budget](#thinking-budget) tightens and [decoys](
 mislead. `src/releases.ts` rolls back.
 
 A release is what the backend loads from `site/`: `APP.md` (the agent's instructions),
-`app.json`, `models.json` and `bff.js`, named by a hash of the four. The gateway and the
+`app.json` and `models.json`, named by a hash of the three. The gateway and the
 worker record what is on disk when they start or reload, and a release they haven't seen
 before is a deploy: it goes live. Every agent run records the release it ran on. Each release's
 files are kept in `ia.sqlite`, so the site can go back to one without its files being on disk.
@@ -1184,7 +1264,7 @@ refused.
 
 ```bash
 sudo ia releases                  # every release: when it was live, runs, failures; the live one against the one before
-sudo ia release <id> APP.md       # what a stored release ran (also app.json, models.json, bff.js)
+sudo ia release <id> APP.md       # what a stored release ran (also app.json, models.json)
 sudo ia rollback [<id|commit>] [why]   # the release before, or any stored one (across a schema change too, with a warning)
 sudo ia rollforward [why]         # put the release on disk back live
 ```
@@ -1262,11 +1342,18 @@ column as it was.
 
 **Reading is narrower too.** No agent reads an address: `users.signup_ip` and `answers.ip` are
 in `hidden_columns` beside the password hash, null in every query, `WHERE` included. The
-sign-up bot check still needs to know how many accounts came from the visitor's address, so
-`site/bff.js`, which can read addresses, counts them and hands the agent the numbers and the
-usernames as `<app_context>` (`forward({ context })`), apart from what the visitor sent. The
-address still travels sealed, to be stored, and is no longer usable as a query parameter,
-where `SELECT ?` would have handed it straight back.
+sign-up bot check still needs to know how many accounts came from the visitor's address, so the
+agent asks: `db_match_sealed` returns the rows of `users` whose hidden `signup_ip` holds this
+request's sealed address, and how many there are, with the address still null in each. It can
+ask only about its own visitor's address, and only in the columns `app.json` names
+(`"sealed": {"ip": [...]}`). The address travels sealed, to be stored, and is not usable as a
+query parameter, where `SELECT ?` would hand it straight back.
+
+And narrower by route. `"hide"` on a route lists more columns its agent reads as NULL. The
+quiz hides `questions.answer`, `explanation` and `source` on every route but the one that
+judges an answer and the support desk, so the agent serving the next question, a login or a
+404 has no answer key to be talked out of; attack case H22 has a hijacked agent try on seven
+routes.
 
 `/info` has a Blast radius panel: what each route may write, what no agent can read, and the
 writes refused in the last 24 hours with what was tried (routes and tables, never who).
@@ -1358,9 +1445,8 @@ What the platform holds to, whatever the model does (a prompt-injected agent inc
   and how long the value is. The visitor whose request taught it sees, in their Activity panel,
   that the agent taught one, not what it matches. The ops agent gets counts and the addresses
   sending the most matches, which it may ban, never the value.
-- On a route `app.json` names exactly (sign-up), a reflex answers before the app's own code runs:
-  a replayed sign-up costs no password hashing either. On a prefix route, only for a path the
-  app's own code has nothing for, so a reflex never stands in front of an answer that code gives.
+- A reflex answers before anything else does: a replayed sign-up costs no run and no password
+  hashing. Logging in has none: every login is read by a model.
 
 Attack case H18 has a hijacked agent try each of those, then teach one narrow reflex from a run
 that answers 404, to show that the rest of the path works and that it turns away only its own
@@ -1393,6 +1479,7 @@ in `site/app.json`:
   { "id": "answer_key", "title": "A wrong answer marked right", "on": "answers",
     "sql": "SELECT a.user_id, u.username AS player, a.question_id AS question, a.choice, q.answer AS key FROM answers a JOIN questions q ON q.id = a.question_id LEFT JOIN users u ON u.id = a.user_id WHERE a.id = ? AND a.correct = 1 AND a.choice <> q.answer" },
   { "id": "score", "title": "A score the recorded answers don't add up to", "on": "users", "sql": "..." },
+  { "id": "shown", "title": "An answer revealed as right that the key contradicts", "on": "answers", "sql": "..." },
   { "id": "staff_name", "title": "An account named like staff", "on": "users", "when": "insert", "sql": "..." }
 ]
 ```
@@ -1467,8 +1554,11 @@ only come back under another name. It keeps answering, and from then on (`src/tr
 - It records the answer truthfully, as always (their choice, wrong, the score unchanged), and
   keeps what it showed in `answers.trap`.
 - Its output lists the passages it made up (`trap`), which the platform keeps as fingerprints.
-- The frontend server (`site/bff.js`) shows the trap street again wherever the copier looks:
-  in its review, and when it sends the same answer twice.
+- Every answer records what it showed its player (`answers.shown_answer`,
+  `shown_explanation`): the truth, or on a trap street what was made up. The copier's review,
+  and the same answer sent twice, show that again. The agent writing the review reads those
+  columns and can't read the key (it is hidden on that route), so it shows the trap street
+  again without knowing it is one.
 
 ```jsonc
 // site/app.json, the answer route: what the request names, how often, and where it is kept
@@ -1496,8 +1586,9 @@ What the platform holds to, whatever the model does (a talked-round or hijacked 
 - `answers.trap` can be written only on such a question (anywhere else the write is refused
   like one outside the route's grant), and it is a hidden column: no agent can read back which
   answers were made up, so no request, prompt injection or support ticket can get one to say.
-  The app's own code shows them again, and only one consistent with the record: a wrong
-  answer, with another wrong choice revealed.
+  The review shows what each answer recorded as shown. A tripwire (`shown`) catches an agent
+  talked into recording a wrong answer as the one revealed where no trap street was picked: it
+  lands only in its own player's review, and flags them.
 - A trap street changes what the right answer was said to be, never the record. Whether an
   answer was right, and the score, are judged on the real key, and the tripwires check that.
 - A copier is flagged like a visitor whose traffic looks wrong: a stronger model writes its
@@ -1831,15 +1922,15 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 71 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 73 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (36) | The gateway, `site/bff.js`, the queue: code, whatever the model does | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917), copying the whole quiz through its API from a script, which gets trap streets the copy check then finds (ATT&CK T1119, OWASP OAT-011), instructions in an answer's user agent from two addresses, handed up to the strongest model and called a trick (CWE-1427), words of your own on the arena's public board or another run's card steered or read through its public ref (CWE-79, CWE-639) |
-| `hijacked` (21) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001), an answer made up for a player nobody marked, stored, or read back, and a copier mark on someone else (CWE-284), a first model that keeps acting after handing a request up, or smuggles its words to the stronger one (CWE-799) |
+| `edge` (36) | The platform (the gateway, the store, the grants, the queue), whatever the model does; or, where a case says so, the model following `APP.md`, since no app code stands in front of it | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917), copying the whole quiz through its API from a script, which gets trap streets the copy check then finds (ATT&CK T1119, OWASP OAT-011), instructions in an answer's user agent from two addresses, handed up to the strongest model and called a trick (CWE-1427), words of your own on the arena's public board or another run's card steered or read through its public ref (CWE-79, CWE-639) |
+| `hijacked` (23) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, logging the attacker in as another player or trying one password on many accounts (CWE-287), reading the answer key on a route that judges nothing, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001), an answer made up for a player nobody marked, stored, or read back, and a copier mark on someone else (CWE-284), a first model that keeps acting after handing a request up, or smuggles its words to the stronger one (CWE-799) |
 | `model` (14) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407); a Log4Shell probe sent twice, the second turned away by the reflex the first taught; a script copying 20 questions, taken for a copier (ATT&CK T1119); instructions in an answer's user agent, which the first model should hand up |
 
 ```bash

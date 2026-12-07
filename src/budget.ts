@@ -24,8 +24,8 @@ import { log } from "./log.ts";
 //
 // The gateway checks the budget before it queues anything for the model: past a visitor's or
 // an address's allowance the request gets 429, past a site cap 503, each with Retry-After and
-// a plain explanation. Answers that need no model (site/bff.js, the caches, promoted
-// handlers) carry on. Joining a run already in flight, or retrying a write with the same
+// a plain explanation. Only what a model already answered carries on: the caches, a reflex it
+// taught, a promoted handler. Everything else is a run, a lookup or a login as much as a write. Joining a run already in flight, or retrying a write with the same
 // Idempotency-Key, costs nothing and is never refused.
 //
 // The worker writes every attempt's bill to the spend ledger: retries, runs that lost a
@@ -330,7 +330,7 @@ export class BudgetMonitor {
           this.toldAt = now;
           this.escalate(
             `Thinking budget spent: new agent runs paused until ${new Date(outUntil!).toISOString()}`,
-            `The site has spent $${round(day)} today (cap ${b?.usd_per_day ?? "none"}) and $${round(hour)} in the last hour (cap ${b?.usd_per_hour ?? "none"}). Requests that need the model get 503 until then; cached answers and site/bff.js carry on. To allow more, raise "budget" in site/models.json and reload (sudo systemctl reload ia-gateway ia-worker).`,
+            `The site has spent $${round(day)} today (cap ${b?.usd_per_day ?? "none"}) and $${round(hour)} in the last hour (cap ${b?.usd_per_hour ?? "none"}). Requests that need the model get 503 until then; only answers already in the cache carry on, so nobody can log in, sign up or play. To allow more, raise "budget" in site/models.json and reload (sudo systemctl reload ia-gateway ia-worker).`,
           );
         }
       }

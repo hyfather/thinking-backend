@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ADMIN_TOOLS, type AdminRun } from "./admin.ts";
-import { type SealedMap, unsealParams, unsealRow } from "./auth.ts";
+import { openSecret, type SealedMap, sessionSecretOf, type SessionUser, unsealParams, unsealRow, verifyPassword } from "./auth.ts";
 import { activeBans, banIp, unbanIp } from "./bans.ts";
 import { MIN_PCT } from "./budget.ts";
 import type { AppConfig, Config } from "./config.ts";
@@ -38,6 +38,17 @@ export interface ToolContext {
   duress?: DuressRun; // a request run when the app can hand requests up (src/duress.ts): where to, and whether this run did
   trap?: TrapRun; // a run on a route with trap streets (src/traps.ts): what mark_copier asked for, applied when it answers
   admin?: AdminRun; // the owner's request to change the models (src/admin.ts): what set_models staged, applied when it answers
+  rows?: Map<string, string>; // what db_rows staged for the response body, by name, as JSON text
+  auth?: AuthRun; // in an app with accounts (src/auth.ts): what this run proved about a password, and the session it asked for
+}
+
+// What a request's run did about accounts. The platform starts a session only for the account
+// this run proved a password for or created, whatever the request talked the agent into asking.
+export interface AuthRun {
+  checked?: string; // the one account this request's password was checked against
+  checks?: number;
+  verified?: string; // ...and it was that account's
+  session?: SessionUser | "end"; // staged by start_session / end_session, applied when the run answers
 }
 
 export interface ToolDef {
@@ -76,6 +87,61 @@ const dbQuery: ToolDef = {
     return { rows, count: rows.length, ...(r.truncated || cut ? { truncated: true, note: "more rows exist: narrow the query or page with WHERE id < ?" } : {}) };
   },
 };
+
+// The essay's "models run sandboxed code for data intensive operations as needed": an answer
+// that is mostly rows (a leaderboard, a review of fifty answers) needn't pass through the model
+// token by token. The model writes the query and says where its rows go; the platform puts
+// them there. It reads under the same rules as db_query, so it shows nothing the model couldn't.
+export const ROWS_PLACEHOLDER = /\{\{rows:([a-z][a-z0-9_]{0,30})\}\}/g;
+const MAX_STAGED_CHARS = 600_000;
+const clip = (v: unknown) => (typeof v === "string" && v.length > 80 ? `${v.slice(0, 80)}…` : v);
+
+const dbRows: ToolDef = {
+  name: "db_rows",
+  description:
+    'Run a read-only query (as db_query) and put its rows straight into your response, without copying them out yourself: for an answer that is mostly rows (a list, a review, a leaderboard). Returns {placeholder, count, sample}. Write the placeholder in your response body where the JSON value goes, e.g. {"players": {{rows:players}}}, and the platform puts the rows there as a JSON array of objects (column name -> value, so name the columns with AS), or with first: true the first row as one object (null when there is none). json: columns that hold JSON text, embedded as JSON instead of as a string; bool: columns that hold 0/1 or null/non-null, embedded as false/true. Hidden columns are null, as everywhere. Up to 500 rows. The sample (two rows, long text cut) is for you to check the shape.',
+  shape: {
+    name: z.string().regex(/^[a-z][a-z0-9_]{0,30}$/).describe("The placeholder's name: {{rows:<name>}}"),
+    sql: z.string().max(8000),
+    params: z.array(z.union([z.string(), z.number(), z.boolean(), z.null()])).max(100).optional(),
+    json: z.array(z.string().max(64)).max(20).optional().describe("Columns holding JSON text"),
+    bool: z.array(z.string().max(64)).max(20).optional().describe("Columns to embed as true/false"),
+    first: z.boolean().optional().describe("Embed the first row as an object (or null) instead of an array"),
+  },
+  run: async (a, c) => {
+    if (c.job.kind !== "http" || !c.rows) return { error: "only while answering a request" };
+    const r = c.tx.query(a.sql, unsealParams(c.sealed, a.params ?? []), 500);
+    const rows = r.rows.map((row) => {
+      const out: Record<string, unknown> = { ...row };
+      for (const k of a.json ?? []) {
+        if (typeof out[k] !== "string") continue;
+        try {
+          out[k] = JSON.parse(out[k] as string);
+        } catch {
+          /* not JSON after all: stays a string */
+        }
+      }
+      for (const k of a.bool ?? []) if (k in out) out[k] = !(out[k] === null || out[k] === 0 || out[k] === "" || out[k] === "0");
+      return out;
+    });
+    const text = JSON.stringify(a.first ? (rows[0] ?? null) : rows);
+    if (text.length > MAX_STAGED_CHARS) return { error: "too much to put in one response: narrow the query" };
+    c.rows.set(a.name, text);
+    return {
+      placeholder: `{{rows:${a.name}}}`,
+      count: rows.length,
+      sample: rows.slice(0, 2).map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, clip(v)]))),
+      ...(r.truncated ? { truncated: true } : {}),
+    };
+  },
+};
+
+// The response body with what db_rows staged put where the agent wrote its placeholders. A
+// placeholder nothing was staged for is the agent's mistake: null, so the body stays JSON.
+export function fillRows(body: string, staged: Map<string, string> | undefined): string {
+  if (!body.includes("{{rows:")) return body;
+  return body.replace(ROWS_PLACEHOLDER, (_m, name: string) => staged?.get(name) ?? "null");
+}
 
 const dbGet: ToolDef = {
   name: "db_get",
@@ -211,6 +277,88 @@ req has the same shape as the request you receive. db mirrors your database tool
       .run(id, a.route, a.code, a.rationale, c.job.id, Date.now());
     event(c.db, "info", "handler.proposed", { id, route: a.route });
     return { id, state: "proposed" };
+  },
+};
+
+// ---------- accounts (src/auth.ts) ----------
+// Code the model runs, in place of code that ran instead of the model. The agent decides who
+// gets in; these do the part it must never do itself, handle a password, and tell it yes or no.
+
+const MAX_PASSWORD_CHECKS = 3;
+
+const checkPassword: ToolDef = {
+  name: "check_password",
+  description:
+    "Is the password this request came with (sealed: you never see it) the password of this account? Returns {match: false}, also when there is no such account, or {match: true, account: <the account's row>}: you get the row only with the password that proves it, so a failed login reads nothing about anyone. One request checks one account: the platform refuses a second id, so a request can't have you try its password on a list of names. A match is a fact about the password, not about who is typing it: whether to let them in is still your call.",
+  shape: { id: z.union([z.string().max(200), z.number()]).describe("The account's primary key (see the app instructions for how it is formed)") },
+  run: async (a, c) => {
+    const acc = c.app.accounts;
+    if (c.job.kind !== "http" || !acc || !c.auth) return { error: "this app has no accounts (site/app.json)" };
+    const s = c.sealed?.password;
+    if (!s?.secret) return { error: "this request came with no password" };
+    const id = String(a.id);
+    if (c.auth.checked !== undefined && c.auth.checked !== id) return { error: `can't check that: one request checks one account's password, and this one already checked "${c.auth.checked}"` };
+    c.auth.checks = (c.auth.checks ?? 0) + 1;
+    if (c.auth.checks > MAX_PASSWORD_CHECKS) return { error: "already checked: the answer is the same" };
+    c.auth.checked = id;
+    const plain = openSecret(s.value, sessionSecretOf(c.cfg));
+    const stored = c.tx.secretOf(acc.table, id, acc.password);
+    // A missing account takes as long as a wrong password (verifyPassword hashes either way).
+    const match = plain !== null && (await verifyPassword(plain, typeof stored === "string" ? stored : null));
+    if (!match) return { match: false };
+    c.auth.verified = id;
+    return { match: true, account: c.tx.get(acc.table, id) };
+  },
+};
+
+const startSession: ToolDef = {
+  name: "start_session",
+  description:
+    "Log the visitor behind THIS request in as an account: from their next request on, `request.user` is that account. The platform does it only for the account whose password this request proved (check_password said match: true) or one this request itself created, never an account a request merely names. The cookie is set when you answer with a status below 400; you never see it.",
+  shape: { id: z.union([z.string().max(200), z.number()]).describe("The account's primary key") },
+  run: async (a, c) => {
+    const acc = c.app.accounts;
+    if (c.job.kind !== "http" || !acc || !c.auth) return { error: "this app has no accounts (site/app.json)" };
+    const id = String(a.id);
+    if (c.auth.verified !== id && !c.tx.inserted(acc.table, id)) return { error: "can't start that session: only for the account whose password this request proved with check_password, or one it created" };
+    const row = c.tx.get(acc.table, id);
+    if (!row) return { error: `no account "${id}"` };
+    c.auth.session = { id, username: String(row[acc.username ?? ""] ?? id) };
+    return { ok: true, note: "they are logged in when you answer with a status below 400" };
+  },
+};
+
+const endSession: ToolDef = {
+  name: "end_session",
+  description: "Log the visitor behind THIS request out: their session cookie is cleared when you answer (status below 500). Theirs only; it takes nothing.",
+  shape: {},
+  run: async (_a, c) => {
+    if (c.job.kind !== "http" || !c.app.accounts || !c.auth) return { error: "this app has no accounts (site/app.json)" };
+    c.auth.session = "end";
+    return { ok: true, note: "logged out when you answer" };
+  },
+};
+
+// Rows that share a sealed value with this request, found without showing it: the accounts
+// made from this visitor's address. Scoped to the request's own value, and to the hidden
+// columns the app says it may be matched in.
+const dbMatchSealed: ToolDef = {
+  name: "db_match_sealed",
+  description:
+    "Find the rows of a table whose hidden column holds a sealed value of THIS request, without seeing the value: for example the accounts created from this visitor's address. Returns {count, rows}: how many match, and the newest `limit` of them (default 20, at most 50) with hidden columns null. `after` keeps only rows whose `order` column is greater (e.g. order \"created_at\", after an ISO time an hour ago). Only for the placeholders and columns <sealed> lists under match_in.",
+  shape: {
+    table,
+    column: z.string().max(64).describe("The hidden column to match"),
+    sealed: z.string().regex(/^[a-z0-9_]{1,40}$/).describe('The sealed value\'s name, e.g. "ip"'),
+    order: z.string().max(64).optional().describe("Column to sort by, newest first (default: the primary key)"),
+    after: z.union([z.string().max(100), z.number()]).optional().describe("Only rows whose `order` column is greater than this"),
+    limit: z.number().int().min(1).max(50).optional(),
+  },
+  run: async (a, c) => {
+    const s = c.sealed?.[a.sealed];
+    if (!s || s.secret) return { error: `no sealed value named "${a.sealed}" that can be matched came with this request` };
+    if (!s.match?.includes(`${a.table}.${a.column}`)) return { error: `sealed value "${a.sealed}" may only be matched in ${s.match?.join(", ") || "nothing"}` };
+    return c.tx.matching(a.table, a.column, s.value, { order: a.order, after: a.after, limit: a.limit });
   },
 };
 
@@ -570,7 +718,9 @@ export function toolsFor(kind: "http" | "ops" | "admin", cfg: Config, app: AppCo
   if (kind === "ops") {
     return [metricsTool, recentErrors, setKnobTool, raiseAlert, rollbackRelease, escalate, dbQuery, dbGet, ...(cfg.traffic ? [trafficOps] : []), ...(cfg.ipBans ? [banIpTool, unbanIpTool, ipBansTool] : [])];
   }
-  const t = [dbQuery, dbGet, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
+  const t = [dbQuery, dbGet, dbRows, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
+  if (app.accounts) t.push(checkPassword, startSession, endSession); // logging in is a request like any other: the agent's to decide
+  if (app.sealed?.ip?.length) t.push(dbMatchSealed);
   if (deskOn(app)) t.push(triageTicket, liftRestriction); // one process per profile: every route has them, the desk's runs can use them
   if (reflexesOn(app)) t.push(learnReflex); // likewise: it works only on a route that allows reflexes
   if (trapsOn(app)) t.push(markCopier); // and only on a route with trap streets

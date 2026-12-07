@@ -71,12 +71,12 @@
   const TIERS = [
     { name: "Agent", slot: 1, of: ["agent", "coalesced", "pending"] },
     { name: "Edge cache", slot: 2, of: ["edge"] },
-    { name: "Frontend server", slot: 3, of: ["bff"] },
+    { name: "Gateway's own refusals", slot: 3, of: ["gateway", "bff"] }, // bff: the app's own code, in data from before it was removed
     { name: "Gateway cache, handlers & reflexes", slot: 4, of: ["cache", "handler", "reflex"] },
     { name: "Static files", slot: 5, of: ["static"] },
   ];
-  const API = ["edge", "bff", "cache", "handler", "reflex", "agent", "coalesced", "pending"];
-  const NO_MODEL = ["edge", "bff", "cache", "handler", "reflex"];
+  const API = ["edge", "gateway", "bff", "cache", "handler", "reflex", "agent", "coalesced", "pending"];
+  const NO_MODEL = ["edge", "gateway", "bff", "cache", "handler", "reflex"];
   const sum = (p, keys) => keys.reduce((a, k) => a + (p.req[k] || 0), 0);
   const S = (n) => css("--series-" + n);
   const RANGE_NAME = { 300: "the last 5 minutes", 3600: "the last hour", 86400: "the last 24 hours", 604800: "the last 7 days", 2592000: "the last 30 days" };
@@ -256,7 +256,7 @@
     if (g.hidden.length) {
       hidden.append("No agent can read ");
       g.hidden.forEach((c) => hidden.append(el("code", null, c)));
-      hidden.append(": each reads as nothing in every query. The app's own code, which can, tells the agent what it needs to know, such as how many accounts came from a visitor's address.");
+      hidden.append(": each reads as nothing in every query. For what an agent needs to know about one, it asks the platform a question with a yes, a no or a count for an answer: is this the account's password, how many accounts came from this visitor's address.");
     }
     const log = $("blast-log");
     log.textContent = "";
@@ -719,7 +719,7 @@
     $("budget-state").textContent = !b.enabled
       ? "No budget is set in site/models.json: the site records what it spends and shows it here, but nothing stops it."
       : b.state === "out"
-        ? `Out of budget until ${hhmm(b.out_until)}: every request that needs the model is turned away until then. Cached answers and the app's own code carry on.`
+        ? `Out of budget until ${hhmm(b.out_until)}: every request that needs the model is turned away until then. Only answers a model already gave, still in the cache, carry on.`
         : b.state === "tight"
           ? `Past ${caps.tight_pct}% of a cap. While it lasts, a raised alert level only reaches the visitors whose own traffic looks wrong; everyone else is answered by the calm model, so an attack can't spend the rest on everyone.`
           : "Spending normally.";
@@ -1039,7 +1039,6 @@
       { k: "Incoming", v: compact(all) + "/s", d: r(["limited", "blocked", "shed"]) ? `${compact(r(["limited", "blocked", "shed"]))}/s turned away` : "" },
       { k: "nginx", v: lastN ? String(lastN.nginx.active) : "–", d: lastN ? "connections" : "" },
       { k: "Edge cache", sw: S(2), v: compact(r(["edge"])) + "/s", d: "" },
-      { k: "Frontend server", sw: S(3), v: compact(r(["bff"])) + "/s", d: "" },
       { k: "Gateway cache", sw: S(4), v: compact(r(["cache", "handler", "reflex"])) + "/s", d: "" },
       { k: "Agents", sw: S(1), v: lastQ ? `${busy} / ${lastQ.queue.concurrency}` : "–", d: lastQ ? `${lastQ.queue.queued} queued` : "" },
     ];

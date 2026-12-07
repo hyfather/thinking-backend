@@ -18,7 +18,8 @@ import type { DB } from "./db.ts";
 //
 // The card is public, under a ref that can't be turned back into the session id. It says only
 // what the run's own visitor could already see, or what is public already:
-//   - how many requests, and what answered each: the model, a reflex, the app's own code, a block,
+//   - how many requests, and what answered each: the model, a reflex, an answer a model gave
+//     earlier (the cache; "app" below, which once also counted the app's own code), a block,
 //     the budget (the Activity panel shows the same, request by request)
 //   - how many the model read, how long it took, which models at which alert level (the same)
 //   - how many it turned down; blocks, bans and appeals; the reflexes its requests taught and the

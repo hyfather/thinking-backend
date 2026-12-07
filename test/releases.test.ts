@@ -54,7 +54,7 @@ const app = loadApp(SITE).app;
 // A site directory: the shipped files, with something added to APP.md to make another release.
 const site = (o: { extra?: string; migrations?: string[] } = {}) => {
   const d = tmp("rel-site-");
-  for (const f of ["APP.md", "app.json", "models.json", "bff.js"]) copyFileSync(path.join(SITE, f), path.join(d, f));
+  for (const f of ["APP.md", "app.json", "models.json"]) copyFileSync(path.join(SITE, f), path.join(d, f));
   if (o.extra) appendFileSync(path.join(d, "APP.md"), `\n${o.extra}\n`);
   mkdirSync(path.join(d, "migrations"));
   for (const m of o.migrations ?? ["001_quiz"]) writeFileSync(path.join(d, "migrations", `${m}.sql`), "");
@@ -90,22 +90,22 @@ function trouble(db: DB, v2: string, addrs: number, each = 3) {
 }
 
 describe("what a release is", () => {
-  it("is the four files the backend loads, by content: a change to any of them is another release", () => {
+  it("is the three files the backend loads, by content: a change to any of them is another release", () => {
     const d = site();
     const r = release(d);
     assert.match(r.id, /^[0-9a-f]{12}$/);
     assert.equal(release(d).id, r.id, "the same files, the same id");
-    assert.deepEqual(Object.keys(r.files), ["APP.md", "app.json", "models.json", "bff.js"]);
+    assert.deepEqual(Object.keys(r.files), ["APP.md", "app.json", "models.json"]);
     assert.deepEqual(r.migrations, ["001_quiz"]);
     assert.equal(r.label, "test");
-    for (const f of ["APP.md", "app.json", "models.json", "bff.js"]) {
+    for (const f of ["APP.md", "app.json", "models.json"]) {
       const e = site();
       appendFileSync(path.join(e, f), f.endsWith(".json") ? " " : "\n// changed\n");
       assert.notEqual(release(e).id, r.id, `${f} is part of the release`);
     }
     // a file that is missing is not the same as an empty one
-    const files = { ...r.files, "bff.js": null };
-    assert.notEqual(releaseId(files), releaseId({ ...r.files, "bff.js": "" }));
+    const files = { ...r.files, "models.json": null };
+    assert.notEqual(releaseId(files), releaseId({ ...r.files, "models.json": "" }));
     // the models file is whichever one the loader reads (IA_MODELS_FILE)
     const m = path.join(tmp("models-"), "models.json");
     writeFileSync(m, readFileSync(path.join(d, "models.json"), "utf8").replace('"effort": "low"', '"effort": "medium"'));
@@ -465,12 +465,12 @@ describe("the rollback_release tool", () => {
   it("rolls back when the platform allows it, and the owner gets an escalation; refuses with the reason otherwise", async () => {
     const db = freshDb();
     const { v1, v2 } = twoReleases(db);
+    // the deploy and the trouble are recent relative to now: the tool reads its own clock
+    const now = Date.now();
+    db.prepare("UPDATE release_log SET at = ? WHERE release = ?").run(now - HOUR_MS, v2);
     const no = await runTool(tool, { reason: "lots of trouble since the deploy, honestly" }, ctx(db, "ops"));
     assert.equal(no.isError, true);
     assert.match(no.text, /can't roll back: this release has had no trouble/);
-    // the trouble is recent (relative to now) so the tool's own clock sees it
-    const now = Date.now();
-    db.prepare("UPDATE release_log SET at = ? WHERE release = ?").run(now - HOUR_MS, v2);
     for (let a = 0; a < 4; a++) for (let i = 0; i < 3; i++) run(db, { release: v2, at: now - 10 * 60_000 + a * 1000 + i, state: "failed", addr: `t${a}` });
     db.prepare("UPDATE jobs SET finished_at = finished_at - ? WHERE release = ?").run(T0 - now + 3 * HOUR_MS, v1);
     const asked = await runTool(tool, { reason: "12 of 12 runs failed across 4 addresses since the deploy; v1 had none" }, ctx(db, "http"));

@@ -29,7 +29,7 @@ Object.assign(process.env, {
 const { config, parseJsonc } = await import("../src/config.ts");
 // The shipped models, with a budget small enough to reach in a few requests at a cent each.
 const models = parseJsonc(readFileSync(path.join(SITE, "models.json"), "utf8")) as Record<string, unknown>;
-models.budget = { usd_per_day: 2, usd_per_hour: 1, visitor_usd_per_hour: 0.045, address_usd_per_hour: 0.105, flagged_usd_per_hour: 0.015, tight_pct: 50 };
+models.budget = { usd_per_day: 2, usd_per_hour: 1, visitor_usd_per_hour: 0.045, address_usd_per_hour: 0.105, flagged_usd_per_hour: 0.025, tight_pct: 50 };
 writeFileSync(path.join(dir, "models.json"), JSON.stringify(models));
 const { openDb } = await import("../src/db.ts");
 const { createGateway } = await import("../src/gateway.ts");
@@ -42,7 +42,9 @@ const { recordSpend } = await import("../src/budget.ts");
 const QUESTION_1 = (JSON.parse(readFileSync(path.join(SITE, "quiz/questions.json"), "utf8")) as { answer: number }[])[0].answer;
 const COST = 0.01;
 
-// The quiz as the mock plays it, a cent a run; /api/slow outlasts the job timeout.
+// The quiz as the mock plays it, a cent a run, whatever the request: a login, a lookup and a wrong
+// password are a model's runs like any other (no code answers in its place). /api/slow outlasts
+// the job timeout.
 const engine = new MockEngine(
   async (p) => {
     if (p.profile.kind === "http" && parseRequest(p.message).path === "/api/slow") await new Promise((r) => setTimeout(r, 4000));
@@ -102,11 +104,8 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
       estimated: number;
       kind: string;
     }[];
-  const register = async (w: Who, name: string) => {
-    const r = await send("POST", "/api/register", w, { body: { username: name, password: "longenough1" } });
-    if (r.status === 201) await send("POST", "/api/login", w, { body: { username: name, password: "longenough1" } });
-    return r;
-  };
+  // (signing up logs them in: one run)
+  const register = (w: Who, name: string) => send("POST", "/api/register", w, { body: { username: name, password: "longenough1" } });
   // Requests for API paths the quiz doesn't have: each one an agent run (a 404 nobody caches).
   let path404 = 0;
   const nothing = (w: Who) => send("GET", `/api/nothing-${++path404}`, w);
@@ -127,7 +126,11 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     }
   });
 
-  it("past a visitor's allowance: 429, why, and when to come back; answers that need no model carry on", async () => {
+  it("past a visitor's allowance: 429, why, and when to come back; only an answer a model already gave carries on", async () => {
+    // someone else reads the leaderboard: a model's answer, kept until a score changes
+    const zed = visitor("198.51.100.99");
+    const first = await send("GET", "/api/leaderboard", zed);
+    assert.deepEqual([first.status, first.headers.get("x-ia-path")], [200, "agent"]);
     // 0.02 spent: two more runs fit under 0.045, a third doesn't
     assert.equal((await nothing(alice)).status, 404);
     assert.equal((await nothing(alice)).status, 404);
@@ -143,10 +146,12 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     assert.ok(total <= 0.045 + 1e-9, `spent ${total}`);
     // the same for a write that needs the agent
     assert.equal((await send("POST", "/api/quiz/answer", alice, { body: { question: 2, choice: 0 } })).status, 429);
-    // and nothing for what the app's own code answers
-    assert.equal((await send("GET", "/api/me", alice)).status, 200);
-    assert.equal((await send("GET", "/api/leaderboard", alice)).status, 200);
-    assert.equal((await send("GET", "/api/quiz", alice)).status, 200);
+    // and for a lookup: who they are and their next question are a model's answers too
+    assert.equal((await send("GET", "/api/me", alice)).status, 429);
+    assert.equal((await send("GET", "/api/quiz", alice)).status, 429);
+    // what a model already answered for everyone is still there: no run, nothing spent
+    const board = await send("GET", "/api/leaderboard", alice);
+    assert.deepEqual([board.status, board.headers.get("x-ia-path")], [200, "cache"]);
   });
 
   it("retrying a write with the same Idempotency-Key is free: the original answer, never a refusal", async () => {
@@ -179,13 +184,14 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
 
   it("a visitor whose traffic looks wrong gets the smaller allowance, on a stronger model", async () => {
     const dave = visitor("203.0.113.40", "python-requests/2.31.0");
-    for (let i = 0; i < 5; i++) assert.equal((await send("POST", "/api/login", dave, { body: { username: "alice_b", password: `guess-${i}-wrong` } })).status, 401);
-    assert.equal((await nothing(dave)).status, 404); // 0.01 of 0.015
+    assert.equal((await send("GET", "/api/.env", dave)).status, 404); // a scanner's path: 0.01, and flagged from here on
+    assert.equal((await nothing(dave)).status, 404); // 0.02 of the flagged 0.025
     const r = await nothing(dave);
     assert.deepEqual([r.status, r.json.budget.scope], [429, "visitor"]);
     const rows = spentBy(dave);
-    assert.equal(rows.length, 1);
-    assert.deepEqual([rows[0].flagged, rows[0].level], [1, "elevated"]);
+    assert.equal(rows.length, 2);
+    assert.deepEqual([rows[0].flagged, rows[0].level], [0, "calm"]);
+    assert.deepEqual([rows[1].flagged, rows[1].level], [1, "elevated"]);
   });
 
   it("a run cut off without a bill is charged the recent average, marked as a guess", async () => {
@@ -202,9 +208,13 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     // Half the hour's budget gone (tight_pct 50)...
     recordSpend(db, { job_id: "synthetic", kind: "http", client: "synthetic", addr: "synthetic", flagged: false, level: "calm", model: "mock", usd: 0.45, estimated: false });
     assert.equal(refresh().state, "tight");
-    // ...and ten wrong passwords from one address put the site on alert.
-    const guesser = visitor("203.0.113.80", "python-requests/2.31.0");
-    for (let i = 0; i < 10; i++) assert.equal((await send("POST", "/api/login", guesser, { body: { username: "alice_b", password: `guess-${i}-wrong` } })).status, 401);
+    // ...and ten wrong passwords from one address put the site on alert. Each guess is a model's
+    // run, a cent of the guesser's own allowance, and after three refusals the smaller, flagged
+    // one: three guesses a browser, so it takes four of them.
+    for (let i = 0; i < 10; i++) {
+      const guesser = visitor("203.0.113.80", `python-requests/2.31.${Math.floor(i / 3)}`);
+      assert.equal((await send("POST", "/api/login", guesser, { body: { username: "alice_b", password: `guess-${i}-wrong` } })).status, 401);
+    }
     const a = gw.alerts.assess();
     assert.deepEqual([a.level, a.source], ["elevated", "signals"]);
     const frank = visitor("198.51.100.50");
@@ -213,9 +223,9 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     const fj = db.prepare("SELECT level, json_extract(request, '$.access.alert') AS a FROM jobs WHERE json_extract(request, '$.body') LIKE '%frank_b%'").get() as { level: string; a: string };
     assert.equal(fj.level, "calm");
     assert.deepEqual([JSON.parse(fj.a).site, JSON.parse(fj.a).budget_focus], ["elevated", true]);
-    // flagged by five wrong passwords of its own (answered by site/bff.js: no model, nothing spent)
+    // flagged by a scanner's path of its own
     const gus = visitor("203.0.113.60", "python-requests/2.31.0");
-    for (let i = 0; i < 5; i++) await send("POST", "/api/login", gus, { body: { username: "frank_b", password: `guess-${i}-wrong` } });
+    assert.equal((await send("GET", "/api/.env", gus)).status, 404);
     assert.equal((await register(gus, "gus_b")).status, 201);
     const gj = db.prepare("SELECT level FROM jobs WHERE json_extract(request, '$.body') LIKE '%gus_b%'").get() as { level: string };
     assert.equal(gj.level, "attack");
@@ -230,7 +240,8 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     gw.alerts.assess();
   });
 
-  it("past the site's cap: 503 for everyone with when to come back, the owner told; the app's own code carries on", async () => {
+  it("past the site's cap: 503 for everyone with when to come back, the owner told; what a model already answered carries on", async () => {
+    assert.equal((await send("GET", "/api/leaderboard", visitor("198.51.100.71"))).status, 200); // a model's answer, kept
     recordSpend(db, { job_id: "synthetic", kind: "http", client: "synthetic", addr: "synthetic", flagged: false, level: "calm", model: "mock", usd: 0.5, estimated: false });
     const p = refresh();
     assert.deepEqual([p.state, p.out_scope], ["out", "hour"]);
@@ -240,7 +251,9 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     assert.deepEqual([r.json.budget.scope, r.json.budget.window], ["site", "hour"]);
     assert.match(r.json.error, /this hour's thinking budget \(\$1\)/);
     assert.ok(Number(r.headers.get("retry-after")) > 60);
-    assert.equal((await send("GET", "/api/leaderboard", hal)).status, 200);
+    assert.equal((await send("GET", "/api/me", hal)).status, 503, "a lookup needs the model too");
+    const kept = await send("GET", "/api/leaderboard", hal);
+    assert.deepEqual([kept.status, kept.headers.get("x-ia-path")], [200, "cache"]);
     const esc = db.prepare("SELECT severity, subject FROM escalations ORDER BY id DESC LIMIT 1").get() as { severity: string; subject: string } | undefined;
     assert.ok(esc && /Thinking budget spent/.test(esc.subject), "the owner gets a ticket");
     assert.equal(esc!.severity, "high");

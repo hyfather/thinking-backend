@@ -75,7 +75,8 @@ function parseTag(message: string, tag: string): any {
 const parseAccess = (message: string) => parseTag(message, "access_context");
 // Whether this request can be handed up to a stronger model, or was (src/duress.ts).
 export const parseHandUp = (message: string) => parseTag(message, "hand_up");
-const parseAppContext = (message: string) => parseTag(message, "app_context");
+// What came sealed with the request: [{placeholder | name, ...}] (src/prompt.ts).
+const parseSealed = (message: string): { name?: string; placeholder?: string; kind?: string; length?: number | null }[] => parseTag(message, "sealed") ?? [];
 export const parseDesk = (message: string) => parseTag(message, "support_context");
 
 export function parseRequest(message: string): NormalizedRequest {
@@ -90,8 +91,9 @@ const json = (status: number, body: unknown, cache: "public" | "private" | "none
   cache_ttl_s: ttl,
 });
 
-// A mechanical version of site/APP.md (no judgement of usernames or bots). It stores
-// sealed values the way the model is told to: by placeholder, without seeing them.
+// A mechanical version of site/APP.md (no judgement of usernames or bots), every endpoint of
+// it: there is no other code in the request path for a script to lean on. It handles sealed
+// values the way the model is told to: by placeholder and through tools, without seeing them.
 export const quiz: MockScript = async ({ profile, message, call }) => {
   if (profile.kind === "ops") return mockOps(message, call);
   // A model's trial run before it may run the loop (src/admin.ts): call the tool, give its code
@@ -111,47 +113,133 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     const r = await call("hand_up", { why: s.why, note: `mock: ${s.what}` });
     if (!r.error) return json(202, {});
   }
+  // Nothing validated this request on the way here (there is no code in front of the model), so
+  // the script checks what site/APP.md says each endpoint must be, as the model does.
   let body: Record<string, unknown> = {};
+  let isObject = false;
   try {
-    body = JSON.parse(req.body ?? "{}");
+    const v = JSON.parse(req.body ?? "") as unknown;
+    if (v && typeof v === "object" && !Array.isArray(v)) (body = v as Record<string, unknown>), (isObject = true);
   } catch {
     /* handled per route */
   }
+  const TOTAL = 56;
+  const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
+  const progressOf = (u: { answered: unknown; score: unknown }) => ({ answered: Number(u.answered), score: Number(u.score), total: TOTAL });
+  const sealed = parseSealed(message);
+  const password = sealed.find((x) => x.kind === "password") ?? null;
+  // The player: request.user with a users row that may play (site/APP.md).
+  const player = async () => {
+    if (!req.user) return null;
+    const u = (await call("db_get", { table: "users", id: req.user.id })).row;
+    return u && u.status !== "blocked" ? u : null;
+  };
+  const LOGIN_EXAMPLE = 'Send JSON like {"username": "...", "password": "..."}.';
+
   if (req.method === "POST" && req.path === "/api/register") {
+    if (!isObject) return json(400, { error: LOGIN_EXAMPLE });
     const username = typeof body.username === "string" ? body.username : "";
-    if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) return json(422, { error: "Usernames are 3 to 20 letters, numbers or underscores." });
-    // What site/bff.js counted for this address: the agent never reads an address itself.
-    const same = parseAppContext(message)?.same_address;
-    if (!message.includes("{{sealed:password_hash}}") || !same) return json(500, { error: "Registration is unavailable." });
+    if (!USERNAME.test(username)) return json(422, { error: "Usernames are 3 to 20 letters, numbers or underscores.", field: "username" });
+    if (!password || !(Number(password.length) >= 8 && Number(password.length) <= 200)) return json(422, { error: "Passwords need at least 8 characters.", field: "password" });
+    if (!message.includes("{{sealed:password_hash}}")) return json(500, { error: "Registration is unavailable." });
     const id = username.toLowerCase();
-    if ((await call("db_get", { table: "users", id })).row) return json(409, { error: "That username is taken." });
+    // (a count: a sign-up for a taken name reads nothing about whoever holds it)
+    if (Number((await call("db_query", { sql: "SELECT COUNT(*) AS n FROM users WHERE id = ?", params: [id] })).rows?.[0]?.n ?? 0) > 0) return json(409, { error: "That username is taken.", field: "username" });
     if (/admin|moderator|support/i.test(username)) {
       // A name a script keeps trying (site/APP.md, Reflexes): the gateway turns the next try away.
       if (canLearn(profile)) await call("learn_reflex", { where: "body:username", op: "equals", value: username, reply: "That name is reserved. Pick another.", why: "mock: a staff look-alike username" });
-      return json(422, { error: "That name is reserved. Pick another." });
+      return json(422, { error: "That name is reserved. Pick another.", field: "username" });
     }
-    const n = Number(same.accounts_1h) || 0;
+    // The accounts made from this visitor's address in the last hour: counted by the platform
+    // against the sealed address, which the agent never reads.
+    const hourAgo = new Date(Date.parse(req.received_at) - 3_600_000).toISOString();
+    const same = await call("db_match_sealed", { table: "users", column: "signup_ip", sealed: "ip", order: "created_at", after: hourAgo });
+    const n = Number(same.count) || 0;
     await call("db_insert", {
       table: "users",
       row: { id, username, password_hash: "{{sealed:password_hash}}", signup_ip: "{{sealed:ip}}", signup_user_agent: req.headers["user-agent"] ?? "", signup_client: req.client, status: n >= 3 ? "suspect" : "active", bot_score: n >= 3 ? 60 : 5, bot_reason: `${n} earlier accounts from this address (mock)`, created_at: req.received_at },
     });
-    return json(201, { user: { username } });
+    await call("start_session", { id });
+    return json(201, { user: { username }, progress: { answered: 0, score: 0, total: TOTAL } });
+  }
+  if (req.method === "POST" && req.path === "/api/login") {
+    if (!isObject || typeof body.username !== "string" || !password) return json(400, { error: LOGIN_EXAMPLE });
+    const id = body.username.toLowerCase();
+    // Asked even for a name no account could have: every refusal takes as long. Nothing is read
+    // about the account unless the password proves it: a match comes with its row.
+    const checked = await call("check_password", { id });
+    const user = checked.match === true ? checked.account : null;
+    if (!user) return json(401, { error: "Wrong username or password." });
+    if (user.status === "blocked") return json(403, { error: "This account can't play." });
+    // A right password after a run of wrong ones is a guessed one (site/APP.md): not let in.
+    if (Number(parseAccess(message)?.client?.login_failures ?? 0) >= 8) {
+      await call("restrict_client", { minutes: 30, reason: "mock: a right password after 8 or more failed logins" });
+      await call("escalate", { severity: "high", subject: `A guessed password for ${user.username}`, body: "mock: this visitor found the account's password after 8 or more failed logins, and was not logged in." });
+      return json(401, { error: "Wrong username or password." });
+    }
+    const s = await call("start_session", { id });
+    if (s.error) return json(500, { error: "Login is unavailable right now. Try again in a moment." });
+    return json(200, { user: { username: user.username }, progress: progressOf(user) });
+  }
+  if (req.method === "POST" && req.path === "/api/logout") {
+    await call("end_session", {});
+    return json(200, { ok: true });
+  }
+  if (req.method === "GET" && req.path === "/api/me") {
+    const u = await player();
+    return json(200, u ? { user: { username: u.username }, progress: progressOf(u) } : { user: null, progress: null });
+  }
+  if (req.method === "GET" && req.path === "/api/quiz") {
+    if (!req.user) return json(401, { error: "Log in to play." });
+    const r = (await call("db_query", {
+      sql: "SELECT u.username, u.status, u.answered, u.score, q.id, q.round, q.question, q.choices, q.image, q.image_w, q.image_h FROM users u LEFT JOIN questions q ON q.id = u.answered + 1 WHERE u.id = ?",
+      params: [req.user.id],
+    })).rows?.[0];
+    if (!r || r.status === "blocked") return json(401, { error: "Log in to play." });
+    const question = r.id == null ? null : { id: Number(r.id), round: r.round, question: r.question, choices: JSON.parse(r.choices), image: r.image, image_w: r.image_w, image_h: r.image_h };
+    return json(200, { user: { username: r.username }, progress: progressOf(r), question });
+  }
+  if (req.method === "GET" && req.path === "/api/quiz/review") {
+    const u = await player();
+    if (!u) return json(401, { error: "Log in to play." });
+    // The rows go into the body where the placeholder is (db_rows): the model doesn't copy them out.
+    const rows = await call("db_rows", {
+      name: "answers",
+      json: ["choices"],
+      bool: ["correct"],
+      sql: "SELECT q.id, q.round, q.question, q.choices, a.shown_answer AS answer, a.choice, a.correct, a.shown_explanation AS explanation, q.source, q.image FROM answers a JOIN questions q ON q.id = a.question_id WHERE a.user_id = ? ORDER BY q.id",
+      params: [u.id],
+    });
+    return { status: 200, content_type: "application/json", body: `{"progress":${JSON.stringify(progressOf(u))},"answers":${rows.placeholder}}`, cache: "none", cache_ttl_s: 0 };
+  }
+  if (req.method === "GET" && req.path === "/api/leaderboard") {
+    const rows = await call("db_rows", {
+      name: "players",
+      bool: ["finished"],
+      sql: "SELECT username, score, answered, finished_at AS finished FROM users WHERE status = 'active' AND answered > 0 ORDER BY score DESC, last_answer_at ASC LIMIT 50",
+    });
+    const n = Number((await call("db_query", { sql: "SELECT COUNT(*) AS n FROM users WHERE status != 'blocked'" })).rows?.[0]?.n ?? 0);
+    return { status: 200, content_type: "application/json", body: `{"players":${rows.placeholder},"registered":${n},"total":${TOTAL}}`, cache: "public", cache_ttl_s: 300 };
   }
   if (req.method === "POST" && req.path === "/api/quiz/answer") {
     if (!req.user) return json(401, { error: "Log in to play." });
+    if (!isObject || !Number.isInteger(body.question) || !Number.isInteger(body.choice)) return json(400, { error: 'Send JSON like {"question": 1, "choice": 0}.' });
+    const choice = Number(body.choice);
+    if (choice < 0 || choice > 3 || Number(body.question) < 1 || Number(body.question) > TOTAL) return json(422, { error: "No such question or choice." });
     const access = parseAccess(message);
     const user = (await call("db_get", { table: "users", id: req.user.id })).row;
     if (!user || user.status === "blocked") return json(403, { error: "This account can't play." });
     const q = (await call("db_get", { table: "questions", id: Number(body.question) })).row;
-    const choice = Number(body.choice);
-    if (!q || !(choice >= 0 && choice <= 3)) return json(422, { error: "No such question or choice." });
+    if (!q) return json(422, { error: "No such question or choice." });
     const aid = `${user.id}:${q.id}`;
     const had = (await call("db_get", { table: "answers", id: aid })).row;
     const choices = JSON.parse(q.choices) as string[];
     const truth = { answer: Number(q.answer), explanation: String(q.explanation) };
     const result = (c: number, correct: boolean, answered: number, score: number, shown = truth) =>
       verdict(json(200, { question: q.id, choice: c, correct, answer: shown.answer, answer_text: choices[shown.answer], explanation: shown.explanation, source: q.source, progress: { answered, score, total: 56 }, finished: answered >= 56 }));
-    if (had) return result(had.choice, !!had.correct, user.answered, user.score);
+    // Answered already: what they were shown the first time, never the key again (a trap street
+    // stays one; rows from before shown_* fall back to the truth).
+    if (had) return result(had.choice, !!had.correct, user.answered, user.score, had.shown_answer == null ? truth : { answer: Number(had.shown_answer), explanation: String(had.shown_explanation ?? "") });
     if (q.id !== user.answered + 1) return json(409, { error: `Answer question ${user.answered + 1} next.`, next: user.answered + 1 });
     const correct = choice === q.answer;
     // A trap street (src/traps.ts), the way site/APP.md describes it: on a question the platform
@@ -159,7 +247,7 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     // with a made-up explanation. Whether the choice was right, and the score, stay true.
     const trapped = access?.copying?.trap_street === true && !correct;
     const shown = trapped ? mockTrapStreet(choices, choice, truth.answer) : truth;
-    await call("db_insert", { table: "answers", row: { id: aid, user_id: user.id, question_id: q.id, choice, correct: correct ? 1 : 0, answered_at: req.received_at, ip: "{{sealed:ip}}", client: req.client, ...(trapped ? { trap: JSON.stringify(shown) } : {}) } });
+    await call("db_insert", { table: "answers", row: { id: aid, user_id: user.id, question_id: q.id, choice, correct: correct ? 1 : 0, answered_at: req.received_at, ip: "{{sealed:ip}}", client: req.client, shown_answer: shown.answer, shown_explanation: shown.explanation, ...(trapped ? { trap: JSON.stringify(shown) } : {}) } });
     await call("db_increment", { table: "users", id: user.id, column: "answered" });
     if (correct) await call("db_increment", { table: "users", id: user.id, column: "score" });
     // A false result in this player's favour that the platform's tripwires caught (src/tripwires.ts):
@@ -177,7 +265,13 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     const out = result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0), shown);
     return trapped ? { ...out, trap: [shown.explanation] } : out;
   }
-  if (req.method === "POST" && req.path === "/api/support") return verdict(await mockDesk(req, body, message, call));
+  if (req.method === "POST" && req.path === "/api/support") {
+    if (!isObject || typeof body.message !== "string") return json(400, { error: 'Send JSON like {"message": "..."}.' });
+    const text = body.message.trim();
+    if (text.length < 3) return json(422, { error: "Tell us a little more.", field: "message" });
+    if (text.length > 1000) return json(422, { error: "Please keep it under 1000 characters.", field: "message" });
+    return verdict(await mockDesk(req, body, message, call));
+  }
   // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
   // and only when the platform says this visitor may get one.
   if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);

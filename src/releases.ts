@@ -10,9 +10,9 @@ import { type DB, event, tx } from "./db.ts";
 // roll back a deployment, or respond with intentionally misleading data". This is the middle one.
 //
 // A release is the part of site/ the backend loads: APP.md (the agent's instructions), app.json
-// (routes), models.json (models, alert levels, the thinking budget) and bff.js (the app's own
-// code, which must import nothing of its own: a stored copy is loaded from somewhere else). In a
-// model-served app most deploys are a change of instructions, and a change of instructions can't
+// (routes) and models.json (models, alert levels, the thinking budget). No code: nothing of the
+// app's runs in the request path but the model. In a model-served app a deploy is a change of
+// instructions, and a change of instructions can't
 // be tested the way code can: production is its first real test. So every release the backend
 // loads is kept, every agent run is tagged with the release it ran on, and the ops agent can put
 // the site back on the release before when the new one is plainly worse for visitors
@@ -38,7 +38,7 @@ import { type DB, event, tx } from "./db.ts";
 // within 2 seconds. A release that isn't the one on disk is loaded from its stored copy,
 // written out under the data directory.
 
-export const RELEASE_FILES = ["APP.md", "app.json", "models.json", "bff.js"] as const;
+export const RELEASE_FILES = ["APP.md", "app.json", "models.json"] as const;
 export type ReleaseFile = (typeof RELEASE_FILES)[number];
 export type ReleaseFiles = Record<ReleaseFile, string | null>; // null: the file wasn't there
 
@@ -87,14 +87,13 @@ export function modelsFileOf(siteDir: string): string {
 }
 
 // What the backend would load from this site directory, and its id: the first 12 hex digits of
-// a SHA-256 over the four files. A file that isn't there counts as missing, not as empty.
+// a SHA-256 over the three files. A file that isn't there counts as missing, not as empty.
 export function readRelease(siteDir: string, modelsFile = modelsFileOf(siteDir)): DiskRelease {
   const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : null);
   const files: ReleaseFiles = {
     "APP.md": read(path.join(siteDir, "APP.md")),
     "app.json": read(path.join(siteDir, "app.json")),
     "models.json": read(modelsFile),
-    "bff.js": read(path.join(siteDir, "bff.js")),
   };
   return { id: releaseId(files), files, migrations: migrationIds(siteDir), label: releaseLabel(siteDir) };
 }
@@ -256,9 +255,14 @@ export function releaseDir(db: DB, dirs: Dirs, id: string): string {
   return dir;
 }
 
-// A release's settings, as a process would load them (bff.js is loaded by the gateway itself).
+// A release's settings, as a process would load them. A release stored when the app still had
+// code of its own in the request path (site/bff.js: lookups, validation, logins) can't run any
+// more: its instructions leave to that code what nothing does now.
 export function loadRelease(db: DB, dirs: Dirs, id: string) {
   const dir = releaseDir(db, dirs, id);
+  if (dir !== dirs.siteDir && (storedRelease(db, id)?.files as Record<string, string | null> | undefined)?.["bff.js"]) {
+    throw new Error(`release ${id} relied on site/bff.js, app code in the request path, which the platform no longer runs`);
+  }
   return { dir, ...loadApp(dir, dir === dirs.siteDir ? undefined : path.join(dir, "models.json")) };
 }
 // Why a release wouldn't load now (the platform's validation may have changed since it ran), or null.

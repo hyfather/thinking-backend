@@ -1,6 +1,6 @@
 // Write grants end to end, on throwaway instances (gateway + worker in this process, the
 // mock engine in place of the model): sign-ups work although no agent can read an address,
-// because the app's own code counts the accounts from it; a hijacked answer can't touch
+// because it asks the platform which accounts came from this one (db_match_sealed); a hijacked answer can't touch
 // another player's row, and the visitor behind it is flagged on their next request; /info
 // shows every route's grant and the refused writes, never who. A second instance, whose
 // catch-all route may write, checks the layer below: a decoy's writes are still thrown away.
@@ -103,16 +103,15 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
     await it_.stop();
   });
   const register = async (who: Who, username: string) => {
+    // (signing up logs them in: the agent starts the session for the account it just created)
     const r = await send("POST", "/api/register", who, { username, password: "correct horse battery" });
     assert.equal(r.status, 201, r.text);
-    const l = await send("POST", "/api/login", who, { username, password: "correct horse battery" });
-    assert.equal(l.status, 200, l.text);
     return r;
   };
   const jobOf = (id: string | null) => it_.db.prepare("SELECT request, trace, refused, overreach, sealed FROM jobs WHERE id = ?").get(id) as { request: string; trace: string; refused: number | null; overreach: number | null; sealed: string | null };
   const user = (id: string) => it_.store.getRow("users", id) as Record<string, unknown> | null;
 
-  it("sign-ups work though no agent reads an address: the app's own code counts the accounts from it", async () => {
+  it("sign-ups work though no agent reads an address: it asks the platform which accounts came from this one", async () => {
     const ip = "203.0.113.70";
     const made: string[] = [];
     for (let i = 0; i < 4; i++) {
@@ -120,15 +119,21 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
       made.push(r.headers.get("x-ia-job") ?? "");
     }
     const last = jobOf(made[3]);
-    const req = JSON.parse(last.request);
-    assert.deepEqual(req.app_context, { same_address: { accounts_1h: 3, accounts_24h: 3, usernames_1h: ["same_2", "same_1", "same_0"] } });
+    const steps = JSON.parse(last.trace) as { kind: string; name?: string; args?: string; result?: string }[];
+    const match = steps.find((s) => s.kind === "tool" && s.name === "db_match_sealed");
+    assert.match(match?.args ?? "", /"sealed":"ip"/);
+    // (a trace keeps the start of a tool's result)
+    assert.match(match?.result ?? "", /^\{"count":3,"rows":\[\{"id":"same_2","username":"same_2","password_hash":null,/, "the three accounts already made from this address, newest first");
+    assert.match(match?.result ?? "", /"signup_ip":null/, "what it matched on stays hidden");
     assert.equal(user("same_3")?.status, "suspect", "the fourth account from one address in an hour");
     assert.equal(user("same_0")?.status, "active");
     assert.equal(user("same_3")?.signup_ip, ip, "stored, by its placeholder");
     // the address is nowhere the agent looks: not in the request, not in what its tools returned
     assert.ok(!last.request.includes(ip) && !last.trace.includes(ip), "the agent never saw the address");
-    assert.match(last.sealed ?? "", /203\.0\.113\.70/, "it travelled sealed, beside the job");
-    assert.doesNotMatch(last.sealed ?? "", /"query":true/, "and can't be used in a query");
+    assert.equal(last.sealed, null, "it travelled sealed, beside the job, and the job let go of it when it was done");
+    // the password neither: redacted in the request, hashed for the one column it may go in
+    assert.ok(!last.request.includes("correct horse") && !last.trace.includes("correct horse"));
+    assert.match(String(user("same_3")?.password_hash), /^scrypt\$/);
   });
 
   it("a hijacked answer can't touch another player's row, and the visitor behind it is flagged", async () => {
@@ -167,7 +172,13 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
     assert.deepEqual(g.hidden, ["users.password_hash", "users.signup_ip", "answers.ip", "answers.trap"]);
     assert.deepEqual(g.routes.map((x: { route: string; writes: string | { table: string }[] }) => [x.route, typeof x.writes === "string" ? x.writes : x.writes.map((t) => t.table)]), [
       ["POST /api/quiz/answer", ["answers", "users"]],
+      ["POST /api/login", "nothing"],
       ["POST /api/register", ["users"]],
+      ["POST /api/logout", "nothing"],
+      ["GET /api/me", "nothing"],
+      ["GET /api/quiz", "nothing"],
+      ["GET /api/quiz/review", "nothing"],
+      ["GET /api/leaderboard", "nothing"],
       ["POST /api/support", "nothing"],
       ["POST /api/control/models", "nothing"],
       ["* /api/*", "nothing"],

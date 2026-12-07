@@ -25,12 +25,12 @@
   const TIER_SERIES = [
     { key: "agent", name: "Agent", slot: 1, of: ["agent", "coalesced", "pending"] },
     { key: "edge", name: "Edge cache", slot: 2, of: ["edge"] },
-    { key: "bff", name: "Frontend server", slot: 3, of: ["bff"] },
+    { key: "bff", name: "Gateway's own refusals", slot: 3, of: ["gateway", "bff"] }, // bff: the app's own code, in data from before it was removed
     { key: "gw", name: "Gateway cache, handlers & reflexes", slot: 4, of: ["cache", "handler", "reflex"] },
     { key: "static", name: "Static files", slot: 5, of: ["static"] },
   ];
-  const API_TIERS = ["edge", "bff", "cache", "handler", "reflex", "agent", "coalesced", "pending"];
-  const NO_MODEL = ["edge", "bff", "cache", "handler", "reflex"];
+  const API_TIERS = ["edge", "gateway", "bff", "cache", "handler", "reflex", "agent", "coalesced", "pending"];
+  const NO_MODEL = ["edge", "gateway", "bff", "cache", "handler", "reflex"];
   const sum = (p, keys) => keys.reduce((a, k) => a + (p.req[k] || 0), 0);
 
   // ---------- state ----------
@@ -54,7 +54,7 @@
     $("hero-v").textContent = apiN ? pct(noModel / apiN) : "–";
     $("hero-sub").textContent = apiN
       ? `${compact(noModel)} of ${compact(apiN)} API requests in this range never reached the model.`
-      : "Share of API requests served by the edge cache, frontend server, gateway cache or compiled handlers.";
+      : "Share of API requests answered without a new run: an answer a model already gave (the edge and gateway caches), a reflex it taught, or the gateway's own refusals.";
 
     const spanS = pts.reduce((a, p) => a + (p.span || step), 0) || 1;
     const allN = Object.values(tot).reduce((a, b) => a + b, 0) - (tot.poll || 0);
@@ -106,7 +106,7 @@
       series: [
         { name: "Agent run", color: S(1), values: pts.map((p) => quantile(p.agent.run, 0.95)) },
         { name: "Edge cache", color: S(2), values: pts.map((p) => quantile(p.lat.edge, 0.95)) },
-        { name: "Frontend server", color: S(3), values: pts.map((p) => quantile(p.lat.bff, 0.95)) },
+        { name: "Gateway's own refusals", color: S(3), values: pts.map((p) => quantile(p.lat.gateway ?? p.lat.bff, 0.95)) },
       ],
       fmt: ms,
       tick: (v) => (v < 1000 ? compact(v) : compact(v / 1000) + "s"),

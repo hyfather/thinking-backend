@@ -17,7 +17,7 @@ const REPO = path.resolve(import.meta.dirname, "..");
 const dir = mkdtempSync(path.join(tmpdir(), "traps-get-"));
 const site = path.join(dir, "site");
 mkdirSync(site);
-for (const f of ["APP.md", "models.json", "bff.js"]) copyFileSync(path.join(REPO, "site", f), path.join(site, f));
+for (const f of ["APP.md", "models.json"]) copyFileSync(path.join(REPO, "site", f), path.join(site, f));
 for (const d of ["public", "quiz", "migrations"]) symlinkSync(path.join(REPO, "site", d), path.join(site, d));
 // the quiz's routes, and one more: a shared GET a scraper would walk, with trap streets on every item
 const appJson = JSON.parse(readFileSync(path.join(REPO, "site", "app.json"), "utf8"));

@@ -110,6 +110,16 @@ export function writesFor(app: AppConfig, route: RouteConfig | null): Writes | n
   return route?.writes ?? null;
 }
 
+// Whether a route's grant lets its agent set this column, on a new row or an old one: the
+// worker hashes a sealed password only for a route that could store the hash (src/auth.ts).
+export function mayWrite(writes: Writes | null, table: string, column: string): boolean {
+  if (writes === "*") return true;
+  const g = writes?.[table];
+  if (!g) return false;
+  const has = (c: TableGrant["insert"] | TableGrant["update"]) => c === "*" || (Array.isArray(c) ? c.includes(column) : !!c && column in c);
+  return has(g.insert) || has(g.update);
+}
+
 // Grants against the live schema: tables and columns that don't exist (a grant that names
 // one never matches, so its route's writes would all be refused).
 export function grantProblems(app: AppConfig, table: (name: string) => TableInfo | undefined): string[] {

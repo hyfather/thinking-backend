@@ -123,7 +123,10 @@ export const config = {
 
   // integrations
   supportWebhookUrl: env.IA_SUPPORT_WEBHOOK_URL || "",
-  handlersEnabled: bool("IA_HANDLERS", true),
+  // Compiled handlers: code an agent proposes for a route, which answers in its place once a
+  // person promotes it. Off unless asked for: by default nothing answers a request but a model
+  // (or what a model decided earlier: its cached answer, a reflex).
+  handlersEnabled: bool("IA_HANDLERS", false),
   handlerTimeoutMs: num("IA_HANDLER_TIMEOUT_MS", 50),
 };
 
@@ -161,8 +164,18 @@ export interface RouteConfig {
   // about one in `one_in` of the items this route reveals (`item` names it in the request) is
   // made up, and `column` keeps what was shown instead. Off unless a route says.
   traps?: TrapConfig;
+  // "table.column" this route's agent reads as NULL, on top of the app's hidden_columns: what
+  // a route doesn't need it can't be talked into giving away (the answer key, on every route
+  // but the ones that judge an answer).
+  hide?: string[];
   advisor_model?: string | null; // from site/models.json
   fallback_model?: string | null;
+}
+
+export interface AccountsConfig {
+  table: string;
+  password: string; // the column holding the scrypt hash; must be in hidden_columns
+  username?: string; // the column a session shows as the player's name (default: the primary key)
 }
 
 export interface AppConfig {
@@ -180,8 +193,16 @@ export interface AppConfig {
   routes: RouteConfig[];
   egress: { host: string; auth_env?: string; auth_header?: string }[];
   // "table.column" the agent can write but never read back (password hashes). Its
-  // queries see NULL there; the app's own frontend-server code sees the real value.
+  // queries see NULL there; only the platform's own tools (check_password, db_match_sealed)
+  // compare against the real value, and they answer yes or no.
   hidden_columns?: string[];
+  // Accounts (src/auth.ts): the table people log in to, keyed by what a session calls the
+  // user's id, and the column that holds the password hash (hidden). With it the agent has
+  // check_password, start_session and end_session. Absent: the app has no logins.
+  accounts?: AccountsConfig;
+  // Where the visitor's address, which every request carries sealed as {{sealed:ip}}, may be
+  // stored and matched (db_match_sealed): hidden "table.column"s.
+  sealed?: { ip?: string[] };
   // The app's own checks on what the agent wrote (src/tripwires.ts): SQL that finds a row
   // false, run before and after each run's writes. A trip doesn't undo the write; it flags the
   // visitor, raises the alert level and tells the owner. Absent: none.
@@ -269,6 +290,7 @@ export function loadApp(siteDir = config.siteDir, modelsFile?: string): { app: A
 }
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const TABLE_COLUMN = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function validateApp(app: AppConfig): string[] {
   const p: string[] = [];
@@ -307,7 +329,19 @@ export function validateApp(app: AppConfig): string[] {
       // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
       if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);
       checkTraps(r, i, app, p);
+      if (r.hide !== undefined && !(Array.isArray(r.hide) && r.hide.every((c) => TABLE_COLUMN.test(c)))) p.push(`routes[${i}].hide: an array of "table.column"`);
     });
+  if (app.accounts !== undefined) {
+    const a = app.accounts as Partial<AccountsConfig> | null;
+    const ident = (v: unknown) => typeof v === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(v);
+    if (!a || typeof a !== "object" || !ident(a.table) || !ident(a.password) || (a.username !== undefined && !ident(a.username))) p.push('accounts: {"table": "<table>", "password": "<column>", "username": "<column>"}');
+    else if (!(app.hidden_columns ?? []).some((c) => c.toLowerCase() === `${a.table}.${a.password}`.toLowerCase())) p.push(`accounts.password: ${a.table}.${a.password} must be in hidden_columns (no agent may read a password hash)`);
+  }
+  if (app.sealed !== undefined) {
+    const ip = (app.sealed as { ip?: unknown } | null)?.ip;
+    if (!app.sealed || typeof app.sealed !== "object" || Object.keys(app.sealed).some((k) => k !== "ip") || (ip !== undefined && !(Array.isArray(ip) && ip.every((c) => typeof c === "string" && TABLE_COLUMN.test(c))))) p.push('sealed: {"ip": ["table.column", ...]}');
+    else for (const c of (ip as string[] | undefined) ?? []) if (!(app.hidden_columns ?? []).some((h) => h.toLowerCase() === c.toLowerCase())) p.push(`sealed.ip: ${c} must be in hidden_columns (no agent may read an address)`);
+  }
   checkTripwires(app.tripwires, p);
   if (!Array.isArray(app.egress)) p.push("egress: required array (may be empty)");
   if (app.hidden_columns !== undefined && !(Array.isArray(app.hidden_columns) && app.hidden_columns.every((c) => /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(c)))) {

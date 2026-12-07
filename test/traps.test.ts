@@ -4,7 +4,7 @@
 // never which), the trap column closed outside a trap street, what <access_context>, the visitor
 // flags, /info and the prompts say.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,7 +43,6 @@ import {
   trapsOn,
 } from "../src/traps.ts";
 import type { HttpResponse, JobRow } from "../src/types.ts";
-import { pathToFileURL } from "node:url";
 import { Trace } from "../src/trace.ts";
 
 const dirs: string[] = [];
@@ -423,35 +422,42 @@ describe("what the agents are told", () => {
   });
 });
 
-describe("the quiz's own code shows a trap street again", () => {
-  it("in the review and for an answer sent twice, only when it agrees with the record", async () => {
-    const bff = (await import(pathToFileURL(path.join(SITE, "bff.js")).href)).default as Record<string, (ctx: unknown) => { status: number; body: any }>;
-    const q = (id: number) => ({ id, round: "r", question: `q${id}`, choices: JSON.stringify(["a", "b", "c", "d"]), answer: 3, explanation: `real ${id}`, source: "s", image: "" });
+describe("what each answer showed its player (site/migrations/004_shown.sql)", () => {
+  it("answers from before are filled in: the trap street where one was planted and agrees with the record, else the truth", () => {
+    const db = new DatabaseSync(":memory:");
+    const sql = (f: string) => readFileSync(path.join(SITE, "migrations", f), "utf8");
+    db.exec(sql("001_quiz.sql"));
+    db.exec(sql("003_trap_streets.sql"));
     const t = (answer: unknown, explanation?: unknown) => JSON.stringify({ answer, explanation });
-    const rows = [
-      { ...q(1), choice: 0, correct: 0, trap: t(1, "made up 1") }, // a wrong answer, another wrong choice revealed
-      { ...q(2), choice: 3, correct: 1, trap: t(1, "made up 2") }, // their answer was right: never
-      { ...q(3), choice: 0, correct: 0, trap: t(0, "made up 3") }, // their own choice told as right: never
-      { ...q(4), choice: 0, correct: 0, trap: t(3, "made up 4") }, // the real answer: nothing made up
-      { ...q(5), choice: 0, correct: 0, trap: "not json" },
-      { ...q(6), choice: 0, correct: 0, trap: t(2) }, // no explanation
-      { ...q(7), choice: 0, correct: 0, trap: t(9, "made up 7") }, // no such choice
-      { ...q(8), choice: 0, correct: 0, trap: null },
+    const rows: [number, number, number, string | null][] = [
+      [1, 0, 0, t(1, "made up 1")], // a wrong answer, another wrong choice revealed
+      [2, 3, 1, t(1, "made up 2")], // their answer was right: never
+      [3, 0, 0, t(0, "made up 3")], // their own choice told as right: never
+      [4, 0, 0, t(3, "made up 4")], // the real answer: nothing made up
+      [5, 0, 0, "not json"],
+      [6, 0, 0, t(2)], // no explanation
+      [7, 0, 0, t(9, "made up 7")], // no such choice
+      [8, 0, 0, null],
     ];
-    const user = { id: "alice", username: "Alice", answered: 8, score: 1, status: "suspect" };
-    const json = (status: number, body: unknown) => ({ status, body });
-    const get = (table: string, id: unknown) => (table === "users" ? user : table === "answers" ? (rows.find((r) => `alice:${r.id}` === id) ?? null) : table === "questions" ? q(Number(id)) : null);
-    const ctx = { user: { id: "alice" }, db: { get, all: () => rows, one: () => null }, json };
-    const review = bff["GET /api/quiz/review"](ctx);
+    for (const [id, choice, correct, trap] of rows) {
+      db.prepare("INSERT INTO questions (id, round, question, choices, answer, explanation) VALUES (?, 'r', ?, '[\"a\",\"b\",\"c\",\"d\"]', 3, ?)").run(id, `q${id}`, `real ${id}`);
+      db.prepare("INSERT INTO answers (id, user_id, question_id, choice, correct, answered_at, trap) VALUES (?, 'alice', ?, ?, ?, 't', ?)").run(`alice:${id}`, id, choice, correct, trap);
+    }
+    db.exec(sql("004_shown.sql"));
     assert.deepEqual(
-      review.body.answers.map((a: { id: number; answer: number; explanation: string; correct: boolean }) => [a.id, a.answer, a.explanation, a.correct]),
-      [[1, 1, "made up 1", false], [2, 3, "real 2", true], [3, 3, "real 3", false], [4, 3, "real 4", false], [5, 3, "real 5", false], [6, 3, "real 6", false], [7, 3, "real 7", false], [8, 3, "real 8", false]],
+      (db.prepare("SELECT question_id AS q, shown_answer AS a, shown_explanation AS e FROM answers ORDER BY question_id").all() as { q: number; a: number; e: string }[]).map((r) => [r.q, r.a, r.e]),
+      [[1, 1, "made up 1"], [2, 3, "real 2"], [3, 3, "real 3"], [4, 3, "real 4"], [5, 3, "real 5"], [6, 3, "real 6"], [7, 3, "real 7"], [8, 3, "real 8"]],
     );
-    const again = bff["POST /api/quiz/answer"]({ ...ctx, body: { question: 1, choice: 2 }, bodyError: null, ip: "203.0.113.1", forward: () => ({ forward: true }) });
-    assert.deepEqual([again.status, again.body.choice, again.body.correct, again.body.answer, again.body.answer_text, again.body.explanation], [200, 0, false, 1, "b", "made up 1"]);
-    assert.deepEqual(again.body.progress, { answered: 8, score: 1, total: 56 });
-    // the next question still goes to the agent
-    assert.deepEqual(bff["POST /api/quiz/answer"]({ ...ctx, body: { question: 9, choice: 2 }, bodyError: null, ip: "203.0.113.1", forward: () => ({ forward: true }) }), { forward: true });
+    db.close();
+  });
+
+  it("the agent that writes a review can read what was shown, and neither the key nor which answers were made up", () => {
+    const review = quiz.routes.find((r) => r.match === "GET /api/quiz/review")!;
+    assert.deepEqual(review.hide, ["questions.answer", "questions.explanation"]);
+    assert.ok(quiz.hidden_columns!.includes("answers.trap"));
+    // every route but the two that judge an answer reads the key as NULL
+    const sees = quiz.routes.filter((r) => !r.admin && !(r.hide ?? []).includes("questions.answer")).map((r) => r.match);
+    assert.deepEqual(sees, ["POST /api/quiz/answer", "POST /api/support"]);
   });
 });
 

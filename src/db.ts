@@ -44,8 +44,8 @@ CREATE INDEX IF NOT EXISTS jobs_client ON jobs(client, state);
 CREATE INDEX IF NOT EXISTS jobs_finished ON jobs(finished_at);
 
 -- What each browser session asked for and how it was answered (the frontend's
--- activity panel). Answers the gateway gave itself (bff, cache, handler,
--- rejected) are stored here; agent answers are read from the job row.
+-- activity panel). What the gateway sent without a new run (a cached answer, a
+-- reflex, a refusal) is stored here; agent answers are read from the job row.
 CREATE TABLE IF NOT EXISTS activity (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   session    TEXT NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS activity (
   path       TEXT NOT NULL,
   query      TEXT NOT NULL DEFAULT '{}',
   body       TEXT,                         -- request body preview
-  handled_by TEXT NOT NULL,                -- bff | cache | handler | agent | coalesced | gateway
+  handled_by TEXT NOT NULL,                -- agent | coalesced | cache | handler | reflex | gateway | budget | desk (bff: rows from before the app's own code was removed)
   job_id     TEXT,
   status     INTEGER,                      -- for answers not produced by a job
   response   TEXT,                         -- response body preview, same
@@ -275,9 +275,9 @@ CREATE TABLE IF NOT EXISTS tripwire_counts (
 );
 
 -- Releases (src/releases.ts): every version of what the backend loads from site/ (APP.md,
--- app.json, models.json, bff.js), kept so the site can go back to one.
+-- app.json, models.json), kept so the site can go back to one.
 CREATE TABLE IF NOT EXISTS releases (
-  id         TEXT PRIMARY KEY,           -- 12 hex digits of a SHA-256 over the four files
+  id         TEXT PRIMARY KEY,           -- 12 hex digits of a SHA-256 over the files
   files      TEXT NOT NULL,              -- JSON {"APP.md": text | null, ...}
   migrations TEXT NOT NULL,              -- JSON [migration id]: the schema it expects
   label      TEXT NOT NULL DEFAULT '',   -- the git commit it was deployed from, when known
