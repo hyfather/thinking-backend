@@ -27,7 +27,7 @@ import type { HttpResponse } from "./types.ts";
 //   - a decoy's database writes are thrown away, so it can't change real data
 //   - a decoy is never cached, at the gateway or the edge, and never handed to anyone else
 //   - a canary placeholder never reaches a client unreplaced
-//   - nobody but the site's owner is told that an answer was a decoy (but see README.md: a
+//   - nobody but the site's owner is told that an answer was a decoy (but see docs/reference.md: a
 //     careful attacker can still spot one)
 
 export const CANARY_TTL_MS = 30 * 86_400_000; // a stolen key can surface weeks later
