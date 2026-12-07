@@ -10,13 +10,12 @@
 <meta property="og:title" content="Too Online · Silicon Valley Trivia">
 <meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/app.css?v=8">
-<link rel="stylesheet" href="/quiz.css?v=12">
+<link rel="stylesheet" href="/app.css?v=9">
+<link rel="stylesheet" href="/quiz.css?v=13">
 <link rel="stylesheet" href="/status.css?v=4">
-<link rel="stylesheet" href="/inspector.css?v=1">
-<script src="/activity.js?v=12" defer></script>
-<script src="/status.js?v=7" defer></script>
-<script src="/inspector.js?v=1" defer></script>
+<link rel="stylesheet" href="/inspector.css?v=2">
+<script src="/status.js?v=8" defer></script>
+<script src="/inspector.js?v=2" defer></script>
 <script src="/quiz.js?v=10" defer></script>
 <script src="/desk.js?v=3" defer></script>
 <script src="/alert.js?v=1" defer></script>
@@ -38,9 +37,10 @@
       <a class="fool-link" href="/challenge" aria-label="Fool the model"><span class="long">Fool the model</span><span class="short">Fool it</span></a>
       <!-- the other challenge (site/public/copy.html): send an agent to copy the quiz; on a phone, in the menu -->
       <a class="copy-link" href="/copy">Copy the quiz</a>
-      <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false" aria-controls="drawer">
+      <!-- opens the inspector on the bottom edge (site/public/inspector.js): what the model is doing with each request -->
+      <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false">
         <span class="dot" aria-hidden="true"></span>
-        <span id="activity-label">Activity</span>
+        <span id="activity-label">Inspector</span>
         <span class="badge" id="activity-badge" hidden></span>
       </button>
       <!-- the player: a name that opens a small menu, so signing out is never one stray click away -->
@@ -196,28 +196,6 @@
     </form>
   </dialog>
 
-  <aside class="drawer" id="drawer" aria-labelledby="drawer-h" hidden>
-    <div class="drawer-head">
-      <div>
-        <h2 id="drawer-h">Activity</h2>
-        <p class="muted small">Each request, who made it and how it was answered. Kept for 7 days.</p>
-      </div>
-      <button type="button" class="icon-btn" id="drawer-close" aria-label="Hide the activity panel" title="Hide (Esc)">⇥</button>
-    </div>
-    <div class="act-controls">
-      <div class="seg" role="radiogroup" aria-label="Show" id="act-filter">
-        <button type="button" role="radio" aria-checked="true" data-filter="actions">Actions</button>
-        <button type="button" role="radio" aria-checked="false" data-filter="all">All requests</button>
-      </div>
-      <div class="seg" role="radiogroup" aria-label="Whose" id="act-scope" hidden>
-        <button type="button" role="radio" aria-checked="true" data-scope="mine">Mine</button>
-        <button type="button" role="radio" aria-checked="false" data-scope="all">Everyone</button>
-      </div>
-    </div>
-    <ol class="act-list" id="act-list" aria-live="off"></ol>
-    <p class="act-empty muted" id="act-empty" hidden></p>
-    <button type="button" class="more" id="act-more" hidden>Older activity</button>
-  </aside>
 </div>
 </body>
 </html>

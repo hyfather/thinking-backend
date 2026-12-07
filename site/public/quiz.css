@@ -1,4 +1,4 @@
-/* "Too Online" quiz. Base pieces (nav, fields, buttons, the Activity drawer) come from
+/* "Too Online" quiz. Base pieces (nav, fields, buttons) come from
    app.css; this file sets the packet's look: cream paper, one blue, serif questions,
    monospace labels. */
 body.quiz {
@@ -114,7 +114,6 @@ body.quiz {
 .menu button { display: block; width: calc(100% + 28px); margin: 10px -14px 0; padding: 9px 14px 7px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 14px; color: var(--fg); }
 .menu button:hover { background: var(--shade); }
 .quiz .icon-btn { font-size: 16px; }
-@media (min-width: 1180px) { body.quiz.drawer-open .topnav-inner { max-width: none; } }
 @media (max-width: 520px) { .navlinks { gap: 14px; } .account summary #who { display: none; } }
 
 /* the backend's alert level (site/public/alert.js) */

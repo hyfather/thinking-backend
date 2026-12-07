@@ -8,7 +8,7 @@
     let session = "";
     try {
       const v = JSON.parse(localStorage.getItem("ia.session.v1"));
-      if (typeof v === "string") session = v; // the same id the Activity panel uses
+      if (typeof v === "string") session = v; // the same id the inspector uses
     } catch {
       /* no storage */
     }

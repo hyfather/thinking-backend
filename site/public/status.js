@@ -28,17 +28,23 @@
     if (text != null) e.textContent = text;
     return e;
   };
-  // The Activity panel's id for this browser (activity.js), when there is one: requests from any
-  // page then show up there.
-  const session = () => {
-    if (window.IA?.session) return window.IA.session;
+  // This browser's id for its activity log: every request carries it, and only a request that
+  // carries it can read that log back (GET /_ia/activity), which is where the inspector gets a
+  // run's tool calls from. Made once and kept; without storage it lasts for this page only.
+  const SESSION = (() => {
     try {
       const v = JSON.parse(localStorage.getItem("ia.session.v1"));
-      return typeof v === "string" && /^[a-f0-9]{32}$/.test(v) ? v : "";
+      if (typeof v === "string" && /^[a-f0-9]{32}$/.test(v)) return v;
+      const s = randomKey();
+      localStorage.setItem("ia.session.v1", JSON.stringify(s));
+      return s;
     } catch {
-      return "";
+      return randomKey();
     }
-  };
+  })();
+  const session = () => SESSION;
+  // What the page's other scripts share (quiz.js adds api, desk.js the support desk, inspector.js itself).
+  window.IA = { ...(window.IA ?? {}), session: SESSION };
 
   // Who answered a request, from the gateway's headers. Null when no model ran (the app's own
   // code, a cache, a reflex).
@@ -119,11 +125,9 @@
           seen = typeof body.progress?.v === "string" ? body.progress.v : null;
           failures = 0;
           onProgress?.(body.progress ?? { stage: body.state === "running" ? "reading" : "queued", title: body.state === "running" ? "A model is reading your request" : "Waiting for a free agent", steps: [] }, poll.slice(-32));
-          window.IA?.activity?.soon?.();
           continue;
         }
         if (via || ![408, 425, 429, 500, 502, 503, 504].includes(res.status)) {
-          if (init.method !== "GET") window.IA?.activity?.soon?.();
           // The backend is turning this browser away, and says whether it may appeal (desk.js).
           if (res.status === 403 && body && "appeal" in body) window.IA?.desk?.blocked?.(body);
           const job = res.headers.get("x-ia-job");
@@ -880,11 +884,12 @@
         const meta = el("span", "rs-meta", [r.status ? `HTTP ${r.status}` : null, data?.time?.calls ? plural(data.time.calls, "tool call") : null].filter(Boolean).join(" · "));
         foot.replaceChildren(meta);
         if (modelless && line) foot.append(el("span", "rs-why", line));
-        if (window.IA?.activity?.open && r.ran) {
+        if (window.IA?.inspector && r.ran) {
           const b = el("button", "rs-link", "full trace");
           b.type = "button";
-          b.title = "Every tool call with its arguments and results, in the Activity panel";
-          b.addEventListener("click", () => window.IA.activity.open());
+          b.title = "Every tool call with its arguments and results, in the inspector";
+          const job = r.job;
+          b.addEventListener("click", () => window.IA.inspector.open(job));
           foot.append(b);
         }
         if (data?.spans?.length) take(data);

@@ -93,7 +93,7 @@
     setTimeout(() => (node.textContent = ""), 6000);
   };
 
-  // ---- this browser's session: the one the quiz's pages send (site/public/activity.js) ----
+  // ---- this browser's session: the one the quiz's pages send (site/public/status.js) ----
   const SESSION = (() => {
     const fresh = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
     try {

@@ -17,7 +17,7 @@ import type { JobRow, NormalizedRequest } from "./types.ts";
 // `v` changes whenever anything but the clock does: a poll that sends it back as ?seen=<v> is
 // answered as soon as there is something new, instead of when the run ends.
 //
-// Built from the same visitor's view of the trace as the Activity panel (src/gateway.ts
+// Built from the same visitor's view of the trace as the inspector (src/gateway.ts
 // ownerView), and less: no SQL, no arguments, no results, no notes. A run that may be a decoy or a
 // copier's (src/traps.ts) shows nothing past "working" at all, so a copier can't tell its runs
 // apart by their steps. Whoever polls a job that isn't theirs (it joined someone's identical read)
@@ -170,6 +170,18 @@ function toolText(name: string, args: string, error: boolean, table?: string, re
         return ["tried the new models and set them", "set the models"];
       case "propose_handler":
         return ["proposed code for this route", "propose code for this route"];
+      case "db_rows":
+        return [t ? `put ${t} rows into the response` : "put rows into the response", "put rows into the response"];
+      case "db_match_sealed":
+        return ["asked which accounts came from this address", "ask which accounts came from this address"];
+      case "check_password":
+        return ["asked the platform whether the password matches", "check the password"];
+      case "start_session":
+        return ["logged the sender in", "log the sender in"];
+      case "end_session":
+        return ["logged the sender out", "log the sender out"];
+      case "mark_copier":
+        return ["used a tool", "use a tool"]; // never said in words: nobody may learn they were marked (src/traps.ts)
       default:
         return ["used a tool", "use a tool"];
     }

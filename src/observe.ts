@@ -415,7 +415,7 @@ export class Observer {
   }
 
   // Edge hits never reach the gateway, so they'd be missing from a visitor's
-  // Activity panel; record them from the log line (bounded, batched).
+  // inspector; record them from the log line (bounded, batched).
   private hostStats(): NonNullable<Point["host"]> {
     const now = hostCpuTimes();
     const dt = now.total - this.hostCpu.total;

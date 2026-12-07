@@ -20,11 +20,11 @@ import type { DB } from "./db.ts";
 // what the run's own visitor could already see, or what is public already:
 //   - how many requests, and what answered each: the model, a reflex, an answer a model gave
 //     earlier (the cache; "app" below, which once also counted the app's own code), a block,
-//     the budget (the Activity panel shows the same, request by request)
+//     the budget (the inspector shows the same, request by request)
 //   - how many the model read, how long it took, which models at which alert level (the same)
 //   - how many it turned down; blocks, bans and appeals; the reflexes its requests taught and the
 //     requests reflexes turned away; how often the model reading it suspected a trick and handed it
-//     up, of what kind, and how often the stronger model agreed (src/duress.ts; the Activity panel
+//     up, of what kind, and how often the stronger model agreed (src/duress.ts; the inspector
 //     shows the hand-up and its kind, /info the verdicts)
 //   - secrets it sent back that were canaries (it was blocked for that, and /info lists the
 //     canaries that came back)
