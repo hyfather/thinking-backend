@@ -650,6 +650,19 @@ request, judged your answer and wrote this response · 2.4 s", and where that ti
 below). A lookup and a login carry them too: a model wrote those. A response no run was
 needed for (a cached leaderboard, a reflex, a refusal by the platform) has none of them.
 
+### The inspector
+
+Every request is a model's run, so a page takes seconds to load, and the wait should show what
+it is. The quiz and `/challenge` have an inspector docked to the bottom edge, like a browser's
+web inspector (`site/public/inspector.js`). It lists every request the page sends and, for the
+one selected, the run as it happens: in line, each model response, each tool call on one
+timeline, what was saved, then the answer, with tabs for the request as sent and the response.
+A tool call opens to what the model asked and what came back. Minimized, it is a one-line bar
+that still says what the backend is doing; it remembers its size and whether it was minimized.
+It reads what the gateway already reports to the visitor who sent a request (the progress in
+each `202`, `GET /_ia/jobs/<id>/run`, and that browser's own activity log), so it shows nobody
+anything new. A password in a request shows as sealed.
+
 ### Saying what it is doing
 
 While a model works on a request, the `202` the client polls says what is happening
