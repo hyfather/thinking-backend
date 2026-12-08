@@ -38,6 +38,7 @@ export interface ToolContext {
   admin?: AdminRun; // the owner's request to change the models (src/admin.ts): what set_models staged, applied when it answers
   rows?: Map<string, string>; // what db_rows staged for the response body, by name, as JSON text
   auth?: AuthRun; // in an app with accounts (src/auth.ts): what this run proved about a password, and the session it asked for
+  billing?: boolean; // set by the engine: the model's provider turned this run down for want of credit, so it cost nothing (src/budget.ts)
 }
 
 // What a request's run did about accounts. The platform starts a session only for the account

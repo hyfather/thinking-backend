@@ -42,6 +42,9 @@ export class EngineError extends Error {
 }
 
 const AUTH_FAILURE = /not logged in|please run \/login|invalid (x-)?api[ -]?key|authentication|unauthorized|\b401\b|could not load credentials|security token/i;
+// The provider refused the call for want of money (out of credits, a spend limit, payment due):
+// no model ran, so the thinking budget (src/budget.ts) mustn't charge the run a guess.
+const BILLING_FAILURE = /credit balance|insufficient (funds|credits?|balance)|out of credits|billing|payment required|\b402\b/i;
 
 interface Holder {
   ctx: ToolContext | null;
@@ -239,6 +242,11 @@ export class ClaudeEngine implements Engine {
     const turnIds = new Set<string>();
     try {
       for await (const m of q) {
+        // Claude Code retries a refused call itself until the worker's deadline cuts the run off,
+        // so note a billing refusal as it happens, where the worker will see it (ctx.billing).
+        if ((m.type === "system" && m.subtype === "api_retry" && (m.error === "billing_error" || m.error_status === 402)) || (m.type === "assistant" && m.error === "billing_error")) {
+          ctx.billing = true;
+        }
         if (m.type === "assistant" && !m.parent_tool_use_id) {
           turnIds.add(m.message.id);
           if (turnIds.size > maxTurns) throw new EngineError(`error_max_turns: route limit of ${maxTurns}`, false);
@@ -258,7 +266,10 @@ export class ClaudeEngine implements Engine {
     } catch (e) {
       if (e instanceof EngineError) throw e;
       if (signal.aborted) throw new EngineError("timed out", false);
-      throw new EngineError(`claude code failed: ${(e as Error).message}`, true);
+      const message = String((e as Error).message);
+      if (BILLING_FAILURE.test(message)) ctx.billing = true;
+      // Out of credits now is out of credits on the retry too.
+      throw new EngineError(`claude code failed: ${message}`, !ctx.billing);
     } finally {
       signal.removeEventListener("abort", onAbort);
       h.ctx = null;
@@ -300,6 +311,7 @@ export class ClaudeEngine implements Engine {
     if (result.subtype !== "success" || result.is_error || result.structured_output === undefined) {
       const detail = String((result.subtype === "success" ? result.result : (result as { errors?: string[] }).errors?.join("; ")) ?? "");
       const auth = result.is_error && AUTH_FAILURE.test(detail);
+      if (result.is_error && ((result as { api_error_status?: number | null }).api_error_status === 402 || BILLING_FAILURE.test(detail))) ctx.billing = true;
       const err = new EngineError(`${result.subtype}: ${detail.slice(0, 300)}`, false, auth);
       (err as EngineError & { stats?: unknown }).stats = stats;
       throw err;
