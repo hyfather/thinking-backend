@@ -1,4 +1,6 @@
 # The "Deploy to Modal" button: runs deploy/hosted.sh modal from your fork.
+# It also runs on every push to main (each merged pull request), so the backend follows main.
+# A push to a copy that has no Modal secrets yet skips the deploy instead of failing.
 #
 # Repository secrets (Settings → Secrets and variables → Actions):
 #   MODAL_TOKEN_ID, MODAL_TOKEN_SECRET   required: modal.com/settings → API Tokens
@@ -20,6 +22,8 @@
 name: Deploy to Modal
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       mock:
@@ -56,6 +60,10 @@ jobs:
           IA_PUBLIC_HOST: ${{ secrets.IA_PUBLIC_HOST }}
           MOCK: ${{ inputs.mock }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$MODAL_TOKEN_ID$MODAL_TOKEN_SECRET" ]; then
+            echo "::notice::No Modal secrets in this repository, so this push doesn't deploy the backend. Add them (see the top of this file) to deploy on every push to main."
+            exit 0
+          fi
           missing=""
           for name in MODAL_TOKEN_ID MODAL_TOKEN_SECRET IA_ORIGIN_SECRET; do
             [ -n "${!name}" ] || missing="$missing $name"

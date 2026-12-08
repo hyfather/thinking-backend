@@ -55,8 +55,9 @@ Vercel needs the backend's URL.
    `IA_ORIGIN_SECRET` (same as the repository secret).
 5. Open `https://<your-site>/healthz`. You want a 200 with `"engine":"claude"`.
 
-The frontend redeploys on every push. The backend doesn't: run **Deploy to Modal** again
-after changing anything outside `site/public`, or a secret. If `/healthz` isn't happy, see
+The frontend redeploys on every push, and **Deploy to Modal** runs again on every push to
+`main`, so the backend follows it too. After changing only a secret, run **Deploy to Modal** by
+hand. If `/healthz` isn't happy, see
 [the troubleshooting table](deploy/README.md#when-it-doesnt-work).
 
 To do both halves from a terminal instead, `deploy/hosted.sh` (needs the `modal` and `vercel`
