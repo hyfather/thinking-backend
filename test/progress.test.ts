@@ -209,4 +209,17 @@ describe("job progress", () => {
     assert.equal(models.at(-1).model, TOP);
     assert.ok(p.spans.some((s) => s.k === "mark" && /^handed up/.test(s.what)));
   });
+
+  it("a run on one of a slot's models taking turns is that model's from its first response, not the slot's first model's", () => {
+    // The attempt step is written a few ms after the pick-up (the prompt is built first), so the
+    // first response's span starts before it; it is still that attempt's model thinking.
+    const t: TraceStep[] = [
+      { kind: "attempt", at: T0 + 9, n: 1, queued_ms: 2, on: "zai/glm-5.2-fast" },
+      tool("db_query", { table: "users" }, T0 + 4900),
+    ];
+    const p = jobRun(job({ state: "done", started_at: T0 + 2, finished_at: T0 + 9000, model: "zai/glm-5.2-fast", status: 200 }), opts([...t, { kind: "result", at: T0 + 8800, status: 200 } as TraceStep], { now: T0 + 9000 }));
+    const models = (p.spans.filter((s) => s.k === "model") as any[]).map((s) => s.model);
+    assert.equal(models.length, 2);
+    assert.deepEqual([...new Set(models)], ["zai/glm-5.2-fast"], `one model answered: ${models.join(", ")}`);
+  });
 });

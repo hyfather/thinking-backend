@@ -336,9 +336,14 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   // Where the time went. Each model span and tool burst is the model's whose attempt it falls in:
   // the first model's until a hand-up, the stronger one's after.
   const attempts = o.trace.filter((s): s is Extract<TraceStep, { kind: "attempt" }> => s.kind === "attempt");
+  // The first attempt's step is written a little after the pick-up (the worker builds the prompt
+  // first), and the run's first span starts at the pick-up: that span is the first attempt's too,
+  // not the slot's first model's.
   const modelAt = (rel: number) => {
     let m: string | null = null;
-    for (const a of attempts) if (a.at - t0 <= rel + 1) m = a.model ?? a.on ?? m;
+    attempts.forEach((a, i) => {
+      if (i === 0 || a.at - t0 <= rel + 1) m = a.model ?? a.on ?? m;
+    });
     return m ?? (prior ? prior.from.model : levelModel);
   };
   const raw = runSpans({ created_at: t0, started_at: job.started_at ?? (attempts.length ? attempts[0].at : null), finished_at: job.state === "done" || job.state === "failed" ? job.finished_at : null }, o.trace, now);
