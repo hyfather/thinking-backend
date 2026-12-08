@@ -5,7 +5,7 @@
    violet for the model thinking, teal for tool calls. */
 .rs {
   --rs-fg: var(--fg, var(--text-primary, #141414));
-  --rs-muted: var(--muted, var(--text-secondary, #6d6a63));
+  --rs-muted: var(--text-secondary, var(--muted, #6d6a63)); /* --text-secondary first: the theme's own --muted is a background */
   --rs-line: var(--line, var(--border, #d9d4c9));
   --rs-card: var(--card, var(--page, #fff));
   --rs-live: var(--accent, #2447f9);
@@ -17,7 +17,7 @@
   --rs-tool: var(--bff, #1f7f8f);
   --rs-queue: var(--deemph, #b3aea4);
   --rs-save: color-mix(in srgb, var(--rs-ok) 65%, transparent);
-  --rs-mono: var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  --rs-mono: var(--mono, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
   --rs-c: var(--rs-live);
   --rs-lab: 42%;
   container-type: inline-size;
