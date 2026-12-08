@@ -140,7 +140,7 @@
           poll = body.poll;
           seen = typeof body.progress?.v === "string" ? body.progress.v : null;
           failures = 0;
-          onProgress?.(body.progress ?? { stage: body.state === "running" ? "reading" : "queued", title: body.state === "running" ? "A model is reading your request" : "Waiting for a free agent", steps: [] }, poll.slice(-32));
+          onProgress?.(body.progress ?? { stage: body.state === "running" ? "reading" : "queued", title: body.state === "running" ? "A model is parsing the HTTP request" : "In the accept queue, waiting for a free worker", steps: [] }, poll.slice(-32));
           continue;
         }
         if (via || ![408, 425, 429, 500, 502, 503, 504].includes(res.status)) {
@@ -160,11 +160,11 @@
   // The stages a request can go through, in order. "handed_up" only shows once it has happened.
   const RAIL = [
     ["sent", "Sent"],
-    ["queued", "In line"],
-    ["reading", "Reading"],
-    ["working", "Working"],
-    ["handed_up", "Handed up"],
-    ["done", "Answered"],
+    ["queued", "Queued"],
+    ["reading", "Parsing"],
+    ["working", "Handling"],
+    ["handed_up", "Forwarded"],
+    ["done", "Responded"],
   ];
   const RANK = { sent: 0, queued: 1, retrying: 1, reading: 2, working: 3, saving: 3, handed_up: 4, done: 5 };
   const secs = (ms) => (ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + " s";
@@ -781,7 +781,7 @@
               ? `${who} had the request: reading it, calling tools and writing the response. This backend doesn't report those steps one by one, so this is only what the page saw.`
               : up
                 ? "The first model suspected a trick and handed the request up; it waited for a stronger one."
-                : "Waiting for a free agent, as the backend reported it.",
+                : "In the accept queue, waiting for a free worker, as the backend reported it.",
           client: true,
         });
       }
@@ -844,8 +844,8 @@
         detail.replaceChildren();
         root.className = "rs rs-live";
         setOpen(false);
-        setStage("sent", `Sending your request${o.what ? ` to ${o.what}` : ""}…`);
-        addStep(0, "Sent to the backend", "sent");
+        setStage("sent", `Writing the HTTP request to ${o.what || "the backend"}…`);
+        addStep(0, "Request sent: waiting for the backend to accept it", "sent");
         clearInterval(timer);
         timer = setInterval(tick, 100);
         tick();
@@ -895,7 +895,7 @@
                   : r.via === "handler"
                     ? "Answered by code a model wrote and a person approved."
                   : who || modelRan
-                    ? `${who ?? seenModel ?? "A model"} wrote the response`
+                    ? `${who ?? seenModel ?? "A model"} wrote the HTTP response`
                     : null;
         if (line) addStep(elapsedMs, line, "answer");
         // A backend that sent no spans: the page's own timeline of the run, closed at the answer.

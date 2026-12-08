@@ -126,9 +126,12 @@
     "POST /api/quiz/answer": (b) => `Answer question ${b?.question ?? ""}${Number.isInteger(b?.choice) ? ": " + (LETTER[b.choice] ?? b.choice) : ""}`,
   };
   const titleOf = (r) => (ROUTE[`${r.method} ${r.path}`] ?? (() => `${r.method} ${r.path}`))(typeof r.body === "object" ? r.body : parse(r.body));
+  // Where a request still out is, in a web server's words: in the accept queue, a worker parsing
+  // it, the handler running (its tool calls), forwarded upstream to a stronger model, committing.
+  const STAGE = { sent: "sent", queued: "queued", retrying: "requeued", reading: "parsing", working: "handling", handed_up: "forwarded", saving: "committing" };
   // How it came out, in a word or two, for the list.
   function outcome(r) {
-    if (r.state === "pending") return (r.progress?.stage ?? "sent").replace("_", " ");
+    if (r.state === "pending") return STAGE[r.progress?.stage ?? "sent"] ?? r.progress.stage.replace("_", " ");
     if (r.state === "expired") return "expired";
     if (!r.status) return "no answer";
     const res = typeof r.response === "object" ? r.response : parse(r.response);
@@ -225,12 +228,12 @@
   const tone = (r) => (r.state === "pending" ? "live" : r.state === "expired" ? "idle" : !r.status || r.status >= 500 ? "bad" : r.status >= 400 ? "no" : "ok");
   const ranModel = (r) => !r.via || r.via === "agent" || r.via === "coalesced";
   function headline(r) {
-    if (r.state === "pending") return r.progress?.title ?? (r.live ? "Sent: waiting for the backend" : "A model has it");
+    if (r.state === "pending") return r.progress?.title ?? (r.live ? "Sent: waiting for the backend to accept it" : "A worker has it");
     if (r.state === "expired") return "Answered. This run's details are no longer kept.";
     if (!r.status) return "No answer: the backend couldn't be reached.";
     if (!ranModel(r)) return VIA[r.via]?.[1] ?? "Answered without a run.";
     const name = modelOf(r);
-    return `${name ?? "A model"} read the request and wrote this response${r.via === "coalesced" ? ", for an identical request already in flight" : ""}.`;
+    return `${name ?? "A model"} parsed the HTTP request and wrote this response${r.via === "coalesced" ? ", for an identical request already in flight" : ""}.`;
   }
 
   // An entry from this browser's activity log (src/gateway.ts activity()), in the same shape as a live one.
@@ -726,7 +729,7 @@
     const rows = [];
     let n = 0;
     for (const s of spansOf(r)) {
-      if (s.k === "queue") rows.push({ k: "queue", at: s.at, ms: s.ms, label: "In line", text: s.open ? "waiting for a free agent" : "waited for a free agent", open: s.open });
+      if (s.k === "queue") rows.push({ k: "queue", at: s.at, ms: s.ms, label: "Accept queue", text: s.open ? "waiting for a free worker" : "waited for a free worker", open: s.open });
       else if (s.k === "model") rows.push({ k: "model", at: s.at, ms: s.ms, label: `${nick(s.model, p?.engine) ?? name} thinking`, text: s.open ? "reading, deciding what to do next" : s.n ? `response ${s.n}` : "", open: s.open });
       else if (s.k === "save") rows.push({ k: "save", at: s.at, ms: s.ms, label: "Platform", text: "saved the writes in one transaction and ran the app's checks on them", open: s.open });
       else if (s.k === "mark") rows.push({ k: "mark", at: s.at, ms: 0, label: "", text: s.what });

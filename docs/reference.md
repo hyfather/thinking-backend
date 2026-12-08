@@ -682,12 +682,17 @@ While a model works on a request, the `202` the client polls says what is happen
 
 ```json
 { "status": "pending", "poll": "/_ia/jobs/<id>", "state": "running",
-  "progress": { "stage": "working", "title": "Haiku looked up a users row",
+  "progress": { "stage": "working", "title": "Haiku is running the handler: looked up a users row",
                 "model": "claude-haiku-5-5", "engine": "claude", "ahead": null, "turn": 1,
                 "elapsed_ms": 2310, "v": "3f1c09a2b7e4",
-                "steps": [{ "at_ms": 40, "stage": "start", "text": "A Haiku agent picked it up" },
+                "steps": [{ "at_ms": 40, "stage": "start", "text": "A Haiku worker took the request off the queue" },
                           { "at_ms": 900, "stage": "tool", "text": "Looked up a users row" }] } }
 ```
+
+The titles and steps are in a web server's words, since that is what the model stands in for: the
+request waits in the accept queue for a free worker, a worker parses it and routes it, runs the
+handler (its tool calls are the handler's queries), commits the transaction and writes the HTTP
+response; a hand-up is the request forwarded upstream to a stronger model.
 
 `stage` is one of `queued` (with how many requests are `ahead`), `reading`, `working`,
 `handed_up` (the first model suspected a trick and the request waits for a stronger one, which
@@ -745,7 +750,7 @@ When the answer comes it settles into who answered and where the time went ("Hai
 - **Your recent runs**: the last dozen this browser saw answered (kept in `localStorage`, spans
   and numbers only), as bars to one scale; click one to inspect it again.
 
-The copy names the model the way a person would ("Haiku is reading your request", "Haiku
+The copy names the model the way a person would ("Haiku is parsing the HTTP request", "Haiku
 thinking"), not "the model". A backend that sends no spans (one deployed before them) still gets
 a timeline: the page's own, from the stages it reported and when (in line, then a model at work;
 the second before its first reply counts as whatever that reply said), and it says so. The panel stays
