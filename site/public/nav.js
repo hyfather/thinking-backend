@@ -60,6 +60,63 @@
   document.addEventListener("keydown", (e) => e.key === "Escape" && isOpen() && close(true));
   menu.addEventListener("focusout", (e) => e.relatedTarget && !menu.contains(e.relatedTarget) && close());
 
+  // ---------- who is signed in ----------
+  // The same on every page. The quiz (GET /api/me, then each answer) and the arena (its own
+  // /api/me) tell the menu through IANav.setMe; it keeps the last word in this browser, so the
+  // other pages show the player at once without asking a model. Logging out anywhere ends the
+  // session (POST /api/logout) and forgets them; the quiz handles its own (IANav.onLogout).
+  const KEY = "nav.me";
+  const $ = (id) => document.getElementById(id);
+  const saved = {
+    get() {
+      try {
+        const m = JSON.parse(localStorage.getItem(KEY));
+        return m && typeof m.username === "string" ? m : null;
+      } catch {
+        return null;
+      }
+    },
+    set(m) {
+      try {
+        m ? localStorage.setItem(KEY, JSON.stringify(m)) : localStorage.removeItem(KEY);
+      } catch {
+        /* private mode: this page still shows them */
+      }
+    },
+  };
+  function renderMe(m) {
+    if (!$("account")) return;
+    $("account").hidden = !m;
+    if ($("avatar")) $("avatar").hidden = !m;
+    if (!m) return;
+    const initial = m.username.slice(0, 1).toUpperCase();
+    $("who").textContent = m.username;
+    $("avatar-lg").textContent = initial;
+    if ($("avatar")) $("avatar").textContent = initial;
+    $("who-score").textContent = m.answered != null ? `${m.score} right of ${m.answered} answered` : "";
+  }
+  // user: {username} or null; progress: {answered, score} when known (else the last one kept)
+  function setMe(user, progress) {
+    const was = saved.get();
+    const m = user?.username
+      ? { username: user.username, ...(progress ? { answered: progress.answered, score: progress.score } : was?.username === user.username ? { answered: was.answered, score: was.score } : {}) }
+      : null;
+    saved.set(m);
+    renderMe(m);
+  }
+  const nav = (window.IANav = { setMe, onLogout: null });
+  renderMe(saved.get());
+  // another tab logged in or out
+  window.addEventListener("storage", (e) => e.key === KEY && renderMe(saved.get()));
+  $("logout")?.addEventListener("click", async () => {
+    if (nav.onLogout) return nav.onLogout();
+    try {
+      await (window.IAStatus?.api ? window.IAStatus.api("/api/logout", { method: "POST", body: {} }) : fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" }));
+    } finally {
+      setMe(null);
+    }
+  });
+
   // ---------- scrolling, on a phone ----------
   // The bar steps aside as the reader scrolls down, as the browser's own toolbars do, and comes
   // back as soon as they scroll up. It stays near the top of the page, while its menu is open or

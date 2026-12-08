@@ -11,10 +11,10 @@
 <link rel="stylesheet" href="/app.css?v=12">
 <link rel="stylesheet" href="/quiz.css?v=21">
 <link rel="stylesheet" href="/inspector.css?v=10">
-<link rel="stylesheet" href="/nav.css?v=5">
+<link rel="stylesheet" href="/nav.css?v=6">
 <script src="/status.js?v=12" defer></script>
 <script src="/inspector.js?v=11" defer></script>
-<script src="/nav.js?v=3" defer></script>
+<script src="/nav.js?v=4" defer></script>
 <script src="/credits.js?v=2" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
@@ -28,11 +28,12 @@
         <button type="button" class="nav-trigger" id="nav-trigger" aria-expanded="false" aria-controls="nav-panel">
           <span class="nav-bars" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>Menu</span>
+          <span class="nav-avatar" id="avatar" aria-hidden="true" hidden></span>
         </button>
         <div class="nav-panel" id="nav-panel" hidden>
           <nav class="nav-sec" aria-label="Site">
             <p class="nav-label">Explore</p>
-          <a class="nav-item nav-feature" href="/">
+          <a class="nav-item" href="/">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
             <span class="nav-t">Play the quiz</span>
             <span class="nav-d">56 illustrated questions, five rounds.</span>
@@ -60,6 +61,12 @@
               <span class="nav-end"><span class="nav-count" id="activity-badge" hidden></span><span class="nav-switch" aria-hidden="true"></span></span>
             </button>
           </div>
+        <!-- the player (site/public/nav.js keeps who is signed in; the quiz and the arena tell it) -->
+        <div class="nav-sec" id="account" hidden>
+          <p class="nav-label">Signed in</p>
+          <div class="nav-who"><span class="nav-avatar lg" id="avatar-lg" aria-hidden="true"></span><span><b id="who"></b><span class="nav-d" id="who-score"></span></span></div>
+          <button type="button" class="nav-row nav-danger" id="logout">Log out</button>
+        </div>
         </div>
       </div>
     </div>
