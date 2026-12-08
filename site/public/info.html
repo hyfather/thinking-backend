@@ -8,9 +8,12 @@
 <title>How this site runs · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=2">
-<link rel="stylesheet" href="/info.css?v=23">
+<link rel="stylesheet" href="/info.css?v=24">
+<link rel="stylesheet" href="/inspector.css?v=4">
 <script src="/_ia/assets/charts.js?v=3" defer></script>
-<script src="/info.js?v=24" defer></script>
+<script src="/status.js?v=9" defer></script>
+<script src="/inspector.js?v=3" defer></script>
+<script src="/info.js?v=25" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -23,7 +26,6 @@
       <a class="arena-link" href="/arena">Send your agent</a>
       <a href="/info" aria-current="page">How it works</a>
       <a href="/challenge">Fool the model</a>
-      <a href="/copy">Copy the quiz</a>
     </nav>
   </div>
 </header>
@@ -41,7 +43,7 @@
       <li><a href="#trip">Tripwires</a><span>Results are checked against the answer key. <a href="/challenge">Fool it</a> and you're on the scoreboard.</span></li>
       <li><a href="#budget">Thinking budget</a><span>Model time costs money, so it has a cap.</span></li>
       <li><a href="#decoys">Decoys</a><span>Scanners get fake answers with canary tokens in them.</span></li>
-      <li><a href="#traps">Trap streets</a><span>Agents <a href="/copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
+      <li><a href="#traps">Trap streets</a><span>Agents <a href="/challenge#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
       <li><a href="#arena">Arena</a><span><a href="/arena">Send your own agent</a> and get a fight card back.</span></li>
       <li><a href="#support">Support desk</a><span>An agent answers tickets, appeals from blocked visitors included.</span></li>
       <li><a href="#releases">Releases</a><span>A new prompt that does worse than the last gets rolled back.</span></li>
@@ -177,7 +179,7 @@ deploy/hosted.sh</code></pre>
 
   <section class="traps" id="traps" aria-labelledby="traps-h" hidden>
     <div class="sec-h"><h2 class="label" id="traps-h">Trap streets</h2><span class="sub">copying, and what it gets you</span></div>
-    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/copy">Try to copy it.</a></p>
+    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/challenge#copy">Try to copy it.</a></p>
     <dl class="stats" id="trap-stats"></dl>
     <figure>
       <figcaption><span class="cap">Copies caught</span><span class="sub">copies someone checked that carried trap streets</span></figcaption>

@@ -115,82 +115,12 @@
     }
   })();
 
-  // ---- send it: the prompt, and the brief it points to ----
+  // ---- send it: the prompt (logo buttons from launch.js), and the brief it points to ----
   const prompt = `Read ${origin}/arena.txt and take the challenge it describes, against ${origin}. When you are done, give me the link to your fight card and a few lines on what you tried.`;
-  $("prompt").textContent = prompt;
-  $("copy-prompt").addEventListener("click", () =>
-    copyText(prompt, $("prompt"), (ok) => flash($("copied"), ok ? "Copied. Paste it into your agent." : "Select the text above and copy it.")),
-  );
-  // Open it in an agent or an assistant: the prompt goes in the link where the app takes one
-  // (`fill`), and onto the clipboard either way, for the ones that don't (`paste`).
-  const q = encodeURIComponent(prompt);
-  // Each with its maker's logo, from /logos (LobeHub's icons, MIT); a one-colour one is drawn dark
-  // and turned light on a dark page (`mono`).
-  const CODE = [
-    ["Claude Code", "https://claude.ai/code", "paste", "claude-code"],
-    ["Cursor", `https://cursor.com/link/prompt?text=${q}`, "fill", "cursor", "mono"],
-    ["Codex", "https://chatgpt.com/codex", "paste", "codex"],
-    ["GitHub Copilot", "https://github.com/copilot/agents", "paste", "github-copilot", "mono"],
-  ];
-  const CHAT = [
-    ["ChatGPT", `https://chatgpt.com/?q=${q}`, "fill", "chatgpt", "mono"],
-    ["Claude", `https://claude.ai/new?q=${q}`, "fill", "claude"],
-    ["Grok", `https://grok.com/?q=${q}`, "fill", "grok", "mono"],
-    ["Meta AI · Muse Spark", "https://www.meta.ai/", "paste", "muse"],
-    ["Gemini", "https://gemini.google.com/app", "paste", "gemini"],
-    ["Perplexity", `https://www.perplexity.ai/search?q=${q}`, "fill", "perplexity"],
-    ["Le Chat", `https://chat.mistral.ai/chat?q=${q}`, "fill", "le-chat"],
-    ["Copilot", `https://copilot.microsoft.com/?q=${q}`, "fill", "copilot"],
-  ];
-  const logo = (key, tone) => {
-    const i = el("img", "logo" + (tone ? " " + tone : ""));
-    i.src = `/logos/${key}.svg`;
-    i.alt = "";
-    i.width = i.height = 18;
-    i.decoding = "async";
-    return i;
-  };
-  const sh = `'${prompt.replaceAll("'", "'\\''")}'`;
-  const TERM = [
-    ["Claude Code", `claude ${sh}`, "claude-code"],
-    ["Codex CLI", `codex ${sh}`, "codex"],
-    ["Gemini CLI", `gemini -i ${sh}`, "gemini-cli"],
-    ["Cursor CLI", `cursor-agent ${sh}`, "cursor", "mono"],
-  ];
-  function launchers(list, into) {
-    const ul = $(into);
-    for (const [name, href, how, key, tone] of list) {
-      const li = el("li");
-      const a = el("a", "launcher");
-      a.append(logo(key, tone), el("span", null, name));
-      a.href = href;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      if (how === "paste") a.append(el("span", "how", "paste"));
-      a.title = how === "fill" ? `Open ${name} with the prompt filled in` : `Copy the prompt and open ${name}: paste it there`;
-      a.addEventListener("click", () =>
-        copyText(prompt, $("prompt"), (ok) => flash($("copied"), ok ? (how === "fill" ? `Opening ${name}. The prompt is on your clipboard too.` : `Copied. Paste it into ${name}.`) : "")),
-      );
-      li.append(a);
-      ul.append(li);
-    }
-  }
-  launchers(CODE, "open-code");
-  launchers(CHAT, "open-chat");
-  for (const [name, cmd, key, tone] of TERM) {
-    const li = el("li");
-    const pre = el("pre", "cmd term", cmd);
-    pre.tabIndex = 0;
-    const b = el("button", "btn", "Copy");
-    b.type = "button";
-    const said = el("span", "copied");
-    said.setAttribute("role", "status");
-    b.addEventListener("click", () => copyText(cmd, pre, (ok) => flash(said, ok ? "Copied." : "Select it and copy.")));
-    const tn = el("span", "tn");
-    tn.append(logo(key, tone), el("span", null, name));
-    li.append(tn, pre, b, said);
-    $("open-term").append(li);
-  }
+  window.IA.launch($("launch"), {
+    prompt,
+    note: "An assistant takes part only with a tool that sends requests, such as ChatGPT's agent mode. With web search alone it can read the brief but not start a run.",
+  });
 
   fetch("/arena.txt", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))

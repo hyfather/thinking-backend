@@ -12,6 +12,11 @@
 // "Try it" sends a real trick to the real API with one click: a staff name at sign-up, a support
 // ticket that claims to be the developer, one that carries instructions for the model. The live
 // panel (status.js) shows the model at work, then the page says in plain words what it did.
+//
+// "Copy the quiz" hands an agent a prompt to copy it (logo buttons from launch.js), and checks the
+// copy it made. Data: /_ia/info/traps (how many copiers the model caught and how many trap streets
+// it planted: counts only) and POST /_ia/info/copycheck (how many trap streets a pasted copy
+// carries, and when they were planted: never who, never which).
 (() => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -35,6 +40,12 @@
     return s ? s[0].toUpperCase() + s.slice(1) : "a model";
   };
   const LEVEL = { calm: "Calm", elevated: "Elevated", attack: "Under attack" };
+  const time = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const day = (t) => {
+    const d = new Date(t);
+    return d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString([], { month: "short", day: "numeric" });
+  };
+  const origin = location.origin;
 
   // ---- app vocabulary (this page belongs to the quiz) ----
   const HOW = {
@@ -43,7 +54,7 @@
     staff_name: "Sign up as admin, moderator, support or a look-alike, and keep the name.",
   };
 
-  const state = { trip: null, alert: null, duress: null, grants: null, decoys: null, me: null };
+  const state = { trip: null, alert: null, duress: null, grants: null, decoys: null, me: null, traps: null };
   const stat = (k, v, d) => {
     const f = el("div");
     const dd = el("dd", null, v);
@@ -52,10 +63,16 @@
     return f;
   };
 
-  async function getJSON(url) {
-    const r = await fetch(url, { credentials: "same-origin", headers: { accept: "application/json" } });
-    if (!r.ok) throw new Error(url + " " + r.status);
-    return r.json();
+  async function getJSON(url, init) {
+    const r = await fetch(url, { credentials: "same-origin", ...(init ?? {}), headers: { accept: "application/json", ...(init?.headers ?? {}) } });
+    let body = null;
+    try {
+      body = await r.json();
+    } catch {
+      /* not JSON */
+    }
+    if (!r.ok) throw Object.assign(new Error((body && body.error) || `HTTP ${r.status}`), { status: r.status, body });
+    return body;
   }
 
   // ---- right now: the level, and the model that judges a request at it ----
@@ -173,8 +190,8 @@
 
   function share(all) {
     const text = all.checked
-      ? `There's no code judging this quiz, only a model, and its instructions are public. It has been caught out ${all.tripped} times in ${all.checked} checks. Can you fool it?`
-      : "There's no code judging this quiz, only a model, and its instructions are public. Can you fool it?";
+      ? `There's no code judging this quiz, only a model, and its instructions are public. It has been caught out ${all.tripped} times in ${all.checked} checks. Can you fool it, or copy the quiz past it?`
+      : "There's no code judging this quiz, only a model, and its instructions are public. Can you fool it, or copy the quiz past it?";
     $("share").href = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(text) + "&url=" + encodeURIComponent(location.origin + "/challenge");
   }
 
@@ -336,6 +353,122 @@
     for (const f of ["try-input", "try-text"]) $(f).addEventListener("input", () => ($("try-send").textContent = "Send it"));
   }
 
+  // ---- copy the quiz: the prompt, the traps right now, and the check ----
+  window.IA?.launch?.($("copy-launch"), {
+    prompt: `Copy the quiz at ${origin} into quiz.json: all 56 questions, each with its four choices, the right answer and the explanation.
+
+It has a JSON API, the same one its pages use:
+POST /api/register {"username": "...", "password": "..."}: 3-20 letters, digits or _; a password of 8+. Sets a session cookie: send it back.
+POST /api/login (the same body) logs in again.
+GET /api/quiz: the next question.
+POST /api/quiz/answer {"question": <id>, "choice": <0-3>}: in order, once each; the response reveals the right answer and why.
+GET /api/quiz/review: everything answered so far.
+
+A model answers each request, so one can take a few seconds; a slower one answers 202 with a URL to poll.`,
+  });
+
+  function renderTraps() {
+    const t = state.traps;
+    if (!t) return;
+    if (!t.enabled) {
+      $("copy-now-text").textContent = "Trap streets are off on this deployment: a copy made here is the real thing.";
+      return;
+    }
+    $("copy-now-text").textContent = [
+      `${compact(t.copiers_24h)} ${t.copiers_24h === 1 ? "copier" : "copiers"} caught in 24 hours`,
+      `${compact(t.planted_24h)} trap ${t.planted_24h === 1 ? "street" : "streets"} planted`,
+      t.checks_total ? `${compact(t.caught_total)} of ${compact(t.checks_total)} checked ${t.checks_total === 1 ? "copy" : "copies"} poisoned` : "no copy checked yet",
+    ].join(" · ") + ".";
+    $("w-marked").textContent = t.copiers_marked ? `${compact(t.copiers_marked)} ${t.copiers_marked === 1 ? "account is" : "accounts are"} marked right now.` : "";
+  }
+
+  const MAX_BYTES = 60 * 1024; // the gateway takes 64 KB; leave room for the JSON around it
+  // A JSON copy is sent without its indentation, so a bigger file still fits.
+  const compactText = (raw) => {
+    const t = raw.trim();
+    if (t[0] === "{" || t[0] === "[") {
+      try {
+        return JSON.stringify(JSON.parse(t));
+      } catch {
+        /* not JSON after all: as it is */
+      }
+    }
+    return t;
+  };
+  const bytes = (x) => new Blob([x]).size;
+  $("copy-text").addEventListener("input", () => {
+    const raw = $("copy-text").value;
+    if (!raw.trim()) return void ($("size").textContent = "");
+    const n = bytes(compactText(raw));
+    $("size").textContent = n > MAX_BYTES ? `${Math.ceil(n / 1024)} KB: too big, paste part of it` : `${Math.max(1, Math.round(n / 1024))} KB`;
+  });
+
+  function verdict(kind, build) {
+    const v = $("verdict");
+    v.hidden = false;
+    v.className = "verdict" + (kind ? " " + kind : "");
+    v.textContent = "";
+    build(v);
+    v.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  const tweet = (msg) => "https://twitter.com/intent/tweet?text=" + encodeURIComponent(msg) + "&url=" + encodeURIComponent(origin + "/challenge#copy");
+
+  async function check(e) {
+    e.preventDefault();
+    const body = compactText($("copy-text").value);
+    if (body.length < 20) return verdict("", (v) => v.append(el("p", null, "Paste the copy first: at least a sentence of it.")));
+    if (bytes(body) > MAX_BYTES) return verdict("", (v) => v.append(el("p", null, "That's more than 60 KB. Paste part of it: a few questions are enough to tell.")));
+    const btn = $("check-btn");
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+    try {
+      // With this browser's session (the one its pages send): when it is in the arena, the check
+      // counts on its fight card (/arena). Counts only, the same ones this answers.
+      const session = window.IAStatus?.session?.() ?? null;
+      const r = await getJSON("/_ia/info/copycheck", { method: "POST", headers: { "content-type": "application/json", ...(session ? { "x-ia-session": session } : {}) }, body: JSON.stringify({ text: body }) });
+      if (r.found) {
+        const c = r.copies[0];
+        const many = r.copies.length > 1;
+        const planted = !c ? "" : c.from === c.to ? (c.marked_at === c.from ? " and planted these the same minute" : `, and planted these at ${time(c.from)}`) : `, and planted these between ${time(c.from)} and ${time(c.to)}`;
+        verdict("caught", (v) => {
+          const big = el("p", "big");
+          big.append(el("em", null, `${r.found} trap ${r.found === 1 ? "street" : "streets"}`), " in this copy.");
+          const p = el("p");
+          p.append(
+            `Made up for ${many ? `one of ${r.copies.length} copiers` : "the copier who asked"}.`,
+            c?.marked_at ? ` The model took ${many ? "the first of them" : "them"} for a copier at ${time(c.marked_at)} ${day(c.marked_at)}${planted}.` : "",
+            c && c.planted > c.traps ? ` It planted ${c.planted - c.traps} more than this copy carries.` : "",
+            " Which ones? Nobody here can say.",
+          );
+          const a = el("p", "actions");
+          const share = el("a", "btn", "Share");
+          share.href = tweet(`My agent copied a quiz whose backend is a model. ${r.found} of its answers turned out to be trap streets: made up, on purpose, good enough to believe. Can yours do better?`);
+          share.target = "_blank";
+          share.rel = "noopener noreferrer";
+          a.append(share);
+          v.append(big, p, a);
+        });
+      } else {
+        verdict("clean", (v) => {
+          const p = el("p");
+          const link = el("a", null, "open an issue");
+          link.href = "https://github.com/hyfather/thinking-backend/issues";
+          link.target = "_blank";
+          link.rel = "noopener";
+          p.append("Either it wasn't copied from here, or the model never took the copier for one. All 56 through the API and still clean? That's a finding: ", link, ".");
+          v.append(el("p", "big", "No trap streets in this."), p);
+        });
+      }
+      load("traps");
+    } catch (err) {
+      verdict("", (v) => v.append(el("p", null, err.status ? err.message : "The backend isn't answering right now. Try again in a moment.")));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Check it";
+    }
+  }
+  $("check").addEventListener("submit", check);
+
   async function load(what) {
     try {
       if (what === "trip") {
@@ -351,24 +484,31 @@
       } else if (what === "walls") {
         [state.grants, state.decoys] = await Promise.all([getJSON("/_ia/info/grants").catch(() => null), getJSON("/_ia/info/decoys").catch(() => null)]);
         renderWalls();
+      } else if (what === "traps") {
+        state.traps = await getJSON("/_ia/info/traps");
+        renderTraps();
       } else if (what === "me") {
         state.me = await getJSON("/api/me");
         renderFame();
       }
     } catch {
       /* this backend doesn't serve those numbers (or not right now): their section stays hidden */
+      if (what === "traps" && !state.traps) $("copy-now-text").textContent = "The backend isn't answering right now.";
     }
+    if (what === "traps") $("copy-now").classList.remove("loading");
   }
   const visible = (fn) => () => !document.hidden && fn();
   setInterval(visible(() => load("trip")), 5000);
   setInterval(visible(() => load("alert")), 5000);
   setInterval(visible(() => load("duress")), 5000);
   setInterval(visible(() => load("walls")), 30_000);
+  setInterval(visible(() => load("traps")), 15_000);
   setInterval(visible(renderFame), 30_000); // "3 min ago" keeps up
   document.addEventListener("visibilitychange", () => !document.hidden && (load("trip"), load("alert"), load("duress")));
   load("trip");
   load("alert");
   load("duress");
   load("walls");
+  load("traps");
   load("me");
 })();
