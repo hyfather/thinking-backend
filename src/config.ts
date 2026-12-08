@@ -560,6 +560,20 @@ export function levelSettings(app: AppConfig, route: RouteConfig | null, level: 
   };
 }
 
+// The models a slot's requests take turns over (round robin, src/worker.ts), when the owner gave
+// it several on /admin (app.rotation): its list, if that list leads with `head`, the model the
+// slot runs. A level the release doesn't set up runs the calm model, and so takes turns over the
+// calm slot's. Null: the slot runs `head` alone.
+export function rotationOf(app: AppConfig, head: string, slot: "default" | "elevated" | "attack" | "ops"): { slot: "default" | "elevated" | "attack" | "ops"; models: string[] } | null {
+  const rot = app.rotation;
+  if (!rot) return null;
+  for (const s of [slot, ...(slot === "elevated" || slot === "attack" ? (["default"] as const) : [])]) {
+    const list = rot[s];
+    if (list && list.length > 1 && list[0] === head) return { slot: s, models: list };
+  }
+  return null;
+}
+
 // The models each kind of job runs with, after app.json and models.json (for `ia models`).
 export function effectiveModels(app: AppConfig) {
   const row = (model: string, effort: string, advisor?: string | null, fallback?: string | null) => ({

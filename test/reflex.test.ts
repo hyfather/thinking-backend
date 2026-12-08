@@ -387,7 +387,7 @@ describe("what anyone may see, and what the ops agent is told", () => {
     assert.equal(pub.live, 2);
     assert.equal(pub.hits_24h, 1);
     assert.deepEqual(pub.list.map((r) => [r.route, r.where, r.op, r.length]), [[REGISTER, "body field", "equals", 9], [CATCH_ALL, "header:user-agent", "contains", 7]]);
-    assert.deepEqual([pub.reaction.cat, pub.reaction.person], [70, 230]);
+    assert.equal("cat" in pub.reaction, false);
     const own = reflexSummary(db, app, { release: REL, admin: true });
     assert.equal((own.list[0] as { value?: string }).value, "admin_bob");
     assert.equal((own.list[0] as { field?: string }).field, "body:you_suck");
