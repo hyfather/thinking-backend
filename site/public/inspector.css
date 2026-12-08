@@ -17,7 +17,8 @@
   --i-tool: var(--bff, #1f7f8f);
   --i-queue: var(--deemph, #b3aea4);
   --i-mono: var(--mono, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  /* --insp-lift: how far the script raises it to clear a browser toolbar laid over the bottom edge */
+  position: fixed; left: 0; right: 0; bottom: var(--insp-lift, 0px); z-index: 40;
   display: flex; flex-direction: column;
   /* the script sets --insp-h; the safe area (an iPhone's home indicator, its rounded corners in
      landscape) is kept clear on top of it */
