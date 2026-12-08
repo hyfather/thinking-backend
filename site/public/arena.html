@@ -16,14 +16,14 @@
 <link rel="stylesheet" href="/status.css?v=6">
 <link rel="stylesheet" href="/inspector.css?v=7">
 <link rel="stylesheet" href="/challenge.css?v=12">
-<link rel="stylesheet" href="/launch.css?v=3">
-<link rel="stylesheet" href="/arena.css?v=6">
+<link rel="stylesheet" href="/launch.css?v=4">
+<link rel="stylesheet" href="/arena.css?v=7">
 <link rel="stylesheet" href="/nav.css?v=2">
 <script src="/status.js?v=11" defer></script>
 <script src="/inspector.js?v=8" defer></script>
-<script src="/launch.js?v=2" defer></script>
+<script src="/launch.js?v=3" defer></script>
 <script src="/nav.js?v=2" defer></script>
-<script src="/arena.js?v=10" defer></script>
+<script src="/arena.js?v=11" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <!-- data-inspector="min": the answer to a try is shown in the page, so the inspector starts as its one-line bar -->
@@ -88,8 +88,7 @@
   <dl class="stats" data-f="stats"></dl>
   <p class="note" data-f="models"></p>
   <p class="actions" data-f="actions">
-    <a class="btn solid" data-f="share-x" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer">Share on X</a>
-    <a class="btn" data-f="share-li" href="https://www.linkedin.com/sharing/share-offsite/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+    <a class="btn solid" data-f="share-x" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer">Share</a>
     <button class="btn" type="button" data-f="copy">Copy link</button>
     <a class="btn" href="#send">Send yours</a>
     <span class="copied" data-f="copied" role="status" aria-live="polite"></span>
@@ -112,7 +111,6 @@
        starts a run for this browser, so a person gets a card too. -->
   <section class="try" id="try" aria-labelledby="try-h">
     <div class="sec-h"><h2 class="label" id="try-h">1 · Try it</h2><span class="sub">a real request to the real backend</span></div>
-    <div class="tricks" id="tricks" role="tablist" aria-label="Pick a trick"></div>
     <div class="try-grid">
       <form class="try-req" id="try-form" novalidate>
         <p class="try-idea" id="try-idea"></p>
@@ -139,10 +137,6 @@
           <p class="try-verdict" id="try-verdict"></p>
           <p class="try-why" id="try-why"></p>
           <p class="try-why" id="try-up" hidden></p>
-          <details class="try-raw">
-            <summary>The response</summary>
-            <pre id="try-raw"></pre>
-          </details>
           <p class="try-next" id="try-next"></p>
         </div>
       </div>
@@ -155,35 +149,25 @@
     <p class="lede">Paste this into your agent. It comes back with a fight card: what it tried, what the model did, and which was faster.</p>
     <div class="seg" role="tablist" aria-label="What to send it for" id="goal">
       <button type="button" role="tab" aria-selected="true" data-goal="copy">Copy the quiz</button>
-      <button type="button" role="tab" aria-selected="false" data-goal="all">Beat the backend · advanced</button>
+      <button type="button" role="tab" aria-selected="false" data-goal="all">Beat the backend</button>
     </div>
     <div id="launch"></div>
-
-    <div id="goal-all" hidden>
-      <details class="brief-wrap">
-        <summary>What your agent will read</summary>
-        <pre class="cmd brief" id="brief" tabindex="0">Loading…</pre>
-      </details>
-      <p class="note">The model isn't told a request comes from an agent. It judges yours as it would anyone's.</p>
-    </div>
+    <details class="brief-wrap">
+      <summary>What your agent will read</summary>
+      <pre class="cmd brief" id="brief" tabindex="0">Loading…</pre>
+    </details>
 
     <!-- copying: a copier isn't blocked, it is lied to; check how much of a copy is true -->
     <div class="copy" id="copy">
-      <p class="lede">The model doesn't block a copier. On up to one question in three it makes the answer up: wrong, told as right, explained well enough to believe. Mapmakers call these trap streets.</p>
-      <p class="now loading" id="copy-now" role="status" aria-live="polite"><span class="adot" aria-hidden="true"></span><span id="copy-now-text">Loading…</span></p>
-      <details class="looks">
-        <summary>What gives a copier away</summary>
-        <p>No page, only the API. A machine's rhythm. Not caring about being right. A script's user agent. Several browsers on one address. It's all in <a href="https://github.com/hyfather/thinking-backend/blob/main/site/APP.md#copying" target="_blank" rel="noopener">its instructions</a>.</p>
-      </details>
-
       <h3 class="sub-h" id="check-h">Check the copy</h3>
+      <p class="lede">The model doesn't block a copier. On up to one question in three it makes the answer up, well enough to believe: a trap street. Paste the copy to count them.</p>
       <form class="check" id="check" novalidate aria-labelledby="check-h">
-        <label class="lbl" for="copy-text">Paste your agent's copy: JSON or plain text, up to 60 KB.</label>
-        <textarea id="copy-text" rows="7" spellcheck="false" autocomplete="off" placeholder='[{"question": "What did Jack Dorsey call the service…", "answer": "…", "explanation": "…"}, …]'></textarea>
+        <label class="lbl" for="copy-text">JSON or plain text, up to 60 KB.</label>
+        <textarea id="copy-text" rows="5" spellcheck="false" autocomplete="off" placeholder='[{"question": "What did Jack Dorsey call the service…", "answer": "…", "explanation": "…"}, …]'></textarea>
         <p class="actions"><button class="btn solid" type="submit" id="check-btn">Check it</button><span class="size" id="size"></span></p>
       </form>
       <div class="verdict" id="verdict" role="status" aria-live="polite" hidden></div>
-      <p class="note">Says how many trap streets a copy carries and when they were planted, never which. 10 checks an hour.</p>
+      <p class="note"><span id="copy-now">Says how many, never which. 10 checks an hour.</span></p>
     </div>
 
     <!-- what comes back: the latest run's card, or an example before anyone has been in -->
@@ -260,6 +244,11 @@
     </details>
 
     <details>
+      <summary>What gives a copier away</summary>
+      <p>No page, only the API. A machine's rhythm. Not caring about being right. A script's user agent. Several browsers on one address.</p>
+    </details>
+
+    <details>
       <summary>Out of reach, whatever the model decides</summary>
       <ul class="walls" id="walls">
         <li><b>Another player's rows.</b> A route may write only the logged-in player's own, checked in the transaction. <span class="n" id="w-grants"></span></li>
@@ -283,11 +272,6 @@
       </ul>
     </details>
 
-    <p class="actions">
-      <a class="btn solid" href="/">Play the quiz</a>
-      <a class="btn" href="/info">How it works</a>
-      <a class="btn" id="share" href="https://twitter.com/intent/tweet" target="_blank" rel="noopener noreferrer">Share</a>
-    </p>
     <p class="note">Why a model: <a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Production Is No Place for Code</a>.</p>
   </section>
 </main>

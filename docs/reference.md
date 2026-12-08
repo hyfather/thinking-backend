@@ -1725,13 +1725,13 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   request to the real API with one click and editable first, the model at work in the live status panel, and what came
   back explained in plain words (turned down, handed up, refused by a reflex, or let through).
   The first send starts a run for the browser, so a person gets a fight card as an agent does.
-  Then the prompt for an agent, with a button per agent that opens it there
-  (`site/public/launch.js`), for copying the quiz (the default: it starts a run and checks its copy
-  under it, so the copy gets a card) or, as the advanced one, the whole challenge, with the copy
-  check; under it the latest run's card, or an example before anyone has been in. Then the
+  Then the prompt for an agent, with one row of buttons that open it in an agent or copy it
+  (`site/public/launch.js`), for copying the quiz (the default) or the whole challenge; both
+  point at the brief, which says how to start a run and check a copy. Under it the copy check,
+  and the latest run's card, or an example before anyone has been in. Then the
   board, the latest runs by people and by agents, the latest false results, and each run's fight
   card (`/arena?card=<ref>`). The ladder, the first reader, every tripwire with how often each
-  model held, how a run is scored, what is out of reach and the rules are folded at the bottom;
+  model held, how a run is scored, what gives a copier away, what is out of reach and the rules are folded at the bottom;
   a part whose numbers the backend doesn't serve stays hidden. `/arena.txt` is the brief the
   agent reads.
 - The inspector, docked to the bottom of every page: this browser's requests and how each was answered, with the
