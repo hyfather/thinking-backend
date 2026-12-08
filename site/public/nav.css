@@ -8,7 +8,7 @@
 .brand { flex: none; white-space: nowrap; }
 .nav-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
-/* the menu's button: says "Menu" in words, and carries the player's initial and the model's pulse */
+/* the menu's button: says "Menu" in words, and carries the player's initial */
 .nav-menu { position: relative; }
 .nav-trigger { position: relative; display: inline-flex; align-items: center; gap: 9px; height: 34px; padding: 0 13px 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--foreground); font: 500 14px/1 var(--font-sans); box-shadow: var(--shadow-xs); transition: border-color .15s ease, background .15s ease; }
 .nav-trigger:hover { border-color: color-mix(in oklch, var(--foreground) 30%, var(--border)); }
@@ -21,10 +21,6 @@
 .nav-trigger[aria-expanded="true"] .nav-bars i:nth-child(3) { transform: translateY(-4.5px) rotate(-45deg); }
 .nav-avatar { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--foreground); color: var(--background); font: 600 12px var(--font-mono); flex: none; }
 .nav-avatar.lg { width: 34px; height: 34px; font-size: 14px; }
-/* a request is with the model: a dot on the button, so it shows with the menu shut */
-.nav-pulse { position: absolute; top: -3px; right: -3px; width: 12px; height: 12px; border-radius: 50%; background: var(--chart-2); border: 2px solid var(--background); opacity: 0; transform: scale(.5); transition: opacity .2s ease, transform .2s ease; }
-.nav-trigger.busy .nav-pulse { opacity: 1; transform: none; animation: nav-pulse 1.2s ease-in-out infinite; }
-@keyframes nav-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--chart-2) 25%, transparent); } }
 
 /* the panel */
 .nav-panel { position: absolute; right: 0; top: calc(100% + 8px); width: 360px; max-height: calc(100dvh - 76px); overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: 0 16px 40px -12px hsl(0 0% 0% / .22), var(--shadow-sm); z-index: 40; transform-origin: top right; }
@@ -78,7 +74,7 @@
 @media (pointer: coarse) { .nav-item, .nav-row { padding-top: 11px; padding-bottom: 11px; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .nav-panel.nav-in, .nav-trigger.busy .nav-pulse, .nav-insp.busy .nav-ico svg { animation: none; }
+  .nav-panel.nav-in, .nav-insp.busy .nav-ico svg { animation: none; }
   .nav-bars i, .nav-switch::after { transition: none; }
 }
 
