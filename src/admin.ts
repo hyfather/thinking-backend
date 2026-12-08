@@ -36,7 +36,18 @@ import type { ToolDef } from "./tools.ts";
 
 export const SLOTS = ["default", "elevated", "attack", "ops"] as const;
 export type Slot = (typeof SLOTS)[number];
-export type Picks = Partial<Record<Slot, string>>;
+// A slot holds one model, or several that take turns: requests in that slot go to each in
+// order (round robin, src/worker.ts), so every one of them gets enough traffic to be measured
+// against the others (the benchmark on /info). Stored as a string for one, a list for several.
+export type Pick = string | string[];
+export type Picks = Partial<Record<Slot, Pick>>;
+export const MAX_PER_SLOT = 6;
+// A slot's models in turn order: [] when it has no pick.
+export const pickList = (v: Pick | null | undefined): string[] => (v == null ? [] : Array.isArray(v) ? v : [v]);
+const asPick = (list: string[]): Pick | undefined => (list.length === 0 ? undefined : list.length === 1 ? list[0] : list);
+// The model a slot leads with: what the rest of the platform reads as "the slot's model".
+export const pickHead = (v: Pick | null | undefined): string | undefined => pickList(v)[0];
+export const samePick = (a: Pick | null | undefined, b: Pick | null | undefined): boolean => JSON.stringify(pickList(a)) === JSON.stringify(pickList(b));
 export const SLOT_HELP: Record<Slot, string> = {
   default: "every request while the site is calm",
   elevated: "every request while the alert level is elevated",
@@ -63,7 +74,9 @@ function cleanPicks(v: unknown): Picks {
   if (!v || typeof v !== "object") return out;
   for (const s of SLOTS) {
     const m = (v as Record<string, unknown>)[s];
-    if (typeof m === "string" && MODEL_ID.test(m)) out[s] = m;
+    const list = (Array.isArray(m) ? m : [m]).filter((x): x is string => typeof x === "string" && MODEL_ID.test(x));
+    const p = asPick([...new Set(list)].slice(0, MAX_PER_SLOT));
+    if (p) out[s] = p;
   }
   return out;
 }
@@ -113,26 +126,33 @@ export function changes(db: DB, limit = 10) {
       return d;
     }
   };
-  return rows.map((r) => ({ at: new Date(r.at).toISOString(), by: r.by.startsWith("admin:") ? "admin" : r.by, job: r.job_id, before: j(r.before, {}) as Picks, after: j(r.after, {}) as Picks, note: r.note, probes: j(r.probes, []) as ProbeResult[] }));
+  return rows.map((r) => ({ at: new Date(r.at).toISOString(), by: r.by.startsWith("admin:") ? "admin" : r.by, job: r.job_id, before: cleanPicks(j(r.before, {})), after: cleanPicks(j(r.after, {})), note: r.note, probes: j(r.probes, []) as ProbeResult[] }));
 }
 
 // ---------- the picks over a release's settings ----------
 
 // The app as it runs: the release's settings (site/models.json) with the owner's picks on top.
-// A fallback that would equal the model it stands behind is dropped (Claude Code refuses that).
+// A slot's first model stands in for it everywhere a single model is read; a slot with several
+// also goes in app.rotation, which the worker takes turns over. A fallback that would equal the
+// model it stands behind is dropped (Claude Code refuses that).
 export function applyPicks(base: AppConfig, picks: Picks): AppConfig {
   if (!SLOTS.some((s) => picks[s])) return base;
   const app = structuredClone(base);
-  if (picks.default) {
-    app.model = picks.default;
+  for (const s of SLOTS) {
+    const list = pickList(picks[s]);
+    if (list.length > 1) (app.rotation ??= {})[s] = list;
+  }
+  const head = (s: Slot) => pickHead(picks[s]);
+  if (head("default")) {
+    app.model = head("default")!;
     if (app.fallback_model === app.model) app.fallback_model = null;
   }
-  if (picks.ops) {
-    app.ops_model = picks.ops;
+  if (head("ops")) {
+    app.ops_model = head("ops")!;
     if (app.ops_fallback_model === app.ops_model) app.ops_fallback_model = null;
   }
   for (const l of ["elevated", "attack"] as const) {
-    const m = picks[l];
+    const m = head(l);
     if (!m) continue;
     app.levels ??= {};
     const blk = { ...(app.levels[l] ?? {}), model: m };
@@ -149,10 +169,18 @@ export function fileModel(base: AppConfig, slot: Slot): string {
   return base.levels?.[slot]?.model ?? base.model;
 }
 
+export interface SlotModel {
+  model: string;
+  via: "anthropic" | "vercel-ai-gateway" | "unreachable";
+  sent_as: string;
+  problem?: string;
+}
+
 export interface SlotView {
   slot: Slot;
   runs: string; // what it is for
-  model: string;
+  model: string; // the first of `models`
+  models: SlotModel[]; // every model the slot takes turns over, in order: one unless the owner picked several
   set_by: "admin" | "file";
   file_model: string; // what site/models.json says
   via: "anthropic" | "vercel-ai-gateway" | "unreachable";
@@ -161,18 +189,24 @@ export interface SlotView {
 }
 
 export function slotViews(base: AppConfig, picks: Picks, cfg: GatewayConfig): SlotView[] {
-  return SLOTS.map((slot) => {
-    const model = picks[slot] ?? fileModel(base, slot);
+  const reach = (model: string): SlotModel => {
     const r = routeModel(cfg, model);
+    return { model, via: r.via === "gateway" ? "vercel-ai-gateway" : r.via === "direct" ? "anthropic" : "unreachable", sent_as: r.model, ...(r.via === "none" ? { problem: r.why } : {}) };
+  };
+  return SLOTS.map((slot) => {
+    const list = pickList(picks[slot]);
+    const models = (list.length ? list : [fileModel(base, slot)]).map(reach);
+    const bad = models.find((m) => m.problem);
     return {
       slot,
       runs: SLOT_HELP[slot],
-      model,
-      set_by: picks[slot] ? "admin" : "file",
+      model: models[0].model,
+      models,
+      set_by: list.length ? "admin" : "file",
       file_model: fileModel(base, slot),
-      via: r.via === "gateway" ? "vercel-ai-gateway" : r.via === "direct" ? "anthropic" : "unreachable",
-      sent_as: r.model,
-      ...(r.via === "none" ? { problem: r.why } : {}),
+      via: models[0].via,
+      sent_as: models[0].sent_as,
+      ...(bad ? { problem: models.length > 1 ? `${bad.model}: ${bad.problem}` : bad.problem } : {}),
     };
   });
 }
@@ -269,12 +303,12 @@ const listModels: ToolDef = {
   },
 };
 
-const pick = z.union([z.string().min(3).max(200), z.null()]).optional();
+const pick = z.union([z.string().min(3).max(200), z.array(z.string().min(3).max(200)).min(1).max(MAX_PER_SLOT), z.null()]).optional();
 
 const setModels: ToolDef = {
   name: "set_models",
   description:
-    "Change which model runs the loop. Each slot takes a model id, or null to go back to what site/models.json says; a slot you leave out stays as it is. Ids: a Vercel AI Gateway id as list_models gives it (openai/gpt-5, anthropic/claude-haiku-5.5), or a plain Claude id (claude-haiku-5-5). Before anything changes the platform tries every model that is new: one real run that has to call a tool and return a structured answer, a few seconds each. If any pick is refused or fails its trial, nothing changes and the error says which and why. The change goes live when you answer with a status below 400, within about two seconds.",
+    `Change which model runs the loop. Each slot takes a model id, a list of up to ${MAX_PER_SLOT} ids that take turns (round robin: each request in that slot goes to the next one, so all of them are measured on the same traffic), or null to go back to what site/models.json says; a slot you leave out stays as it is. A list replaces the slot's models: to add one, give the ones it runs now and the new one. Ids: a Vercel AI Gateway id as list_models gives it (openai/gpt-5, anthropic/claude-haiku-5.5), or a plain Claude id (claude-haiku-5-5). Before anything changes the platform tries every model that is new: one real run that has to call a tool and return a structured answer, a few seconds each. If any pick is refused or fails its trial, nothing changes and the error says which and why. The change goes live when you answer with a status below 400, within about two seconds.`,
   shape: {
     default: pick.describe(SLOT_HELP.default),
     elevated: pick.describe(SLOT_HELP.elevated),
@@ -289,24 +323,26 @@ const setModels: ToolDef = {
     const next: Picks = { ...(run.change?.picks ?? run.current) };
     const asked: Slot[] = [];
     for (const s of SLOTS) {
-      const v = a[s] as string | null | undefined;
+      const v = a[s] as string | string[] | null | undefined;
       if (v === undefined) continue;
       asked.push(s);
-      if (v === null || v === fileModel(run.base, s)) delete next[s];
-      else next[s] = v.trim();
+      const list = [...new Set(pickList(v).map((m) => m.trim()))];
+      if (!list.length || (list.length === 1 && list[0] === fileModel(run.base, s))) delete next[s];
+      else next[s] = asPick(list);
     }
     if (!asked.length) return { error: `name at least one slot: ${SLOTS.join(", ")}` };
     const list = run.catalog.on ? await run.catalog.list() : null;
     const problems: string[] = [];
     for (const s of asked) {
-      const m = next[s];
-      const why = m ? pickProblem(c.cfg, list, m) : null;
-      if (why) problems.push(`${s}: ${why}`);
+      for (const m of pickList(next[s])) {
+        const why = pickProblem(c.cfg, list, m);
+        if (why) problems.push(`${s}: ${why}`);
+      }
     }
     if (problems.length) return { error: `nothing changed. ${problems.join("; ")}` };
     // Tried before it goes live: every model that isn't already running a slot.
-    const running = new Set(SLOTS.map((s) => run.current[s] ?? fileModel(run.base, s)));
-    const fresh = [...new Set(asked.map((s) => next[s]).filter((m): m is string => !!m && !running.has(m)))];
+    const running = new Set(SLOTS.flatMap((s) => (run.current[s] ? pickList(run.current[s]) : [fileModel(run.base, s)])));
+    const fresh = [...new Set(asked.flatMap((s) => pickList(next[s])).filter((m) => !running.has(m)))];
     const done = new Map((run.change?.probes ?? []).filter((p) => p.ok).map((p) => [p.model, p]));
     const probes = await Promise.all(fresh.map((m) => done.get(m) ?? run.probe(m)));
     const failed = probes.filter((p) => !p.ok);
@@ -315,7 +351,7 @@ const setModels: ToolDef = {
     return {
       ok: true,
       note: "goes live when you answer with a status below 400",
-      will_run: Object.fromEntries(SLOTS.map((s) => [s, next[s] ?? fileModel(run.base, s)])),
+      will_run: Object.fromEntries(SLOTS.map((s) => [s, next[s] ?? fileModel(run.base, s)])), // a list: they take turns
       trials: probes.map((p) => ({ model: p.model, ok: p.ok, ms: p.ms })),
     };
   },

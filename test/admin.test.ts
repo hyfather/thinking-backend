@@ -97,6 +97,24 @@ describe("picks over a release's settings", () => {
     assert.equal(applyPicks(b, { default: "claude-sonnet-5-5" }).fallback_model, null);
   });
 
+  it("puts a slot with several models in the rotation, its first standing in for it everywhere else", () => {
+    const app = applyPicks(base, { default: ["openai/gpt-5", "claude-haiku-5-5"], attack: ["claude-opus-5-5"], ops: "claude-sonnet-5-5" });
+    assert.equal(app.model, "openai/gpt-5");
+    assert.deepEqual(app.rotation, { default: ["openai/gpt-5", "claude-haiku-5-5"] }, "a list of one is just that model");
+    assert.equal(levelSettings(app, null, "attack").model, "claude-opus-5-5");
+    assert.equal(base.rotation, undefined, "the release's own settings are untouched");
+    assert.deepEqual(validateApp(app), []);
+  });
+
+  it("lists every model a slot takes turns over, and a problem with any of them", () => {
+    const v = slotViews(base, { default: ["claude-haiku-5-5", "openai/gpt-5"] }, gw({ direct: true }));
+    const d = v.find((s) => s.slot === "default")!;
+    assert.deepEqual(d.models.map((m) => [m.model, m.via]), [["claude-haiku-5-5", "anthropic"], ["openai/gpt-5", "unreachable"]]);
+    assert.equal(d.model, "claude-haiku-5-5");
+    assert.match(d.problem ?? "", /^openai\/gpt-5: .*AI_GATEWAY_API_KEY/);
+    assert.deepEqual(v.find((s) => s.slot === "ops")!.models.map((m) => m.model), [base.ops_model]);
+  });
+
   it("says how each slot is reached", () => {
     const v = slotViews(base, { default: "openai/gpt-5" }, gw({ direct: true }));
     const d = v.find((s) => s.slot === "default")!;
@@ -142,6 +160,14 @@ describe("what is stored", () => {
     const log = changes(db);
     assert.deepEqual(log.map((c) => [c.by, c.before, c.after]), [["operator", { default: "openai/gpt-5" }, {}], ["admin", {}, { default: "openai/gpt-5" }]]);
     assert.equal(log[1].probes[0].model, "openai/gpt-5");
+  });
+
+  it("keeps a slot's models in order, once each, a few at most, and one on its own as a plain id", () => {
+    const many = ["a/m1", "a/m2", "a/m1", "a/m3", "a/m4", "a/m5", "a/m6", "a/m7"];
+    const st = writePicks(db, { default: many, elevated: ["claude-sonnet-5-5"], attack: [] as string[] } as never, { by: "operator" });
+    assert.deepEqual(st.picks, { default: ["a/m1", "a/m2", "a/m3", "a/m4", "a/m5", "a/m6"], elevated: "claude-sonnet-5-5" });
+    assert.deepEqual(changes(db, 1)[0].after, st.picks);
+    writePicks(db, {}, { by: "operator" });
   });
 });
 

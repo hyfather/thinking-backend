@@ -10,7 +10,7 @@ import {
   tool,
   type WarmQuery,
 } from "@anthropic-ai/claude-agent-sdk";
-import { type Catalog, gatewayEnv, isClaude, priceUsage, routeModel, sharedCatalog } from "../aigateway.ts";
+import { type Catalog, gatewayEnv, isClaude, modelProvider, priceUsage, routeModel, sharedCatalog } from "../aigateway.ts";
 import type { Config } from "../config.ts";
 import { log } from "../log.ts";
 import { runTool, type ToolContext } from "../tools.ts";
@@ -268,6 +268,7 @@ export class ClaudeEngine implements Engine {
     if (!result) throw new EngineError(signal.aborted ? "timed out" : "no result from claude code", !signal.aborted);
     const stats = {
       model: profile.model,
+      provider: modelProvider(this.cfg, profile.model),
       warm,
       turns: result.num_turns,
       cost_usd: result.total_cost_usd,

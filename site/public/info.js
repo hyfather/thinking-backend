@@ -13,7 +13,9 @@
 // /_ia/info/tripwires (the app's own checks on what the agent wrote: how often each ran and
 // tripped, by model, and the latest trips under the public name the check gives) and
 // /_ia/info/duress (requests the first model suspected were a trick and handed up to a stronger
-// one, and what that one made of them: counts, kinds and models).
+// one, and what that one made of them: counts, kinds and models) and
+// /_ia/info/bench (the benchmark at the top: response time by model, by the provider that served
+// it to the loop and by where the loop ran).
 // Public answers carry no request contents; the site's owner also gets full traces.
 (() => {
   const C = window.IACharts;
@@ -79,7 +81,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { bench: null, benchRoute: null, duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   // A section's fine print: one short line per rule, folded away under "The rules".
   const rules = (id, items) => {
@@ -783,6 +785,99 @@
     if (location.hash === "#" + id) requestAnimationFrame(() => $(id).scrollIntoView({ block: "start" }));
   }
 
+  // ---------------------------------------------------------------- the benchmark
+  // Average response time (created -> answered, queue included) for each model and the
+  // provider that served it to the loop, fastest first, for all requests or one kind. Rows with
+  // too few runs to rank sit under the ranked ones, greyed. Only answered requests are timed.
+  const PROVIDER = { anthropic: "Anthropic API", bedrock: "Amazon Bedrock", vertex: "Google Vertex AI", vercel: "Vercel AI Gateway", mock: "Mock engine" };
+  const HOST = { modal: "Modal", ec2: "AWS EC2", gce: "Google Compute Engine", azure: "Azure", vercel: "Vercel", fly: "Fly.io", railway: "Railway", "cloud-run": "Cloud Run", "self-hosted": "Self-hosted" };
+  const CREATOR = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", xai: "xAI", meta: "Meta", mistral: "Mistral", deepseek: "DeepSeek", alibaba: "Alibaba", moonshotai: "Moonshot AI", zai: "Z.ai", amazon: "Amazon", cohere: "Cohere" };
+  const MIN_RUNS = 5; // fewer than this and an average says more about luck than the model
+  const benchModel = (m) => {
+    if (m === "mock") return ["mock", "no model"];
+    const [creator, name] = m.includes("/") ? m.split("/", 2) : ["anthropic", m];
+    return [modelName(name).replace(/^claude-/, ""), CREATOR[creator] ?? creator];
+  };
+  const hostName = (h) => HOST[h] ?? h;
+  function renderBench() {
+    const b = state.bench;
+    if (!b) return;
+    $("bench").hidden = false;
+    const days = Math.max(1, Math.round(((b.oldest ? Math.min(b.range_s * 1000, Date.now() - b.oldest) : b.range_s * 1000)) / 86_400_000));
+    if (state.benchRoute && !b.routes.some((r) => r.route === state.benchRoute)) state.benchRoute = null;
+    // the kinds of request: all of them, then the busiest
+    const tabs = $("bench-routes");
+    tabs.textContent = "";
+    for (const [route, name] of [[null, "All requests"], ...b.routes.map((r) => [r.route, label(r.route)])]) {
+      const t = el("button", null, name);
+      t.type = "button";
+      t.setAttribute("role", "radio");
+      t.setAttribute("aria-checked", String(route === state.benchRoute));
+      t.addEventListener("click", () => ((state.benchRoute = route), renderBench()));
+      tabs.append(t);
+    }
+    tabs.hidden = b.routes.length < 2;
+
+    const rows = b.groups.filter((g) => g.route === state.benchRoute && (g.n || g.failed));
+    const ranked = rows.filter((g) => g.n >= MIN_RUNS).sort((x, y) => x.avg - y.avg);
+    const few = rows.filter((g) => g.n < MIN_RUNS).sort((x, y) => y.n - x.n || (x.avg ?? 1e12) - (y.avg ?? 1e12));
+    const hosts = new Set(rows.map((g) => g.host));
+    const manyHosts = hosts.size > 1;
+    const runs = rows.reduce((a, g) => a + g.n, 0);
+    $("bench-sub").textContent = `last ${days} day${days === 1 ? "" : "s"} · ${compact(runs)} answered` + (manyHosts ? "" : ` · loop on ${hostName([...hosts][0] ?? b.host).replace(/^Self-hosted$/, "a self-hosted machine")}`);
+
+    const table = $("bench-table");
+    table.textContent = "";
+    $("bench-empty").hidden = rows.length > 0;
+    if (!rows.length) return ($("bench-note").textContent = "");
+    const head = el("tr");
+    const cols = [["#", ""], ["Model", ""], ["Provider", ""], ...(manyHosts ? [["Loop on", "host"]] : []), ["Runs", "num opt"], ["Avg", "num"], ["p50", "num opt"], ["p90", "num opt"], ["vs fastest", "num"], ["Avg, and p50 to p90", "bar"]];
+    for (const [h, cls] of cols) head.append(el("th", cls, h));
+    const thead = el("thead");
+    thead.append(head);
+    const tbody = el("tbody");
+    const max = Math.max(...rows.map((g) => g.p90 ?? 0), 1);
+    const best = ranked[0]?.avg ?? null;
+    const row = (g, i) => {
+      const tr = el("tr", g.n < MIN_RUNS ? "few" : i === 0 ? "best" : "");
+      const [name, creator] = benchModel(g.model);
+      const model = el("td", "model", name);
+      model.append(el("span", "m", creator));
+      const prov = el("td", "prov", PROVIDER[g.provider] ?? g.provider);
+      const cells = [el("td", "rank", g.n < MIN_RUNS ? "–" : String(i + 1)), model, prov];
+      if (manyHosts) cells.push(el("td", "host", hostName(g.host)));
+      const failed = g.failed ? ` · ${compact(g.failed)} failed` : "";
+      const runsCell = el("td", "num opt", compact(g.n));
+      if (g.failed) runsCell.title = `${g.n} answered${failed}`;
+      cells.push(runsCell, el("td", "num avg", secs(g.avg)), el("td", "num opt", secs(g.p50)), el("td", "num opt", secs(g.p90)));
+      const vs = g.n < MIN_RUNS || best == null || g.avg == null ? (g.n < MIN_RUNS ? "too few runs" : "–") : i === 0 ? "fastest" : `${(g.avg / best).toFixed(1)}× slower`;
+      cells.push(el("td", "num vs", vs));
+      const bar = el("div", "bbar");
+      if (g.avg != null) {
+        const avg = el("i", "avg");
+        avg.style.width = (g.avg / max) * 100 + "%";
+        const spread = el("i", "spread");
+        spread.style.left = ((g.p50 ?? 0) / max) * 100 + "%";
+        spread.style.width = Math.max(0, ((g.p90 ?? 0) - (g.p50 ?? 0)) / max) * 100 + "%";
+        bar.append(avg, spread);
+      }
+      bar.title = `${name} on ${PROVIDER[g.provider] ?? g.provider}: avg ${secs(g.avg)}, p50 ${secs(g.p50)}, p90 ${secs(g.p90)}` + (g.run_avg != null ? `, ${secs(g.run_avg)} of it in the model's run` : "") + (g.turns_avg != null ? ` · ${g.turns_avg.toFixed(1)} turns` : "") + (g.cost_avg != null ? ` · ${usd(g.cost_avg)} a request` : "") + failed;
+      const cell = el("td", "bar");
+      cell.append(bar);
+      cells.push(cell);
+      tr.append(...cells);
+      return tr;
+    };
+    ranked.forEach((g, i) => tbody.append(row(g, i)));
+    few.forEach((g) => tbody.append(row(g, -1)));
+    table.append(thead, tbody);
+    const note = [];
+    note.push("Time from the request reaching the backend to its answer, waiting in the queue included.");
+    if (rows.length > 1) note.push("Models the owner lines up in one slot take turns, one request each, so they are measured on the same traffic.");
+    if (ranked.length > 1) note.push("Otherwise models see different traffic: a stronger one mostly reads requests during an attack, or ones handed up as tricks, and those take longer. Pick a kind of request to compare like with like.");
+    $("bench-note").textContent = note.join(" ");
+  }
+
   // ---------------------------------------------------------------- the agent's latency
   function renderAgent() {
     const a = state.agent;
@@ -1356,10 +1451,11 @@
     kv.textContent = "";
     const add = (k, v) => kv.append(el("dt", null, k), el("dd", null, v));
     const short = (m) => (m ? m.replace(/^claude-/, "") : "none");
-    add("Request model", `${short(md.model)}, ${md.effort} effort`);
+    const turns = (slot, head) => (o.models.rotation?.[slot]?.[0] === head ? o.models.rotation[slot].map(short).join(" ⇄ ") : short(head));
+    add("Request model", `${turns("default", md.model)}, ${md.effort} effort`);
     add("Advisor", short(md.advisor_model));
     add("Fallback", short(md.fallback_model));
-    add("Ops model", `${short(o.models.ops.model)}, ${o.models.ops.effort} effort`);
+    add("Ops model", `${turns("ops", o.models.ops.model)}, ${o.models.ops.effort} effort`);
     add("Agent pool", `${o.concurrency} slots${o.worker_alive ? "" : " · worker down"}`);
     add("Served by", o.edge.provider === "vercel" ? "Vercel, in front of one container" : o.edge.provider === "nginx" ? "nginx, on one machine" : "the gateway itself");
     add("Edge cache", !o.edge.enabled ? "off" : o.edge.synced ? `synced, ${o.edge.routes} paths` : "short TTL");
@@ -1496,6 +1592,12 @@
       renderReleases();
     } catch {}
   }
+  async function loadBench() {
+    try {
+      state.bench = await getJSON("/_ia/info/bench");
+      renderBench();
+    } catch {}
+  }
   async function loadOverview() {
     try {
       state.overview = await getJSON("/_ia/info/overview");
@@ -1535,7 +1637,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000), setInterval(visible(loadBench), 30_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1555,8 +1657,9 @@
   let rzW = innerWidth;
   addEventListener("resize", () => innerWidth !== rzW && ((rzW = innerWidth), clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena(), loadBench()));
 
+  loadBench();
   loadAlert();
   loadReflexes();
   loadBudget();

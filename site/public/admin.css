@@ -51,3 +51,15 @@
 .ad-changes time { font: 12px var(--mono); color: var(--text-secondary); margin-right: 10px; }
 .ad-changes .what { display: block; }
 .ad-changes .why { display: block; color: var(--text-secondary); font-size: 13px; }
+/* a slot's editor: its models in turn order, and a field to add one */
+.ad-slot .label .ad-rr { text-transform: none; letter-spacing: 0; font-family: var(--font-sans); }
+.ad-slot.dirty .label { color: var(--accent); }
+.ad-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ad-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 9px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); }
+.ad-chip code { font: 13px var(--mono); overflow-wrap: anywhere; }
+.ad-x { border: 0; background: none; padding: 0 5px; font-size: 16px; line-height: 1; color: var(--text-secondary); border-radius: var(--radius-sm); }
+.ad-x:hover { color: var(--critical); background: var(--wash); }
+.ad-add { display: flex; gap: 8px; }
+.ad-add input { flex: 1; min-width: 0; }
+.ad-add .btn { padding: 7px 12px; }
+.ad-table td span.ad-turns { color: var(--accent); }

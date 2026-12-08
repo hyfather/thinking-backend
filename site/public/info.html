@@ -9,14 +9,14 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
-<link rel="stylesheet" href="/info.css?v=29">
+<link rel="stylesheet" href="/info.css?v=30">
 <link rel="stylesheet" href="/inspector.css?v=7">
 <link rel="stylesheet" href="/nav.css?v=2">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
 <script src="/status.js?v=11" defer></script>
 <script src="/inspector.js?v=8" defer></script>
 <script src="/nav.js?v=2" defer></script>
-<script src="/info.js?v=28" defer></script>
+<script src="/info.js?v=29" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -69,6 +69,16 @@
   <section class="intro">
     <h1>How this site runs</h1>
     <p class="lede">There's no backend code here. Every API request goes to a pool of Claude agents: one reads it, runs the SQL it needs and writes the response. Call it a Model-Served API.</p>
+
+    <!-- the benchmark (renderBench in info.js, /_ia/info/bench): response time by model and by who serves it -->
+    <div class="bench" id="bench" role="group" aria-labelledby="bench-h" hidden>
+      <div class="sec-h"><h2 class="label" id="bench-h">Benchmark</h2><span class="sub" id="bench-sub"></span></div>
+      <p class="bench-lede">How long one request takes to answer, start to finish, by the model that read it and the provider that served it to the loop.</p>
+      <div class="tabs small bench-routes" role="radiogroup" aria-label="Kind of request" id="bench-routes"></div>
+      <div class="table-wrap"><table class="routes bench-t" id="bench-table" aria-label="Average response time by model and provider, fastest first"></table></div>
+      <p class="empty-note" id="bench-empty" hidden>No answered requests yet.</p>
+      <p class="note" id="bench-note"></p>
+    </div>
     <p class="lede">The same agents also run and defend the site:</p>
     <ul class="does">
       <li><a href="#alert">Alert level</a><span>Moves every request to a stronger model when an attack starts.</span></li>

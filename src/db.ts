@@ -503,6 +503,10 @@ function migrate(db: DB): void {
   // A request handed up to a stronger model (src/duress.ts): who handed it up, what they
   // suspected and which hand-up row it is, JSON. Set when it goes back in the queue for that model.
   addColumn(db, "jobs", "handup", "TEXT");
+  // Who served the model (src/aigateway.ts modelProvider) and where the loop ran (config
+  // loopHost): the benchmark on /info groups runs by them. Null on runs from before.
+  addColumn(db, "jobs", "provider", "TEXT");
+  addColumn(db, "jobs", "host", "TEXT");
   // The model an arena run's agent said it runs on (src/arena.ts agentModel), and its words.
   addColumn(db, "arena", "model", "TEXT NOT NULL DEFAULT ''");
   addColumn(db, "arena", "model_said", "TEXT NOT NULL DEFAULT ''");

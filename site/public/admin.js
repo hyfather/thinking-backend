@@ -6,6 +6,10 @@
 // (sessionStorage). Unlocked, it reads GET /_ia/admin/models (the slots as they run, the Vercel
 // AI Gateway's catalog, the last changes) and sends changes to the app's admin route as an
 // ordinary request: a model reads it, tries each new model and switches.
+//
+// A slot can run several models that take turns (round robin), so each gets enough requests to
+// compare on the benchmark at the top of /info. Each slot's editor is its list of models: add one,
+// take one out, and Apply sends the slots that changed.
 (() => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -20,6 +24,10 @@
   let key = "";
   let view = null;
   let busy = false;
+  // The slots being edited: slot -> its models in turn order. Starts as what runs, and is kept
+  // across reloads of the view until applied.
+  let draft = {};
+  const MAX_PER_SLOT = 6;
   try {
     key = cleanKey(sessionStorage.getItem(KEY));
   } catch {
@@ -123,37 +131,37 @@
         const what = el("td");
         what.append(el("b", null, SLOT_NAMES[s.slot] ?? s.slot));
         const model = el("td");
-        model.append(el("code", null, s.model));
-        const p = price(byId.get(s.sent_as));
-        if (p) model.append(el("br"), el("span", null, p));
+        const list = s.models ?? [{ model: s.model, sent_as: s.sent_as }];
+        list.forEach((m, n) => {
+          if (n) model.append(el("br"));
+          model.append(el("code", null, m.model));
+          const p = price(byId.get(m.sent_as));
+          if (p) model.append(el("br"), el("span", null, p));
+        });
+        if (list.length > 1) model.append(el("br"), el("span", "ad-turns", `${list.length} take turns, one request each`));
         const by = el("td");
         by.append(el("span", "ad-tag" + (s.set_by === "admin" ? " on" : ""), s.set_by === "admin" ? "You" : "Release"));
         if (s.set_by === "admin") by.append(el("br"), el("span", null, `was ${s.file_model}`));
         const via = el("td");
-        via.append(el("span", "ad-tag" + (s.via === "unreachable" ? " bad" : ""), VIA[s.via] ?? s.via));
-        if (s.problem) via.append(el("br"), el("span", null, s.problem));
-        else if (s.sent_as !== s.model) via.append(el("br"), el("span", null, `as ${s.sent_as}`));
+        if (list.length > 1) {
+          // one line per model, beside its name
+          list.forEach((m, n) => {
+            if (n) via.append(el("br"));
+            via.append(el("span", "ad-tag" + (m.via === "unreachable" ? " bad" : ""), VIA[m.via] ?? m.via));
+            if (price(byId.get(m.sent_as))) via.append(el("br"), el("span", null, "\u00a0"));
+          });
+          if (s.problem) via.append(el("br"), el("span", null, s.problem));
+        } else {
+          via.append(el("span", "ad-tag" + (s.via === "unreachable" ? " bad" : ""), VIA[s.via] ?? s.via));
+          if (s.problem) via.append(el("br"), el("span", null, s.problem));
+          else if (s.sent_as !== s.model) via.append(el("br"), el("span", null, `as ${s.sent_as}`));
+        }
         tr.append(what, model, by, via);
         return tr;
       }),
     );
 
-    // One input per slot, showing what it runs now: empty leaves it as it is.
-    const kept = Object.fromEntries([...document.querySelectorAll("#picks input")].map((i) => [i.name, i.value]));
-    $("picks").replaceChildren(
-      ...v.slots.map((s) => {
-        const f = el("label", "ad-field");
-        f.append(el("span", "label", SLOT_NAMES[s.slot] ?? s.slot));
-        const i = el("input");
-        i.name = s.slot;
-        i.setAttribute("list", "catalog");
-        i.spellcheck = false;
-        i.placeholder = s.model;
-        i.value = kept[s.slot] ?? "";
-        f.append(i);
-        return f;
-      }),
-    );
+    drawPicks();
     $("catalog").replaceChildren(
       ...v.catalog
         .filter((m) => m.tools)
@@ -171,12 +179,14 @@
         const li = el("li");
         const t = el("time", null, new Date(c.at).toLocaleString());
         t.dateTime = c.at;
-        const slots = [...new Set([...Object.keys(c.before), ...Object.keys(c.after)])].filter((s) => c.before[s] !== c.after[s]);
+        const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+        const shown = (m) => (m == null ? "release" : Array.isArray(m) ? m.join(" ⇄ ") : m);
+        const slots = [...new Set([...Object.keys(c.before), ...Object.keys(c.after)])].filter((s) => !same(c.before[s], c.after[s]));
         const what = el("span", "what");
         what.append(t);
         slots.forEach((s, n) => {
           if (n) what.append("; ");
-          what.append(`${SLOT_NAMES[s] ?? s}: `, el("code", null, c.after[s] ?? "release"));
+          what.append(`${SLOT_NAMES[s] ?? s}: `, el("code", null, shown(c.after[s])));
         });
         if (!slots.length) what.append("No change");
         li.append(what);
@@ -187,6 +197,68 @@
       }),
     );
     setBusy(busy);
+  }
+
+  // What a slot runs now, and whether its draft differs from that.
+  const running = (slot) => {
+    const s = view.slots.find((x) => x.slot === slot);
+    return (s.models ?? [{ model: s.model }]).map((m) => m.model);
+  };
+  const changed = (slot) => JSON.stringify(draft[slot] ?? running(slot)) !== JSON.stringify(running(slot));
+
+  // One editor per slot: its models in turn order, each with a button to take it out, and a
+  // field to add another. Several models in a slot take turns.
+  function drawPicks() {
+    $("picks").replaceChildren(
+      ...view.slots.map((s) => {
+        const list = (draft[s.slot] ??= running(s.slot).slice());
+        const f = el("div", "ad-field ad-slot" + (changed(s.slot) ? " dirty" : ""));
+        const head = el("span", "label", SLOT_NAMES[s.slot] ?? s.slot);
+        if (list.length > 1) head.append(el("span", "ad-rr", " · round robin"));
+        if (changed(s.slot)) head.append(el("span", "ad-rr", " · changed"));
+        f.append(head);
+        const chips = el("ul", "ad-chips");
+        list.forEach((m, n) => {
+          const li = el("li", "ad-chip");
+          li.append(el("code", null, m));
+          const x = el("button", "ad-x", "×");
+          x.type = "button";
+          x.title = list.length > 1 ? `Take ${m} out of the turns` : `Back to the release's model (${s.file_model})`;
+          x.setAttribute("aria-label", `Remove ${m} from ${SLOT_NAMES[s.slot]}`);
+          x.addEventListener("click", () => {
+            list.splice(n, 1);
+            if (!list.length) list.push(s.file_model);
+            drawPicks();
+          });
+          li.append(x);
+          chips.append(li);
+        });
+        f.append(chips);
+        const add = el("div", "ad-add");
+        const i = el("input");
+        i.setAttribute("list", "catalog");
+        i.setAttribute("aria-label", `Add a model to ${SLOT_NAMES[s.slot]}`);
+        i.spellcheck = false;
+        i.placeholder = list.length >= MAX_PER_SLOT ? `${MAX_PER_SLOT} at most` : "Add a model to take turns";
+        i.disabled = list.length >= MAX_PER_SLOT;
+        const b = el("button", "btn", "Add");
+        b.type = "button";
+        b.disabled = i.disabled;
+        const put = () => {
+          const id = i.value.trim();
+          if (!id || list.includes(id) || list.length >= MAX_PER_SLOT) return void (i.value = "");
+          list.push(id);
+          drawPicks();
+          $("picks").querySelector(`[data-slot="${s.slot}"] input`)?.focus();
+        };
+        b.addEventListener("click", put);
+        i.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), put()));
+        add.append(i, b);
+        f.append(add);
+        f.dataset.slot = s.slot;
+        return f;
+      }),
+    );
   }
 
   function setBusy(b) {
@@ -217,10 +289,8 @@
     $("answer").textContent = text;
     $("answer").classList.toggle("no", !ok);
     $("answer").hidden = false;
-    if (ok) {
-      for (const i of document.querySelectorAll("#picks input")) i.value = "";
-      $("instruction").value = "";
-    }
+    if (ok) $("instruction").value = "";
+    draft = {}; // after an answer, the editors show what runs, changed or not
     await load();
   }
 
@@ -235,8 +305,18 @@
   $("lock").addEventListener("click", () => lock());
   $("change").addEventListener("submit", (e) => {
     e.preventDefault();
+    // A model typed but not added yet counts as added.
+    for (const f of document.querySelectorAll("#picks .ad-slot")) {
+      const typed = f.querySelector("input").value.trim();
+      const list = draft[f.dataset.slot];
+      if (typed && list && !list.includes(typed) && list.length < MAX_PER_SLOT) list.push(typed);
+    }
     const models = {};
-    for (const i of document.querySelectorAll("#picks input")) if (i.value.trim()) models[i.name] = i.value.trim();
+    for (const s of view.slots) {
+      if (!changed(s.slot)) continue;
+      const list = draft[s.slot];
+      models[s.slot] = list.length === 1 && list[0] === s.file_model ? null : list.length === 1 ? list[0] : list;
+    }
     const instruction = $("instruction").value.trim();
     if (!Object.keys(models).length && !instruction) {
       $("answer").textContent = "Pick a model, or describe the change.";

@@ -57,7 +57,7 @@ export class MockEngine implements Engine {
     const cost_usd = typeof this.cost === "function" ? this.cost({ profile, message }) : this.cost;
     return {
       output,
-      stats: { model: "mock", warm: true, turns: 1, cost_usd, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 },
+      stats: { model: "mock", provider: "mock", warm: true, turns: 1, cost_usd, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 },
     };
   }
 
@@ -352,17 +352,19 @@ async function mockAdmin(req: NormalizedRequest, message: string, call: MockCall
     return json(422, { ok: false, message: "Send JSON.", changed: {} });
   }
   const slots = ["default", "elevated", "attack", "ops"];
-  const set: Record<string, string | null> = {};
+  const set: Record<string, string | string[] | null> = {};
   if (typeof body.instruction === "string" && /\b(reset|defaults?)\b/i.test(body.instruction)) for (const s of slots) set[s] = null;
   for (const s of slots) {
     const v = body.models?.[s];
     if (typeof v === "string" && v.trim()) set[s] = v.trim();
+    else if (Array.isArray(v) && v.length && v.every((m) => typeof m === "string" && m.trim())) set[s] = v.map((m: string) => m.trim());
     else if (v === null) set[s] = null;
   }
   if (!Object.keys(set).length) return json(200, { ok: true, message: "Nothing to change (mock: name a model for a slot, or say reset).", changed: {} });
   const r = await call("set_models", { ...set, note: "mock: what the admin page sent" });
   if (r.error) return json(422, { ok: false, message: r.error, changed: {} });
-  const changed = Object.fromEntries(slots.filter((s) => r.will_run[s] !== now[s]).map((s) => [s, { from: now[s], to: r.will_run[s] }]));
+  const was = Object.fromEntries(((parseTag(message, "admin_context")?.slots ?? []) as { slot: string; models?: { model: string }[] }[]).map((s) => [s.slot, s.models && s.models.length > 1 ? s.models.map((m) => m.model) : now[s.slot]]));
+  const changed = Object.fromEntries(slots.filter((s) => JSON.stringify(r.will_run[s]) !== JSON.stringify(was[s])).map((s) => [s, { from: was[s], to: r.will_run[s] }]));
   return json(200, { ok: true, message: Object.keys(changed).length ? `Changed ${Object.keys(changed).join(", ")} (mock).` : "Already set that way (mock).", changed });
 }
 

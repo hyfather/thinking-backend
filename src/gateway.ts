@@ -4,8 +4,8 @@ import http from "node:http";
 import path from "node:path";
 import type { AccessContext } from "./access.ts";
 import { arenaBoard, type Card, cardFor, modelLabel, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
-import { applyPicks, changes, picksVersion, readPicks, slotViews } from "./admin.ts";
-import { sharedCatalog } from "./aigateway.ts";
+import { applyPicks, changes, isAdminRoute, picksVersion, readPicks, slotViews } from "./admin.ts";
+import { modelProvider, sharedCatalog } from "./aigateway.ts";
 import { clearSessionCookie, passwordIn, readSession, redactBody, type SealedMap, sealSecret, sessionCookie, sessionSecretOf } from "./auth.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
 import { cacheGet, cacheInvalidateAll, cacheKey, cachePut } from "./cache.ts";
@@ -623,6 +623,77 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     };
   }
 
+  // The benchmark at the top of /info: how long a request takes to answer, by the model that
+  // answered it, who served that model (Anthropic, Bedrock, Vertex, the Vercel AI Gateway) and
+  // where the loop ran (Modal, EC2, ...). Answered requests only: a failure is counted, not
+  // timed (a timeout would say more about the limit than the model). Also per route, for the
+  // busiest ones, since a lookup and a login aren't the same work. A slot with several models
+  // (/admin) takes turns over them, so each gets its share of the same traffic to be measured on.
+  // Aggregates only: safe for anyone.
+  function benchInfo() {
+    const now = Date.now();
+    const covered = cfg.retainDays * 86_400;
+    const rows = db
+      .prepare(
+        `SELECT route, model, provider, host, state, created_at AS c, started_at AS s, finished_at AS f, turns, cost_usd FROM jobs
+         WHERE kind = 'http' AND finished_at >= ? AND started_at IS NOT NULL AND model IS NOT NULL AND state IN ('done', 'failed')
+         ORDER BY finished_at DESC LIMIT 50000`,
+      )
+      .all(now - covered * 1000) as { route: string; model: string; provider: string | null; host: string | null; state: string; c: number; s: number; f: number; turns: number | null; cost_usd: number | null }[];
+    // Runs from before each run recorded these are put under today's setup: a gateway id
+    // ("creator/model") always went through the gateway, and the host rarely moves.
+    const providerOf = (r: (typeof rows)[number]) => r.provider ?? (r.model === "mock" ? "mock" : modelProvider(cfg, r.model));
+    type G = { route: string | null; model: string; provider: string; host: string; t: number[]; run: number; failed: number; turns: number; cost: number };
+    const groups = new Map<string, G>();
+    const add = (route: string | null, r: (typeof rows)[number]) => {
+      const provider = providerOf(r), host = r.host ?? cfg.loopHost;
+      const k = JSON.stringify([route, r.model, provider, host]);
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = { route, model: r.model, provider, host, t: [], run: 0, failed: 0, turns: 0, cost: 0 }));
+      if (r.state === "failed") return void g.failed++;
+      g.t.push(r.f - r.c);
+      g.run += r.f - r.s;
+      g.turns += r.turns ?? 0;
+      g.cost += r.cost_usd ?? 0;
+    };
+    const perRoute = new Map<string, number>();
+    for (const r of rows) {
+      if (isAdminRoute(app, r.route)) continue; // the owner's model changes: always the release's ops model
+      const route = routeName(r.route);
+      perRoute.set(route, (perRoute.get(route) ?? 0) + 1);
+      add(null, r);
+      add(route, r);
+    }
+    const routes = [...perRoute].filter(([r]) => r !== "(no route)").sort((a, b) => b[1] - a[1]).slice(0, 6).map(([route, n]) => ({ route, n }));
+    const keep = new Set(routes.map((r) => r.route));
+    const q = (sorted: number[], p: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] : null);
+    return {
+      range_s: covered,
+      oldest: rows.length ? rows[rows.length - 1].f : null,
+      host: cfg.loopHost,
+      routes,
+      groups: [...groups.values()]
+        .filter((g) => g.route === null || keep.has(g.route))
+        .map((g) => {
+          const a = [...g.t].sort((x, y) => x - y), n = a.length;
+          return {
+            route: g.route,
+            model: g.model,
+            provider: g.provider,
+            host: g.host,
+            n,
+            failed: g.failed,
+            avg: n ? a.reduce((x, y) => x + y, 0) / n : null,
+            p50: q(a, 0.5),
+            p90: q(a, 0.9),
+            run_avg: n ? g.run / n : null,
+            turns_avg: n ? g.turns / n : null,
+            cost_avg: n ? g.cost / n : null,
+          };
+        }),
+    };
+  }
+
   function infoOverview() {
     const hb = db.prepare("SELECT at, data FROM heartbeats WHERE name = 'worker'").get() as { at: number; data: string } | undefined;
     const w = hb ? (JSON.parse(hb.data) as { started?: number; engine?: string; knobs?: { concurrency?: number }; completed?: number; failed?: number }) : null;
@@ -942,6 +1013,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       else send(res, errorResponse(404, "No such run"), head);
     }
     else if (p === "/_ia/info/overview") json(infoOverview(), 5);
+    else if (p === "/_ia/info/bench") json(benchInfo(), 15);
     else if (p === "/_ia/info/alert") json(alertInfo(), 2);
     else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
     else if (p === "/_ia/info/budget") json(budgetInfo(), 3);

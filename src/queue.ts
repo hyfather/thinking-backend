@@ -77,11 +77,19 @@ export function claim(db: DB, worker: string, leaseMs: number, release: string |
   return row ?? null;
 }
 
+// Where this process runs the loop (config loopHost), recorded on every run it finishes for the
+// benchmark on /info. The worker sets it at start.
+let loopHost: string | null = null;
+export function setLoopHost(host: string | null): void {
+  loopHost = host;
+}
+
 // A finished job lets go of its sealed values (a password, an address): nothing reads them again.
 export function complete(db: DB, id: string, response: HttpResponse, stats: RunStats | null): void {
   db.prepare(
     `UPDATE jobs SET state = 'done', response = ?, status = ?, finished_at = ?, lease_until = NULL, sealed = NULL,
-       model = ?, warm = ?, turns = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, model_usage = ?, decoy = ?
+       model = ?, warm = ?, turns = ?, cost_usd = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, model_usage = ?, decoy = ?,
+       provider = ?, host = ?
      WHERE id = ?`,
   ).run(
     JSON.stringify(response),
@@ -96,6 +104,8 @@ export function complete(db: DB, id: string, response: HttpResponse, stats: RunS
     stats?.cache_read_tokens ?? null,
     stats?.model_usage ? JSON.stringify(stats.model_usage) : null,
     response.decoy ? 1 : null,
+    stats?.provider ?? null,
+    stats ? loopHost : null,
     id,
   );
 }
@@ -103,7 +113,7 @@ export function complete(db: DB, id: string, response: HttpResponse, stats: RunS
 export function fail(db: DB, id: string, error: string, response: HttpResponse, stats: RunStats | null = null): void {
   db.prepare(
     `UPDATE jobs SET state = 'failed', error = ?, response = ?, status = ?, finished_at = ?, lease_until = NULL, sealed = NULL,
-       model = ?, turns = ?, cost_usd = ?, model_usage = ? WHERE id = ?`,
+       model = ?, turns = ?, cost_usd = ?, model_usage = ?, provider = ?, host = ? WHERE id = ?`,
   ).run(
     error,
     JSON.stringify(response),
@@ -113,6 +123,8 @@ export function fail(db: DB, id: string, error: string, response: HttpResponse, 
     stats?.turns ?? null,
     stats?.cost_usd ?? null,
     stats?.model_usage ? JSON.stringify(stats.model_usage) : null,
+    stats?.provider ?? null,
+    stats ? loopHost : null,
     id,
   );
 }
