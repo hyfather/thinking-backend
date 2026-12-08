@@ -54,7 +54,7 @@
     $("hero-v").textContent = apiN ? pct(noModel / apiN) : "–";
     $("hero-sub").textContent = apiN
       ? `${compact(noModel)} of ${compact(apiN)} API requests in this range never reached the model.`
-      : "Share of API requests answered without a new run: an answer a model already gave (the edge and gateway caches), a reflex it taught, or the gateway's own refusals.";
+      : "API requests answered by a cache, a reflex or the gateway's own refusals.";
 
     const spanS = pts.reduce((a, p) => a + (p.span || step), 0) || 1;
     const allN = Object.values(tot).reduce((a, b) => a + b, 0) - (tot.poll || 0);

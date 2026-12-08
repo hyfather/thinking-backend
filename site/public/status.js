@@ -876,13 +876,13 @@
         const who = api.who(r.ran);
         const line =
           r.via === "reflex"
-            ? "The gateway turned it away by itself, in under a millisecond: a reflex the model taught it after turning down the same thing before. No model ran."
+            ? "Refused by a reflex in under a millisecond. No model ran."
             : r.via === "blocked"
-              ? "The gateway turned it away before any model saw it: this browser is blocked for a while."
+              ? "This browser is blocked for a while. No model ran."
               : r.via === "budget"
-                ? "The gateway turned it away: the site has spent its share of model time for now."
+                ? "Out of model budget for now. No model ran."
                 : r.via === "cache"
-                  ? "A model wrote this answer earlier and nothing it read has changed since, so the gateway sent it again."
+                  ? "From cache: a model wrote this answer earlier."
                   : r.via === "handler"
                     ? "Answered by code a model wrote and a person approved."
                   : who || modelRan
@@ -899,7 +899,7 @@
         if (window.IA?.inspector && r.ran) {
           const b = el("button", "rs-link", "full trace");
           b.type = "button";
-          b.title = "Every tool call with its arguments and results, in the inspector";
+          b.title = "Open this run in the inspector";
           const job = r.job;
           b.addEventListener("click", () => window.IA.inspector.open(job));
           foot.append(b);

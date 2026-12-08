@@ -25,12 +25,10 @@
 .btn.small { padding: 6px 10px; font-size: 12.5px; background: var(--page); border-color: var(--border); }
 .http-extra { margin-top: 8px; color: var(--text-secondary); font-size: 12px; }
 .http-extra::before { content: "+ "; }
-.try-expect { margin-top: 12px; font-size: 13.5px; color: var(--text-secondary); max-width: 60ch; }
 .try-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 14px; }
 .try-actions .btn:disabled { opacity: .6; cursor: progress; }
 .try-out .rs { margin-top: 0; }
 .try-empty { border: 1px dashed var(--border); padding: 16px; color: var(--text-secondary); font-size: 14px; }
-.try-empty b { color: var(--text-primary); }
 .try-result { margin-top: 16px; }
 .try-verdict { font: 700 26px/1.15 var(--display); letter-spacing: -.01em; margin-bottom: 6px; }
 .try-verdict::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 10px; vertical-align: 4px; background: var(--deemph); }

@@ -12,14 +12,14 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/app.css?v=12">
-<link rel="stylesheet" href="/quiz.css?v=19">
+<link rel="stylesheet" href="/quiz.css?v=20">
 <link rel="stylesheet" href="/status.css?v=6">
-<link rel="stylesheet" href="/inspector.css?v=6">
+<link rel="stylesheet" href="/inspector.css?v=7">
 <link rel="stylesheet" href="/nav.css?v=2">
-<script src="/status.js?v=10" defer></script>
-<script src="/inspector.js?v=7" defer></script>
+<script src="/status.js?v=11" defer></script>
+<script src="/inspector.js?v=8" defer></script>
 <script src="/nav.js?v=2" defer></script>
-<script src="/quiz.js?v=13" defer></script>
+<script src="/quiz.js?v=14" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="quiz">
@@ -34,7 +34,6 @@
           <span class="nav-bars" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>Menu</span>
           <span class="nav-avatar" id="avatar" aria-hidden="true" hidden></span>
-          <span class="nav-pulse" aria-hidden="true"></span>
         </button>
         <div class="nav-panel" id="nav-panel" hidden>
           <nav class="nav-sec" aria-label="Site">
@@ -42,7 +41,7 @@
           <a class="nav-item nav-feature" href="/arena">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span>
             <span class="nav-t">Fool the model<span class="nav-here">You're here</span></span>
-            <span class="nav-d">Trick it by hand, or send your agent. Get a fight card.</span>
+            <span class="nav-d">By hand, or send your agent.</span>
           </a>
           <a class="nav-item" href="/">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
@@ -85,7 +84,6 @@
     <div class="page-loader" id="page-loader" role="status" aria-live="polite">
       <span class="pl-keys" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span></span>
       <span class="pl-kicker">Loading the quiz</span>
-      <span class="pl-sub">Every request here is read by a model, so the first one takes a moment.</span>
     </div>
     <p class="banner" id="notice" hidden></p>
     <!-- the backend is turning this browser away (site/public/status.js) -->
@@ -114,7 +112,7 @@
       <form id="f-auth" class="auth" novalidate>
         <fieldset id="auth-fs">
           <div class="field">
-            <label for="username">Username <span class="small" id="username-note">picked for you; change it if you like</span></label>
+            <label for="username">Username</label>
             <span class="with-btn">
               <input id="username" name="username" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" required aria-describedby="username-err">
               <button type="button" class="ghost" id="username-dice" title="Suggest another name" aria-label="Suggest another name">New name</button>
@@ -124,8 +122,8 @@
           <!-- registering: no password to think up. One is generated and kept in this browser;
                the player can see it, copy it, or set their own. -->
           <div class="genpass" id="genpass">
-            <p class="muted small"><span aria-hidden="true">🔑</span> No password needed: we generate a strong one and remember it in this browser.
-              <button type="button" class="linkish" id="pw-show" aria-expanded="false" aria-controls="pw-wrap">Show or change it</button></p>
+            <p class="muted small">Password generated and kept in this browser.
+              <button type="button" class="linkish" id="pw-show" aria-expanded="false" aria-controls="pw-wrap">Show</button></p>
           </div>
           <div class="field" id="pw-wrap">
             <label for="password">Password</label>
@@ -138,7 +136,7 @@
           </div>
           <div class="actions">
             <button type="submit" class="primary" id="auth-submit">Start playing</button>
-            <span class="hint" id="auth-hint">Your name shows on the leaderboard. A Claude agent reads your sign-up request and creates the account.</span>
+            <span class="hint" id="auth-hint">Your name shows on the leaderboard.</span>
           </div>
         </fieldset>
         <div class="status" id="auth-status" role="status" aria-live="polite"></div>
@@ -181,7 +179,7 @@
       <p class="muted small" id="board-empty" hidden>Nobody has answered yet. Be first.</p>
     </section>
 
-    <footer class="foot muted small"><a href="/credits">Image credits</a> · <a href="/info">How this site works</a> · <a href="/arena">Fool the model</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own on Vercel + Modal</a></footer>
+    <footer class="foot muted small"><a href="/credits">Image credits</a> · <a href="/info">How it works</a> · <a href="/arena">Fool the model</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own</a></footer>
   </main>
 </div>
 </body>

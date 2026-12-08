@@ -15,6 +15,6 @@
       list.append(li);
     }
   } catch {
-    list.textContent = "The credits couldn't be loaded. Try again in a moment.";
+    list.textContent = "The credits couldn't be loaded.";
   }
 })();

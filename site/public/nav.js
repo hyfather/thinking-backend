@@ -6,7 +6,7 @@
 //     move between its rows.
 //   - The page you are on is marked in the panel.
 //   - The inspector's row (site/public/inspector.js drives its switch and count) goes if this
-//     page has no inspector; the menu button shows a pulse while a request is with the model.
+//     page has no inspector.
 (() => {
   const menu = document.getElementById("nav-menu");
   const trigger = document.getElementById("nav-trigger");
