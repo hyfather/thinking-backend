@@ -70,7 +70,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .verdict { font: 600 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; margin: 0 0 6px; }
 .verdict.ok { color: var(--ok); } .verdict.no { color: var(--bad); }
 .explain { margin: 0 0 6px; font-size: 16px; line-height: 1.5; }
-.source { margin: 0 0 16px; font-size: 13px; } .source a, .foot a { color: var(--muted); }
+.source { margin: 0 0 16px; font-size: 13px; } .source a { color: var(--muted); }
 .progress { display: flex; align-items: center; gap: 12px; margin-top: 26px; }
 .bar { flex: 1; height: 3px; background: var(--line); } .bar span { display: block; height: 3px; width: 0; background: var(--accent); transition: width .4s ease; }
 
@@ -98,7 +98,17 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .board .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board .pts { font-weight: 600; font-variant-numeric: tabular-nums; }
 .board li.me .name { font-weight: 700; } .board li.me .name::after { content: " (you)"; font-weight: 400; color: var(--muted); }
-.foot { margin-top: 44px; padding-top: 14px; border-top: 1px solid var(--line); }
+/* the footer (index.html): the page is a column the height of the window at least, and the
+   footer is its last row, so on a short page it sits on the window's bottom edge, never mid-screen.
+   The inspector pads the body when it opens (inspector.js), and the footer rides up above it. */
+body.quiz { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+.quiz .layout { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; }
+.quiz .layout > main { flex: 1 0 auto; padding-bottom: 56px; }
+.foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px 24px; margin: 0 var(--gutter-r) 0 var(--gutter-l); padding: 18px 0 calc(24px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.foot-links { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.foot a { color: var(--muted); text-decoration: none; }
+.foot a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.foot .foot-essay { color: var(--fg); font-weight: 500; }
 
 .credits { list-style: none; margin: 0; padding: 0; }
 .credits li { display: grid; grid-template-columns: 6ch minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }

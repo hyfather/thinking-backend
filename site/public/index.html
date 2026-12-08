@@ -12,7 +12,7 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/app.css?v=12">
-<link rel="stylesheet" href="/quiz.css?v=21">
+<link rel="stylesheet" href="/quiz.css?v=22">
 <link rel="stylesheet" href="/status.css?v=6">
 <link rel="stylesheet" href="/inspector.css?v=10">
 <link rel="stylesheet" href="/nav.css?v=5">
@@ -160,8 +160,16 @@
       <p class="muted small" id="board-empty" hidden>Nobody has answered yet. Be first.</p>
     </section>
 
-    <footer class="foot muted small"><a href="/credits">Image credits</a> · <a href="/info">How it works</a> · <a href="/arena">Fool the model</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own</a></footer>
   </main>
+  <!-- the footer: held to the bottom of the window when the page is short (quiz.css: .foot) -->
+  <footer class="foot">
+    <nav class="foot-links" aria-label="More">
+      <a href="/info">How it works</a>
+      <a href="/credits">Image credits</a>
+      <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own</a>
+    </nav>
+    <a class="foot-essay" href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">The essay: Production Is No Place for Code<span aria-hidden="true"> ↗</span></a>
+  </footer>
 </div>
 </body>
 </html>
