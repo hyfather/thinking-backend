@@ -86,11 +86,20 @@
   };
   const watch = (fn) => (watchers.add(fn), () => watchers.delete(fn));
 
+  // `opts.model`: run it on this model, one of the site's (GET /_ia/info/models), not on whose
+  // turn it is: the inspector's "retry with another model". Sent as ?_ia_model=, which the
+  // gateway takes off before the app sees the request.
   async function api(path, opts = {}, onProgress) {
     const id = ++requests;
     const began = Date.now();
-    tell("start", { id, method: opts.method ?? "GET", path, body: opts.body, at: began });
-    const r = await send(path, opts, (p, job) => {
+    tell("start", { id, method: opts.method ?? "GET", path, body: opts.body, at: began, pin: opts.model ?? null });
+    let url = path;
+    if (opts.model) {
+      const u = new URL(path, location.origin);
+      u.searchParams.set("_ia_model", opts.model);
+      url = u.pathname + u.search;
+    }
+    const r = await send(url, opts, (p, job) => {
       tell("progress", { id, progress: p, job });
       onProgress?.(p);
     });

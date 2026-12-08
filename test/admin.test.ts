@@ -6,10 +6,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { applyPicks, changes, fileModel, pickProblem, picksVersion, readPicks, slotViews, writePicks } from "../src/admin.ts";
+import { applyPicks, changes, fileModel, modelChoices, pickProblem, picksVersion, readPicks, slotViews, writePicks } from "../src/admin.ts";
 import { gatewayEnv, gatewayId, isClaude, parseCatalog, priceUsage, routeModel } from "../src/aigateway.ts";
 import { type AppConfig, levelSettings, loadApp, validateApp } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
+import { takeTurn, type Turn } from "../src/worker.ts";
 
 const SITE = path.resolve(import.meta.dirname, "../site");
 const gw = (o: Partial<{ key: string; direct: boolean }> = {}) => ({ aiGatewayKey: o.key ?? "", aiGatewayUrl: "https://gw.test", aiGatewayClaudeUrl: "https://gw.test/claude-code", directCredentials: o.direct ?? false });
@@ -115,6 +116,16 @@ describe("picks over a release's settings", () => {
     assert.deepEqual(v.find((s) => s.slot === "ops")!.models.map((m) => m.model), [base.ops_model]);
   });
 
+  it("offers every model the site runs to run a request again on, each once, and nothing else", () => {
+    const app = applyPicks(base, { default: ["openai/gpt-5", "claude-haiku-5-5"], ops: "claude-sonnet-5-5" });
+    const c = modelChoices(app);
+    assert.deepEqual(c.find((x) => x.model === "openai/gpt-5")?.slots, ["default"]);
+    assert.ok(c.some((x) => x.model === "claude-haiku-5-5"));
+    assert.ok(c.find((x) => x.model === "claude-sonnet-5-5")?.slots.includes("ops"));
+    assert.equal(new Set(c.map((x) => x.model)).size, c.length, "each once");
+    assert.deepEqual(modelChoices(base).map((x) => x.model).sort(), [...new Set([base.model, base.ops_model, levelSettings(base, null, "elevated").model, levelSettings(base, null, "attack").model])].sort());
+  });
+
   it("says how each slot is reached", () => {
     const v = slotViews(base, { default: "openai/gpt-5" }, gw({ direct: true }));
     const d = v.find((s) => s.slot === "default")!;
@@ -182,5 +193,29 @@ describe("an admin route in app.json", () => {
     assert.match(withRoute({ match: "POST /api/x", admin: true, reflexes: true }).join("\n"), /takes none of/);
     assert.match(withRoute({ match: "POST /api/x", admin: true, writes: { users: { insert: "*" } } }).join("\n"), /takes none of/);
     assert.deepEqual(withRoute({ match: "POST /api/x", admin: true }), []);
+  });
+});
+
+describe("taking turns fairly", () => {
+  const M = ["a", "b", "c"];
+  it("gives every model one before any gets a second, from a random start", () => {
+    const turns = new Map<string, Turn>();
+    const got = Array.from({ length: 9 }, () => takeTurn(turns, "default *", M, () => 0.5));
+    assert.deepEqual(got, ["b", "c", "a", "b", "c", "a", "b", "c", "a"]);
+    assert.equal(takeTurn(new Map(), "k", M, () => 0), "a");
+    assert.equal(takeTurn(new Map(), "k", M, () => 0.99), "c");
+  });
+
+  it("keeps each route's own turn, so traffic that cycles over routes still reaches every model on every route", () => {
+    const turns = new Map<string, Turn>();
+    const seen: Record<string, string[]> = { q: [], a: [] };
+    // question, answer, question, answer...: one turn for the slot sends every question to one model
+    for (let i = 0; i < 12; i++) for (const r of ["q", "a"]) seen[r].push(takeTurn(turns, `default ${r}`, ["x", "y"], () => 0));
+    for (const r of ["q", "a"]) for (const m of ["x", "y"]) assert.equal(seen[r].filter((v) => v === m).length, 6, `${r} on ${m}: ${seen[r].join("")}`);
+  });
+
+  it("evens out the counts if they ever differ", () => {
+    const turns = new Map<string, Turn>([["k", { given: new Map([["a", 3], ["b", 1]]), next: 0 }]]);
+    assert.deepEqual([takeTurn(turns, "k", M), takeTurn(turns, "k", M), takeTurn(turns, "k", M)].sort(), ["b", "c", "c"]);
   });
 });

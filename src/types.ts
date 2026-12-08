@@ -70,6 +70,7 @@ export interface JobRow {
   release: string | null; // the release it ran on (src/releases.ts); null before it ran, or from before releases
   status: number | null; // the HTTP status it answered with, once finished
   tripped: number | null; // rows it wrote that the app's own checks say are false (src/tripwires.ts)
+  pin?: string | null; // the model it was asked to run on (src/admin.ts modelChoices); null: whose turn it was
   handup: string | null; // JSON: it was handed up to a stronger model, by whom and why (src/duress.ts Prior)
 }
 

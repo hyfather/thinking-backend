@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import type { AccessContext } from "./access.ts";
 import { arenaBoard, type Card, cardFor, modelLabel, noteCopy, refreshRuns, startAnswer, startRun } from "./arena.ts";
-import { applyPicks, changes, isAdminRoute, picksVersion, readPicks, slotViews } from "./admin.ts";
+import { applyPicks, changes, isAdminRoute, modelChoices, picksVersion, readPicks, slotViews } from "./admin.ts";
 import { modelProvider, sharedCatalog } from "./aigateway.ts";
 import { clearSessionCookie, passwordIn, readSession, redactBody, type SealedMap, sealSecret, sessionCookie, sessionSecretOf } from "./auth.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
@@ -742,6 +742,17 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     };
   }
 
+  // ---- /_ia/info/models: the models the site runs, which the inspector offers to run a request
+  // again on (?_ia_model=). Ids and slots, never who. While the site is on alert a visitor's
+  // request runs on the alert models: `retry` says so. ----
+  function modelsInfo() {
+    const level = alerts.current.level;
+    return {
+      models: modelChoices(app).map((c) => ({ ...c, provider: modelProvider(cfg, c.model) })),
+      retry: level === "calm" ? { ok: true } : { ok: false, why: `The site is on alert (${level}): requests run on its alert models for now.` },
+    };
+  }
+
   // ---- /_ia/info/alert: the alert level, public. Counts and settings only, never who. ----
   const alertChange = (d: Record<string, unknown>) => ({
     from: d.from,
@@ -1014,6 +1025,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
     else if (p === "/_ia/info/overview") json(infoOverview(), 5);
     else if (p === "/_ia/info/bench") json(benchInfo(), 15);
+    else if (p === "/_ia/info/models") json(modelsInfo(), 3);
     else if (p === "/_ia/info/alert") json(alertInfo(), 2);
     else if (p === "/_ia/info/decoys") json(decoyInfo(), 3);
     else if (p === "/_ia/info/budget") json(budgetInfo(), 3);
@@ -1298,7 +1310,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
                 j.model AS j_model, j.warm AS j_warm, j.turns AS j_turns, j.cost_usd AS j_cost, j.trace AS j_trace,
                 j.created_at AS j_created, j.started_at AS j_started, j.finished_at AS j_finished, j.request AS j_request,
                 j.input_tokens AS j_in, j.output_tokens AS j_out, j.cache_read_tokens AS j_cache, j.model_usage AS j_usage, j.priority AS j_priority,
-                j.decoy AS j_decoy
+                j.decoy AS j_decoy, j.pin AS j_pin
          FROM activity a LEFT JOIN jobs j ON j.id = a.job_id
          ${where ? "WHERE " + where : ""} ORDER BY a.id DESC LIMIT ?`,
       )
@@ -1344,6 +1356,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
           state: a.j_state as string,
           attempts: a.j_attempts as number,
           model: a.j_model as string | null,
+          pin: (a.j_pin as string | null) ?? null, // the model it asked to run on (the inspector's retry)
           warm: a.j_warm === null ? null : !!a.j_warm,
           turns: copier ? null : (a.j_turns as number | null),
           cost_usd: copier ? null : (a.j_cost as number | null),
@@ -1438,6 +1451,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       // Nor does an answer to a request a model suspected was a trick and handed up (src/duress.ts):
       // the worker keeps it out of this gateway's cache, and this keeps it out of the edge's.
       if (job.handup && r.cache === "public") r = { ...r, cache: "none" };
+      // Nor one from a model the request asked for: a comparison, for the one who asked.
+      if (job.pin && r.cache === "public") r = { ...r, cache: "none" };
       r = forEdge(route, r);
       return send(res, r, head, { "x-ia-job": job.id, "x-ia-path": path, ...ranBy(job), ...fresh, ...edgeHeaders(res, method, r, staleOk) });
     }
@@ -1631,6 +1646,12 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
     const client = clientId(req);
     const query = Object.fromEntries(url.searchParams);
+    // Run on this model, not on whose turn it is (the inspector's "retry with another model"):
+    // ?_ia_model=<id>, one of the models the site runs. A query parameter, not a header, so no
+    // cache on the way (nginx's, Vercel's) answers it with what another model wrote. The app
+    // never sees it.
+    const pin = typeof query._ia_model === "string" ? query._ia_model.trim() : null;
+    delete query._ia_model;
     const headers: Record<string, string> = {};
     for (const h of cfg.passHeaders) if (typeof req.headers[h] === "string") headers[h] = (req.headers[h] as string).slice(0, 512);
     const nreq: NormalizedRequest = {
@@ -1704,6 +1725,17 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // Asked first: the reflex was learned from this route's requests, and nothing else of the
     // app's stands between a request and the model.
     const reflexed = !adminRoute && reflexRoute(route) && reflexes.size > 0;
+    if (pin !== null) {
+      const refusePin = (status: number, message: string, more: Record<string, unknown> = {}) => {
+        const r: HttpResponse = { status, content_type: "application/json", body: JSON.stringify({ error: message, ...more }), cache: "none" };
+        record(req, session, nreq, "gateway", { response: r, ms: Date.now() - t0 });
+        return send(res, r, head, { "x-ia-path": "gateway" });
+      };
+      // The owner's change of models runs on the release's own ops model, whatever is asked.
+      if (adminRoute) return refusePin(400, "This route always runs on the release's own ops model.");
+      const choices = modelChoices(app);
+      if (!choices.some((c) => c.model === pin)) return refusePin(400, `"${pin.slice(0, 80)}" isn't one of the models this site runs.`, { models: choices.map((c) => c.model) });
+    }
     if (reflexed && reflexAnswer()) return;
 
     // Decoys (src/decoy.ts): on a route that allows them, a visitor the platform has flagged
@@ -1721,7 +1753,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const copierHere = !!trapRoute(route) && !!copierOf(db, client, nreq.user?.id);
 
     // 1. response cache
-    if (ck && !decoyable && !copierHere) {
+    if (ck && !decoyable && !copierHere && pin === null) {
       const hit = cacheGet(db, ck, (t) => store.epochs(t));
       if (hit) {
         const out = forEdge(route, hit.response);
@@ -1731,7 +1763,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     }
 
     // 2. compiled handler
-    const hm = cfg.handlersEnabled && !adminRoute ? handlers.match(method, url.pathname) : {};
+    const hm = cfg.handlersEnabled && !adminRoute && pin === null ? handlers.match(method, url.pathname) : {};
     if (hm.active) {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
@@ -1782,7 +1814,8 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     if (knobs.shed_load && !adminRoute) return reject(503, "We're very busy. Please try again shortly.", "10");
     // Only join a job that started after the latest write, or a reader could get
     // an answer computed before a write it already saw acknowledged.
-    const coalesceKey = ck ? `${ck}:${route?.shared && !decoyable && !copierHere ? "*" : client}:${store.globalEpoch()}` : null;
+    // A request for a model of its own joins no one else's run, and no one joins it.
+    const coalesceKey = ck && pin === null ? `${ck}:${route?.shared && !decoyable && !copierHere ? "*" : client}:${store.globalEpoch()}` : null;
     const idem = req.headers["idempotency-key"];
     const idemKey = typeof idem === "string" && idem.length <= 200 ? createHash("sha256").update(`${client}|${idem}`).digest("hex") : null;
 
@@ -1796,6 +1829,13 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     // whether this item is one, picked here from a secret the model never sees.
     const copying = trapStreetFor(cfg.clientSalt, route, nreq, access.copying);
     const alert = forRequest(alerts.current, access, { focus: budget.tight });
+    // On alert, a request runs on that level's models (src/threat.ts): a visitor can't send it to
+    // a smaller one, which a prompt injection would rather face. The owner's key can.
+    if (pin !== null && alert.level !== "calm" && !ownerKey(req).ok) {
+      const r = errorResponse(409, `The site is on alert (${alert.level}): requests run on its alert models for now, and can't be sent to another one.`);
+      record(req, session, nreq, "gateway", { response: r, ms: Date.now() - t0 });
+      return send(res, r, head, { "x-ia-path": "gateway", "retry-after": "60" });
+    }
     const addr = addrKey(cfg.clientSalt, realIp(req));
     // Backpressure and the thinking budget apply to work that would add a job, checked in the
     // transaction that adds it. Joining an identical read already in flight, or retrying a
@@ -1815,6 +1855,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       sealed: Object.keys(sealed).length ? sealed : undefined,
       level: adminRoute ? "calm" : alert.level,
       addr,
+      pin,
     }, (): Refused | null => {
       if (adminRoute) return null;
       if (depth(db).queued >= cfg.maxQueue) return { why: "queue" };

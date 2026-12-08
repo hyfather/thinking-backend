@@ -10,7 +10,10 @@ import type { DB } from "./db.ts";
 
 export type TraceStep =
   // `model`: on a request handed up to a stronger model (src/duress.ts), the one this attempt runs on.
-  | { kind: "attempt"; at: number; n: number; queued_ms: number; model?: string }
+  // `model`: only on a handed-up request's first go, the stronger model's name (src/duress.ts).
+  // `on`: the model the attempt runs on, on every attempt: one of a slot's models taking turns, or
+  // one the request asked for.
+  | { kind: "attempt"; at: number; n: number; queued_ms: number; model?: string; on?: string }
   | { kind: "tool"; at: number; turn: number; name: string; args: string; result: string; error: boolean; ms: number }
   | { kind: "note"; at: number; turn: number; text: string }
   | { kind: "commit"; at: number; writes: string[] }
