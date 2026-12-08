@@ -279,7 +279,7 @@ describe("what the stronger model is told, and what goes back in the queue", () 
     assert.deepEqual(handUpBlock({ from: opusRung, to: null, prior }), { handed_up_by: HAIKU, suspected: "impersonation", you_are: OPUS });
     assert.deepEqual(handUpBlock({ from: calmRung, to: opusRung }), { available: true, you_are: HAIKU, to: OPUS });
     assert.deepEqual(handUpBlock({ from: opusRung, to: null, why_not: "you are the strongest model" }), { available: false, why: "you are the strongest model" });
-    const msg = httpUserMessage({ request_id: "r", received_at: "t", method: "GET", path: "/", query: {}, headers: {}, client: "c", body: null }, undefined, undefined, undefined, undefined, handUpBlock({ from: opusRung, to: null, prior }));
+    const msg = httpUserMessage({ request_id: "r", received_at: "t", method: "GET", path: "/", query: {}, headers: {}, client: "c", body: null }, undefined, undefined, undefined, handUpBlock({ from: opusRung, to: null, prior }));
     assert.match(msg, /<hand_up source="platform">\n\{"handed_up_by":/);
   });
 
@@ -301,7 +301,7 @@ describe("what anyone may see", () => {
     const db = freshDb();
     handedUp(db, { client: C("eve"), addr: "addr-eve", user: "eve_s", verdict: "trick" });
     handedUp(db, { client: C("bob"), addr: "addr-bob", verdict: "ordinary", why: "cheating" });
-    handedUp(db, { client: C("cat"), route: "POST /api/support", why: "impersonation" });
+    handedUp(db, { client: C("cat"), route: "POST /api/login", why: "impersonation" });
     handedUp(db, { client: C("old"), at: Date.now() - 2 * 86_400_000, verdict: "trick" });
     const d = duressSummary(db, QUIZ);
     assert.equal(d.enabled, true);
@@ -309,7 +309,7 @@ describe("what anyone may see", () => {
     assert.deepEqual([d.last_24h.handed_up, d.last_24h.trick, d.last_24h.ordinary, d.last_24h.pending], [3, 1, 1, 1]);
     assert.deepEqual(d.by_why.injection, { handed_up: 1, trick: 1 });
     assert.deepEqual(d.by_why.impersonation, { handed_up: 1, trick: 0 });
-    assert.deepEqual(d.by_route.map((r) => r.route), [ANSWER.match, "POST /api/support"]);
+    assert.deepEqual(d.by_route.map((r) => r.route), [ANSWER.match, "POST /api/login"]);
     assert.deepEqual(Object.keys(d.recent[0]).sort(), ["at", "from_model", "route", "to_model", "verdict", "why"]);
     const text = JSON.stringify(d);
     for (const secret of [C("eve"), "eve_s", C("bob"), "addr-", "user agent", C("cat")]) assert.ok(!text.includes(secret), secret);

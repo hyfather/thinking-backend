@@ -69,13 +69,6 @@
       "hide": ["questions.answer", "questions.explanation", "questions.source"]
     },
     {
-      "match": "POST /api/support",
-      "priority": 4,
-      "sync_wait_ms": 30000,
-      "max_turns": 6,
-      "support": true
-    },
-    {
       "match": "POST /api/control/models",
       "priority": 1,
       "sync_wait_ms": 30000,

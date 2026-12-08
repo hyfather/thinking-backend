@@ -153,7 +153,7 @@ gateway takes the password out of the request and seals it, so the model never s
 agent asks `check_password` whether it is the account's and gets a yes or a no, decides
 whether to let them in, and calls `start_session`, which the platform allows only for the
 account that request proved a password for. The quiz's
-`app.json` also shows the optional parts worth keeping: the support desk, `hide` (columns a
+`app.json` also shows the optional parts worth keeping: `hide` (columns a
 route's agent reads as NULL), `tripwires` (SQL checks on what the agent wrote), decoys and
 reflexes. Each has a section in
 [the reference](docs/reference.md#the-app-site).

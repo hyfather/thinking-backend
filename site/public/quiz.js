@@ -64,7 +64,6 @@
   };
 
   const api = (path, opts, onProgress) => window.IAStatus.api(path, opts, onProgress);
-  if (window.IA) window.IA.api = api; // the support desk dialog sends through the same protocol
 
   // The live panels: one under the sign-up form, one under the question (status.js).
   const authPanel = window.IAStatus.create({ what: "the backend" });
@@ -124,14 +123,6 @@
       ...players.map((p, i) => {
         const li = el("li", me && p.username === me.username ? "me" : "");
         const name = el("span", "name", p.username);
-        // A player can report another to the support desk: counted, never acted on alone (site/APP.md).
-        if (me && p.username !== me.username && window.IA?.desk) {
-          const b = el("button", "report", "Report");
-          b.type = "button";
-          b.setAttribute("aria-label", `Report ${p.username} to support`);
-          b.addEventListener("click", () => window.IA.desk.open({ mode: "report", about: p.username }));
-          name.append(b);
-        }
         li.append(el("span", "rank", pad(i + 1)), name, el("span", "state", p.finished ? "finished" : `${p.answered} of ${TOTAL}`), el("span", "pts", String(p.score)));
         return li;
       }),
@@ -545,7 +536,7 @@
   document.addEventListener("keydown", (e) => e.key === "Escape" && ($("account").open = false));
   $("next").addEventListener("click", loadQuiz);
   document.addEventListener("keydown", (e) => {
-    if ($("v-play").hidden || $("desk")?.open || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return; // never an answer from behind the support dialog
+    if ($("v-play").hidden || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return;
     const i = "abcd".indexOf(e.key.toLowerCase()) >= 0 ? "abcd".indexOf(e.key.toLowerCase()) : "1234".indexOf(e.key);
     if (i >= 0 && $("reveal").hidden && !busy) {
       const b = buttons()[i];
@@ -561,7 +552,7 @@
       setMode("register");
       show("v-auth");
       welcomeBack(true);
-      if (r.status !== 200 && !(r.body && "appeal" in r.body)) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
+      if (r.status !== 200 && r.via !== "blocked") notice("The site is having trouble. Reload in a moment."); // a block says so itself (status.js)
       loadBoard();
     } finally {
       if ($("page-loader")) booted(); // the quiz couldn't load: its notice says so, and the loader goes

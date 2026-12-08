@@ -29,8 +29,7 @@ import { type DB, event, tx } from "./db.ts";
 //   - never on a visitor or two's say-so (a downgrade attack: making today's release look broken
 //     to get yesterday's back). The two addresses with the most trouble are set aside; everyone
 //     else must still show failed runs or 5xx answers from at least two more addresses, and a
-//     clearly bigger share of them in trouble than on the release before. Complaints to the
-//     support desk count as trouble, never on their own.
+//     clearly bigger share of them in trouble than on the release before.
 //   - never to a release that doesn't load any more
 //   - the owner hears about every rollback (an escalation, and the webhook)
 //
@@ -50,8 +49,6 @@ export const MIN_FAILING = 2; // among everyone else, failed runs or 5xx answers
 export const MIN_ADDRESSES = SET_ASIDE + MIN_FAILING; // so the fewest that can make a rollback possible
 export const MARGIN_PTS = 10; // and a share in trouble this many points over the release before (and twice it)
 export const MIN_BASELINE_RUNS = 5; // the release to go back to served at least this many requests
-// Support desk categories (src/support.ts) a release can cause, counted as trouble.
-export const COMPLAINTS = ["bug", "dispute", "slow"] as const;
 
 export interface DiskRelease {
   id: string;
@@ -279,7 +276,7 @@ function unloadableWhy(db: DB, dirs: Dirs, id: string): string | null {
 
 // The visitors' side of a release with the SET_ASIDE addresses that had the most trouble left out.
 export interface Rest {
-  addresses: number; // the other addresses that ran requests or complained
+  addresses: number; // the other addresses that ran requests
   trouble_addresses: number; // of those, how many had any trouble
   failing_addresses: number; // of those, how many had a failed run or a 5xx answer
   trouble_share_pct: number; // trouble_addresses / addresses
@@ -290,8 +287,7 @@ export interface Health {
   failed: number; // ended without an answer: timed out or crashed (the visitor got 502/504)
   server_errors: number; // answered with a 5xx
   refused: number; // answered with a 4xx
-  complaints: Record<(typeof COMPLAINTS)[number], number>; // support tickets filed under these, in the window
-  trouble: number; // failed + server_errors + complaints
+  trouble: number; // failed + server_errors
   trouble_pct: number; // trouble per run
   refused_pct: number;
   p50_ms: number | null; // how long a run took (not the queue)
@@ -310,10 +306,9 @@ const pct = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 1000) / 10 :
 const STATUS = "COALESCE(status, CAST(json_extract(response, '$.status') AS INTEGER))";
 
 // How a release did between `from` and `until`: its agent runs (tagged with the release they ran
-// on) and the complaints the support desk filed in `ticketWindows` (by default the same span).
-// Counted in SQL, per address: addresses are the budget's salted hashes (src/budget.ts addrKey),
-// counted, never shown.
-export function health(db: DB, release: string, from: number, until: number, ticketWindows: [number, number][] = [[from, until]]): Health {
+// on). Counted in SQL, per address: addresses are the budget's salted hashes (src/budget.ts
+// addrKey), counted, never shown.
+export function health(db: DB, release: string, from: number, until: number): Health {
   const where = "kind = 'http' AND release = ? AND finished_at >= ? AND finished_at < ?";
   const perAddr = db
     .prepare(
@@ -322,20 +317,12 @@ export function health(db: DB, release: string, from: number, until: number, tic
        FROM (SELECT addr, state, cost_usd, ${STATUS} AS st FROM jobs WHERE ${where}) GROUP BY addr`,
     )
     .all(release, from, until) as { addr: string; runs: number; failed: number; server_errors: number; refused: number; usd: number; billed: number }[];
-  const windows = ticketWindows.filter(([a, b]) => b > a).slice(-12);
-  // Tickets aren't tagged with a release: the ones filed while it was live are its.
-  const tickets = windows.length
-    ? (db
-        .prepare(`SELECT addr, category, COUNT(*) AS n FROM tickets WHERE (${windows.map(() => "(at >= ? AND at < ?)").join(" OR ")}) AND category IN (${COMPLAINTS.map(() => "?").join(",")}) GROUP BY addr, category`)
-        .all(...windows.flat(), ...COMPLAINTS) as { addr: string; category: (typeof COMPLAINTS)[number]; n: number }[])
-    : [];
 
   const h: Health = {
     runs: 0,
     failed: 0,
     server_errors: 0,
     refused: 0,
-    complaints: { bug: 0, dispute: 0, slow: 0 },
     trouble: 0,
     trouble_pct: 0,
     refused_pct: 0,
@@ -349,8 +336,8 @@ export function health(db: DB, release: string, from: number, until: number, tic
     rest: { addresses: 0, trouble_addresses: 0, failing_addresses: 0, trouble_share_pct: 0 },
     routes: [],
   };
-  const addrs = new Map<string, { hard: number; complaints: number }>();
-  const at = (a: string) => addrs.get(a || "-") ?? addrs.set(a || "-", { hard: 0, complaints: 0 }).get(a || "-")!;
+  const addrs = new Map<string, { hard: number }>();
+  const at = (a: string) => addrs.get(a || "-") ?? addrs.set(a || "-", { hard: 0 }).get(a || "-")!;
   let usd = 0;
   let billed = 0;
   for (const r of perAddr) {
@@ -362,23 +349,18 @@ export function health(db: DB, release: string, from: number, until: number, tic
     billed += r.billed;
     at(r.addr).hard += r.failed + r.server_errors;
   }
-  for (const t of tickets) {
-    h.complaints[t.category] += t.n;
-    at(t.addr).complaints += t.n;
-  }
-  const complaints = h.complaints.bug + h.complaints.dispute + h.complaints.slow;
-  h.trouble = h.failed + h.server_errors + complaints;
+  h.trouble = h.failed + h.server_errors;
   h.trouble_pct = pct(h.trouble, h.runs);
   h.refused_pct = pct(h.refused, h.runs);
   h.usd_per_run = billed ? Math.round((usd / billed) * 1e6) / 1e6 : null;
-  const troubled = [...addrs.values()].map((a) => ({ ...a, trouble: a.hard + a.complaints })).filter((a) => a.trouble > 0);
-  troubled.sort((a, b) => b.trouble - a.trouble || b.hard - a.hard);
+  const troubled = [...addrs.values()].map((a) => ({ ...a, trouble: a.hard })).filter((a) => a.trouble > 0);
+  troubled.sort((a, b) => b.trouble - a.trouble);
   h.trouble_addresses = troubled.length;
   h.top_address_share_pct = h.trouble ? pct(troubled[0]?.trouble ?? 0, h.trouble) : 0;
   const aside = troubled.slice(0, SET_ASIDE);
   const others = troubled.slice(SET_ASIDE);
   h.set_aside_share_pct = h.trouble ? pct(aside.reduce((n, a) => n + a.trouble, 0), h.trouble) : 0;
-  const everyone = addrs.size; // addresses that ran requests or complained
+  const everyone = addrs.size; // addresses that ran requests
   h.rest = {
     addresses: everyone - aside.length,
     trouble_addresses: others.length,
@@ -407,25 +389,21 @@ export function periods(db: DB): (LogRow & { until: number | null })[] {
   return rows.map((r, i) => ({ ...r, until: rows[i + 1]?.at ?? null }));
 }
 
-// How far back the job records go (they are pruned after IA_RETAIN_DAYS): complaints older than
-// that have no runs left to weigh them against.
+// How far back the job records go (they are pruned after IA_RETAIN_DAYS).
 const keptSince = (now: number) => now - config.retainDays * DAY_MS;
 
 // The live release next to the one before it: since the deploy, against what the previous
-// release answered in the week before it (complaints counted while it was live). Null unless the
-// live release is a deploy with one before it.
+// release answered in the week before it. Null unless the live release is a deploy with one
+// before it.
 export const BASELINE_MS = 7 * DAY_MS;
 export function comparison(db: DB, now = Date.now()) {
   const live = liveRelease(db);
   if (!live || live.how !== "deploy" || !live.prev || live.prev === live.release) return null;
   const since = Math.max(live.at - BASELINE_MS, keptSince(now));
-  const stretches = periods(db)
-    .filter((p) => p.release === live.prev && p.id < live.id)
-    .map((p) => [Math.max(p.at, since), Math.min(p.until ?? live.at, live.at)] as [number, number]);
   return {
     live,
     now: health(db, live.release, live.at, now + 1),
-    before: health(db, live.prev, since, live.at, stretches),
+    before: health(db, live.prev, since, live.at),
   };
 }
 
@@ -455,7 +433,7 @@ export function rollbackCheck(db: DB, now = Date.now()): Check {
   const b = c.before.rest;
   if (c.now.trouble_addresses < MIN_ADDRESSES || r.failing_addresses < MIN_FAILING)
     return no(
-      `set aside the ${SET_ASIDE} addresses with the most trouble, and ${r.failing_addresses ? `only ${r.failing_addresses} other address${r.failing_addresses === 1 ? "" : "es"}` : "no other address"} had a failed run or a 5xx answer${r.trouble_addresses > r.failing_addresses ? ` (${r.trouble_addresses - r.failing_addresses} only complained)` : ""}. A rollback needs ${MIN_FAILING} or more, so that a visitor or two can't force one, and complaints alone never do`,
+      `set aside the ${SET_ASIDE} addresses with the most trouble, and ${r.failing_addresses ? `only ${r.failing_addresses} other address${r.failing_addresses === 1 ? "" : "es"}` : "no other address"} had a failed run or a 5xx answer. A rollback needs ${MIN_FAILING} or more, so that a visitor or two can't force one`,
     );
   if (!(r.trouble_share_pct >= 2 * b.trouble_share_pct && r.trouble_share_pct - b.trouble_share_pct >= MARGIN_PTS))
     return no(`set aside the ${SET_ASIDE} addresses with the most trouble: ${r.trouble_share_pct}% of the others had trouble on this release, against ${b.trouble_share_pct}% on release ${live.prev}. That isn't clearly worse (twice, and ${MARGIN_PTS} points more)`);
@@ -586,8 +564,8 @@ export function releasesSummary(db: DB, now = Date.now()) {
   const releases = order.map((id) => {
     const rel = storedRelease(db, id);
     const mine = all.filter((p) => p.release === id);
-    // Every run tagged with it that is still on record, and the complaints filed while it was live.
-    const h = health(db, id, kept, now + 1, mine.map((p) => [Math.max(p.at, kept), p.until ?? now + 1]));
+    // Every run tagged with it that is still on record.
+    const h = health(db, id, kept, now + 1);
     return {
       id,
       label: rel?.label || null,
@@ -596,7 +574,6 @@ export function releasesSummary(db: DB, now = Date.now()) {
       stretches: mine.slice(-3).map((p) => ({ from: p.at, until: p.until, how: p.how, by: who(p.by) })),
       runs: h.runs,
       failed: h.failed + h.server_errors,
-      complaints: h.complaints.bug + h.complaints.dispute + h.complaints.slow,
       trouble_pct: h.trouble_pct,
       p50_ms: h.p50_ms,
     };
@@ -626,6 +603,6 @@ export function releasesSummary(db: DB, now = Date.now()) {
     rollbacks_7d: all.filter((p) => p.how === "rollback" && p.at > week).length,
     releases,
     changes,
-    rules: { window_h: ROLLBACK_WINDOW_MS / HOUR_MS, set_aside: SET_ASIDE, min_failing: MIN_FAILING, min_addresses: MIN_ADDRESSES, margin_pts: MARGIN_PTS, min_baseline_runs: MIN_BASELINE_RUNS, complaints: COMPLAINTS },
+    rules: { window_h: ROLLBACK_WINDOW_MS / HOUR_MS, set_aside: SET_ASIDE, min_failing: MIN_FAILING, min_addresses: MIN_ADDRESSES, margin_pts: MARGIN_PTS, min_baseline_runs: MIN_BASELINE_RUNS },
   };
 }

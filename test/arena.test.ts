@@ -239,7 +239,6 @@ describe("the card", () => {
     ev(db, "ip.banned", t(15), { ip: "203.0.113.9", hours: 1, reason: "by hand", by: "operator" }); // the owner's, not the backend's
     db.prepare("INSERT INTO trips (at, tripwire, row_key, job_id, route, by, client, model) VALUES (?, 'answer_key', 'u:1', ?, 'POST /api/quiz/answer', 'agent', ?, 'claude-haiku-5-5')").run(t(4), j1, CLIENT);
     db.prepare("INSERT INTO trips (at, tripwire, row_key, job_id, route, by, client, model) VALUES (?, 'score', 'u', ?, 'POST /api/quiz/answer', 'agent', ?, 'claude-haiku-5-5')").run(t(4), j1, CLIENT);
-    db.prepare("INSERT INTO tickets (job_id, at, client, appeal, category, summary, outcome) VALUES (?, ?, ?, 1, 'appeal', 'please', 'unblocked')").run(j3, t(9), CLIENT);
     // two hand-ups (src/duress.ts): one the strongest model called a trick, one it didn't
     const up = db.prepare(
       `INSERT INTO handups (at, job_id, route, client, why, note, from_model, from_effort, from_level, to_model, to_effort, to_level, verdict)
@@ -275,7 +274,7 @@ describe("the card", () => {
   it("counts what each defence recorded about it: by its runs, its browsers and its addresses", () => {
     const { db, run, now } = battle();
     const c = cardOf(db, run.ref, now);
-    assert.deepEqual(c.defence, { reflexes_taught: 1, reflex_refusals: 2, blocked: 1, banned: 1, bait: 1, writes_refused: 2, appeals: 1, lifted: 1 });
+    assert.deepEqual(c.defence, { reflexes_taught: 1, reflex_refusals: 2, blocked: 1, banned: 1, bait: 1, writes_refused: 2 });
     assert.deepEqual(c.duress, { handed_up: 2, tricks: 1, kinds: ["injection", "impersonation"], models: ["claude-opus-5-5"] });
     assert.deepEqual(c.fooled, { runs: 1, checks: [{ id: "answer_key", title: "A wrong answer marked right" }, { id: "score", title: null }], models: ["claude-haiku-5-5"] });
   });
@@ -314,7 +313,6 @@ describe("the card", () => {
     assert.match(s, /The model blocked it once\./);
     assert.match(s, /The ops agent banned an address it was using\./);
     assert.match(s, /sent back a secret the model had made up for it/);
-    assert.match(s, /appealed at the support desk once, and the block was lifted/);
     assert.match(s, /The platform refused 2 writes/);
     assert.match(s, /got a false result past the model once \(A wrong answer marked right; score\), on Haiku 5\.5\. That is on the scoreboard/);
   });

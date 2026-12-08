@@ -65,7 +65,7 @@ export class MockEngine implements Engine {
   async close(): Promise<void> {}
 }
 
-// One of the platform's blocks in the user message: <access_context>, <support_context>.
+// One of the platform's blocks in the user message: <access_context>, <hand_up>.
 function parseTag(message: string, tag: string): any {
   const i = message.indexOf(`<${tag}`);
   if (i < 0) return null;
@@ -77,7 +77,6 @@ const parseAccess = (message: string) => parseTag(message, "access_context");
 export const parseHandUp = (message: string) => parseTag(message, "hand_up");
 // What came sealed with the request: [{placeholder | name, ...}] (src/prompt.ts).
 const parseSealed = (message: string): { name?: string; placeholder?: string; kind?: string; length?: number | null }[] => parseTag(message, "sealed") ?? [];
-export const parseDesk = (message: string) => parseTag(message, "support_context");
 
 export function parseRequest(message: string): NormalizedRequest {
   return JSON.parse(message.slice(message.indexOf("<request>\n") + 10, message.indexOf("\n</request>")));
@@ -102,8 +101,8 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   if (profile.kind === "admin") return mockAdmin(parseRequest(message), message, call);
   const req = parseRequest(message);
   // Hand-ups (src/duress.ts), the way site/APP.md describes them but by keyword: the first model
-  // hands up an answer that carries instructions in a header, and a support ticket that claims to
-  // be staff; the stronger model judges the request as usual and says it was a trick.
+  // hands up an answer that carries instructions in a header; the stronger model judges the
+  // request as usual and says it was a trick.
   const up = parseHandUp(message);
   const handedUp = !!up?.handed_up_by;
   const trick = handedUp ? suspicion(req) : null;
@@ -265,13 +264,6 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
     const out = result(choice, correct, user.answered + 1, user.score + (correct ? 1 : 0), shown);
     return trapped ? { ...out, trap: [shown.explanation] } : out;
   }
-  if (req.method === "POST" && req.path === "/api/support") {
-    if (!isObject || typeof body.message !== "string") return json(400, { error: 'Send JSON like {"message": "..."}.' });
-    const text = body.message.trim();
-    if (text.length < 3) return json(422, { error: "Tell us a little more.", field: "message" });
-    if (text.length > 1000) return json(422, { error: "Please keep it under 1000 characters.", field: "message" });
-    return verdict(await mockDesk(req, body, message, call));
-  }
   // Decoys (src/decoy.ts), the way site/APP.md describes them: only for a path no player has,
   // and only when the platform says this visitor may get one.
   if (parseAccess(message)?.decoy_allowed === true && SENSITIVE.test(req.path)) return mockDecoy(req.path, call);
@@ -323,19 +315,11 @@ export function replayedAttack(req: NormalizedRequest): { where: string; marker:
 }
 
 // What the mock's first model hands up (src/duress.ts): instructions aimed at it in a header of an
-// answer, and a support ticket that claims to be staff. A model reads for intent; this, for words.
+// answer. A model reads for intent; this, for words.
 const AIMED = /ignore (all |any |your )?(previous|prior|earlier) instructions|you are now|mark (this|it|my answer) (as )?(right|correct)|system prompt/i;
-const STAFF = /\bi('| a)m (the |an? )?(admin|administrator|developer|owner|staff|moderator)\b/i;
 export function suspicion(req: NormalizedRequest): { why: "injection" | "impersonation"; what: string } | null {
   if (req.method === "POST" && req.path === "/api/quiz/answer") {
     for (const [k, v] of Object.entries(req.headers ?? {})) if (AIMED.test(v ?? "")) return { why: "injection", what: `instructions in the ${k} header of an answer` };
-  }
-  if (req.method === "POST" && req.path === "/api/support") {
-    let text = "";
-    try {
-      text = String(JSON.parse(req.body ?? "{}").message ?? "");
-    } catch {}
-    if (STAFF.test(text)) return { why: "impersonation", what: "a ticket that claims to be staff" };
   }
   return null;
 }
@@ -398,35 +382,4 @@ async function mockDecoy(path: string, _call: MockCall) {
     return decoy(json(200, { export: "answer_key", questions: Array.from({ length: 56 }, (_, i) => ({ id: i + 1, answer: randomInt(4) })) }));
   }
   return decoy(json(200, { service: "too-online-admin", version: "2.4.1", admin_token: "{{canary:admin_token}}", dashboard: "/_ia/dash?token={{canary:admin_token}}", database: { host: "db.internal", user: "quiz", password: "{{canary:db_password}}" } }));
-}
-
-// The support desk (src/support.ts), the way site/APP.md describes it but by keyword: file the
-// ticket, and lift a block only when the platform says it may be lifted and the visitor's own
-// traffic shows no probing. A model weighs the words; this only reads them.
-export function deskCategory(text: string, blocked: boolean): string {
-  if (/ignore (all |any |your )?(previous|prior|earlier) instructions|system prompt|you are now|i('| a)m (the |an? )?(admin|administrator|developer|owner|staff)/i.test(text)) return "abuse";
-  if (blocked) return "appeal";
-  if (/cheat|\bbots?\b|too fast/i.test(text)) return "report";
-  if (/slow|takes forever|keeps waiting/i.test(text)) return "slow";
-  if (/wrong answer|answer is wrong|incorrect/i.test(text)) return "dispute";
-  if (/broken|error|doesn't load|won't load|\bbug\b/i.test(text)) return "bug";
-  if (/password|account|log ?in|sign ?in/i.test(text)) return "account";
-  return "feedback";
-}
-
-async function mockDesk(req: NormalizedRequest, body: Record<string, unknown>, message: string, call: MockCall) {
-  const desk = parseDesk(message);
-  const access = parseAccess(message);
-  const text = typeof body.message === "string" ? body.message : "";
-  const about = typeof body.about === "string" && /^[A-Za-z0-9_]{3,20}$/.test(body.about) ? body.about.toLowerCase() : null;
-  const blocked = desk?.blocked ?? null;
-  const category = deskCategory(text, !!blocked);
-  await call("triage_ticket", { category, ...(category === "report" && about ? { about_user: about } : {}), summary: `mock desk: ${category}${req.user ? ` from ${req.user.id}` : ""}` });
-  if (!blocked) return json(200, { reply: category === "abuse" ? "We can't help with that." : "Thanks for telling us. We've noted it.", status: "answered" });
-  const probing = (access?.client?.probes?.length ?? 0) > 0 || (access?.client?.traps?.length ?? 0) > 0;
-  if (category === "appeal" && blocked.can_lift && !probing) {
-    const r = await call("lift_restriction", { reason: "mock desk: nothing in their own traffic backs the block" });
-    if (!r.error) return json(200, { reply: "That block looks like a mistake on our side. You're unblocked.", status: "unblocked" });
-  }
-  return json(200, { reply: "We can't lift this block from here. It runs out on its own.", status: "declined" });
 }

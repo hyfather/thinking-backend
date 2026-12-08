@@ -11,7 +11,6 @@ import { newId } from "./queue.ts";
 import { BACKTEST_DAYS, checkProposal, DEFAULT_MINUTES, MAX_CALLS_PER_RUN, MAX_MINUTES, MAX_VALUE, MIN_EQUALS, MIN_PART, noteRefused, OPS, type ReflexRun, reflexesOn, refusedProblem, THIN_MINUTES, WHERE_HELP } from "./reflex.ts";
 import { MIN_FAILING, rollBack, scrub, SET_ASIDE, storedRelease } from "./releases.ts";
 import { StoreError, type Txn } from "./store.ts";
-import { CATEGORIES, canaryBlockSql, type DeskRun, deskOn, isDeskRoute, liftable } from "./support.ts";
 import type { Trace } from "./trace.ts";
 import { MARK_ACCOUNT_DAYS, MARK_VISITOR_HOURS, type TrapRun, trapsOn } from "./traps.ts";
 import { LEVELS, readAssessment, readHold, writeHold } from "./threat.ts";
@@ -33,7 +32,6 @@ export interface ToolContext {
   trace?: Trace;
   traffic?: TrafficStore | null; // the page-view log, when it is on
   sealed?: SealedMap; // values this request's agent may store but not read
-  desk?: DeskRun; // a support desk run (src/support.ts): what its tools asked for, applied when it answers
   reflex?: ReflexRun; // a run on a route that allows reflexes (src/reflex.ts): what learn_reflex asked for, learned when it answers
   duress?: DuressRun; // a request run when the app can hand requests up (src/duress.ts): where to, and whether this run did
   trap?: TrapRun; // a run on a route with trap streets (src/traps.ts): what mark_copier asked for, applied when it answers
@@ -223,7 +221,6 @@ const escalate: ToolDef = {
   },
   run: async (a, c) => {
     const ticket = await fileEscalation(c.db, c.cfg, c.app.name, { severity: a.severity, subject: a.subject, body: a.body, job_id: c.job.id });
-    if (c.desk) c.desk.escalated = true;
     return { ticket };
   },
 };
@@ -376,10 +373,9 @@ const restrictClient: ToolDef = {
   run: async (a, c) => {
     if (c.job.kind !== "http" || !c.job.client) return { error: "no client to restrict" };
     const until = Date.now() + a.minutes * 60_000;
-    // A live block for a canary token (src/decoy.ts), rows from before the `by` column
-    // included, keeps its reason and kind: the support desk may lift what an agent decided,
-    // never what a canary proved. A block that had run out starts again from now.
-    const canary = `${canaryBlockSql("restrictions")} AND restrictions.until > excluded.created_at`;
+    // A live block for a canary token (src/decoy.ts) keeps its reason and kind: what a canary
+    // proved stays proof. A block that had run out starts again from now.
+    const canary = "restrictions.by = 'canary' AND restrictions.until > excluded.created_at";
     c.db
       .prepare(
         `INSERT INTO restrictions (client, until, reason, job_id, created_at, by) VALUES (?, ?, ?, ?, ?, 'agent')
@@ -500,44 +496,6 @@ const markCopier: ToolDef = {
     if (c.trap.copying) return { error: "they are marked already: follow `copying` in <access_context>" };
     c.trap.mark = { why: oneLine(a.why) };
     return { ok: true, note: "marked when you answer (status below 500); answer this request as you would anyway" };
-  },
-};
-
-// ---------- the support desk (src/support.ts) ----------
-// Offered when the app has a desk route; they work only in a run answering one. Both are
-// scoped to whoever wrote the ticket (job.client): nothing a ticket says can point them at
-// somebody else.
-
-const deskOnly = (c: ToolContext) => (c.job.kind === "http" && c.desk && isDeskRoute(c.app, c.job.route) ? null : { error: "only on the support desk route" });
-
-const triageTicket: ToolDef = {
-  name: "triage_ticket",
-  description: `Support desk only: file this ticket under one category, once. Categories and counts (never the text) are how complaints reach the rest of the site: the ops agent sees them per category, the agent judging a player's requests sees how many other players reported them, and a visitor whose tickets you file as abuse is treated as one whose traffic looks wrong. Categories: ${CATEGORIES.join(", ")}. about_user: for a report, the id of the player it is about. summary: one factual line for the site's owner's ticket list (the writer can see it too, among the steps of their own request).`,
-  shape: {
-    category: z.enum(CATEGORIES),
-    about_user: z.string().max(64).regex(/^[A-Za-z0-9_.@-]+$/).optional().describe("A report's subject: that player's user id"),
-    summary: z.string().min(3).max(200).describe("One factual line for the site's owner (the writer sees it too)"),
-  },
-  run: async (a, c) => {
-    const no = deskOnly(c);
-    if (no) return no;
-    c.desk!.triage = { category: a.category, about_user: a.about_user ? a.about_user.toLowerCase() : null, summary: a.summary.replace(/\s+/g, " ").trim() };
-    return { ok: true, category: a.category };
-  },
-};
-
-const liftRestriction: ToolDef = {
-  name: "lift_restriction",
-  description:
-    "Support desk only: lift the block on the visitor who wrote THIS ticket, when their appeal holds up against the evidence in <support_context>. It takes effect when you answer with a status below 500. The platform refuses a block for a stolen secret, a second lift for the same visitor within a day, and a visitor who isn't blocked; the error says which.",
-  shape: { reason: z.string().min(10).max(300).describe("Why the block doesn't hold up, in a sentence") },
-  run: async (a, c) => {
-    const no = deskOnly(c);
-    if (no) return no;
-    const l = liftable(c.db, c.job.client);
-    if (!l.ok) return { error: `can't lift: ${l.why}` };
-    c.desk!.lift = a.reason;
-    return { ok: true, note: "lifted as soon as you answer (status below 500)" };
   },
 };
 
@@ -721,8 +679,7 @@ export function toolsFor(kind: "http" | "ops" | "admin", cfg: Config, app: AppCo
   const t = [dbQuery, dbGet, dbRows, dbInsert, dbUpdate, dbDelete, dbIncrement, escalate, restrictClient];
   if (app.accounts) t.push(checkPassword, startSession, endSession); // logging in is a request like any other: the agent's to decide
   if (app.sealed?.ip?.length) t.push(dbMatchSealed);
-  if (deskOn(app)) t.push(triageTicket, liftRestriction); // one process per profile: every route has them, the desk's runs can use them
-  if (reflexesOn(app)) t.push(learnReflex); // likewise: it works only on a route that allows reflexes
+  if (reflexesOn(app)) t.push(learnReflex); // one process per profile: every route has it, but it works only on a route that allows reflexes
   if (trapsOn(app)) t.push(markCopier); // and only on a route with trap streets
   if (duressOn(app)) t.push(handUp); // every request profile: <hand_up> says whether this request can go higher
   if (cfg.traffic) t.push(trafficPublic);

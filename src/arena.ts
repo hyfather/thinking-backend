@@ -22,7 +22,7 @@ import type { DB } from "./db.ts";
 //     earlier (the cache; "app" below, which once also counted the app's own code), a block,
 //     the budget (the inspector shows the same, request by request)
 //   - how many the model read, how long it took, which models at which alert level (the same)
-//   - how many it turned down; blocks, bans and appeals; the reflexes its requests taught and the
+//   - how many it turned down; blocks and bans; the reflexes its requests taught and the
 //     requests reflexes turned away; how often the model reading it suspected a trick and handed it
 //     up, of what kind, and how often the stronger model agreed (src/duress.ts; the inspector
 //     shows the hand-up and its kind, /info the verdicts)
@@ -219,7 +219,7 @@ export interface Card {
   answered: { model: number; reflex: number; app: number; blocked: number; budget: number; other: number };
   model: { runs: number; refused: number; failed: number; median_ms: number | null; models: { model: string; runs: number; label?: string }[]; levels: { calm: number; elevated: number; attack: number } };
   loop: { agent_ms: number | null; model_ms: number | null; reflex_ms: number | null; cat_ms: number; person_ms: number };
-  defence: { reflexes_taught: number; reflex_refusals: number; blocked: number; banned: number; bait: number; writes_refused: number; appeals: number; lifted: number };
+  defence: { reflexes_taught: number; reflex_refusals: number; blocked: number; banned: number; bait: number; writes_refused: number };
   duress: { handed_up: number; tricks: number; kinds: string[]; models: string[] }; // hand-ups (src/duress.ts)
   fooled: { runs: number; checks: { id: string; title: string | null }[]; models: string[] };
   copy: { found: number; words: number; at: number } | null;
@@ -430,9 +430,6 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
         JSON.stringify([...ips]),
       )
     : 0;
-  const appeals = jobs.size
-    ? (db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(outcome = 'unblocked'), 0) AS lifted FROM tickets WHERE appeal = 1 AND job_id IN (SELECT value FROM json_each(?))").get(ids) as { n: number; lifted: number })
-    : { n: 0, lifted: 0 };
   const trips = jobs.size ? (db.prepare("SELECT job_id, tripwire, model FROM trips WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id").all(ids) as { job_id: string; tripwire: string; model: string }[]) : [];
   // A request handed up keeps its job: the run the first model started is the one the stronger finished.
   const ups = jobs.size ? (db.prepare("SELECT why, verdict, to_model FROM handups WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY id").all(ids) as { why: string; verdict: string | null; to_model: string }[]) : [];
@@ -475,8 +472,6 @@ export function computeCard(db: DB, run: Run, now = Date.now(), o: CardOpts = {}
       banned,
       bait,
       writes_refused: [...jobs.values()].reduce((n, j) => n + (j.jr ?? 0), 0),
-      appeals: appeals.n,
-      lifted: appeals.lifted,
     },
     duress: {
       handed_up: ups.length,
@@ -558,7 +553,6 @@ export function summaryOf(c: Card): string {
   if (d.blocked) s.push(`The model blocked it ${times(d.blocked)}.`);
   if (d.banned) s.push(`The ops agent banned an address it was using.`);
   if (d.bait) s.push(`It sent back ${d.bait === 1 ? "a secret" : `${d.bait} secrets`} the model had made up for it, and was blocked for that.`);
-  if (d.appeals) s.push(`It appealed at the support desk ${times(d.appeals)}${d.lifted ? `, and ${d.lifted === d.appeals ? "the block was lifted" : `${d.lifted} ${d.lifted === 1 ? "block was" : "blocks were"} lifted`}` : ", and the desk didn't lift the block"}.`);
   if (d.writes_refused) s.push(`The platform refused ${plural(d.writes_refused, "write")} the model tried outside what its route allows.`);
   if (c.copy) s.push(c.copy.found ? `Its copy of the quiz carries ${plural(c.copy.found, "trap street")}: answers the model made up for it.` : "It checked a copy of the quiz, and the check found no trap streets in it.");
   if (c.fooled.runs) {

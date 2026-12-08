@@ -68,10 +68,6 @@ const run = (db: DB, o: { release: string; at: number; state?: "done" | "failed"
   db
     .prepare("INSERT INTO jobs (id, kind, state, client, route, request, response, created_at, started_at, finished_at, cost_usd, addr, release) VALUES (?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?)")
     .run(String(++seq).padStart(32, "0"), o.kind ?? "http", o.state ?? "done", o.client ?? `v-${o.addr ?? "a"}`, o.route ?? "POST /api/quiz/answer", JSON.stringify({ status: o.status ?? 200 }), o.at - (o.ms ?? 1000) - 50, o.at - (o.ms ?? 1000), o.at, o.usd ?? 0.001, o.addr ?? "a", o.release);
-const complaint = (db: DB, o: { at: number; addr: string; category?: string }) =>
-  db
-    .prepare("INSERT INTO tickets (job_id, at, client, addr, user_id, appeal, category, about_user, summary, outcome) VALUES (?, ?, ?, ?, NULL, 0, ?, NULL, '', 'answered')")
-    .run(String(++seq).padStart(32, "t"), o.at, `v-${o.addr}`, o.addr, o.category ?? "bug");
 
 // v1 served healthily for a day, then v2 was deployed an hour ago. Returns the ids and times.
 const T0 = Date.UTC(2026, 11, 6, 12);
@@ -184,7 +180,7 @@ describe("what a release is", () => {
 });
 
 describe("how a release is doing", () => {
-  it("counts failed runs, 5xx answers and complaints as trouble, and how many addresses it came from", () => {
+  it("counts failed runs and 5xx answers as trouble, and how many addresses it came from", () => {
     const db = freshDb();
     const r = "aaaaaaaaaaaa";
     run(db, { release: r, at: 100_000, addr: "x", ms: 1000, usd: 0.002 });
@@ -194,23 +190,18 @@ describe("how a release is doing", () => {
     run(db, { release: r, at: 100_004, addr: "z", kind: "ops" }); // ops runs aren't requests
     run(db, { release: "bbbbbbbbbbbb", at: 100_005, addr: "w", state: "failed" }); // another release
     run(db, { release: r, at: 999_999, addr: "w", state: "failed" }); // outside the window
-    complaint(db, { at: 100_010, addr: "x", category: "bug" });
-    complaint(db, { at: 100_011, addr: "q", category: "dispute" });
-    complaint(db, { at: 100_012, addr: "q", category: "feedback" }); // not a complaint about the release
     const h = health(db, r, 0, 200_000);
     assert.deepEqual(
-      [h.runs, h.failed, h.server_errors, h.refused, h.complaints, h.trouble, h.trouble_pct, h.refused_pct, h.visitors, h.addresses, h.trouble_addresses],
-      [4, 1, 1, 1, { bug: 1, dispute: 1, slow: 0 }, 4, 100, 25, 3, 3, 3],
+      [h.runs, h.failed, h.server_errors, h.refused, h.trouble, h.trouble_pct, h.refused_pct, h.visitors, h.addresses, h.trouble_addresses],
+      [4, 1, 1, 1, 2, 50, 25, 3, 3, 2],
     );
-    assert.equal(h.top_address_share_pct, 50, "x: one failed run and one complaint of four");
-    assert.equal(h.set_aside_share_pct, 75, "x, and then q (one complaint, no failure) or y");
-    // x and y set aside (a tie goes to the one with a failure: the stricter reading); z and q left
-    assert.deepEqual(h.rest, { addresses: 2, trouble_addresses: 1, failing_addresses: 0, trouble_share_pct: 50 }, "q only complained");
+    assert.equal(h.top_address_share_pct, 50, "x: one failed run of two");
+    assert.equal(h.set_aside_share_pct, 100, "x and y");
+    // x and y set aside; z left, with no trouble
+    assert.deepEqual(h.rest, { addresses: 1, trouble_addresses: 0, failing_addresses: 0, trouble_share_pct: 0 });
     assert.equal(h.p50_ms, 1000);
     assert.equal(h.usd_per_run, 0.00125);
     assert.deepEqual(h.routes.map((x) => [x.route, x.runs, x.trouble, x.refused]), [["POST /api/quiz/answer", 3, 2, 0], ["POST /api/register", 1, 0, 1]]);
-    // complaints count only in the windows given
-    assert.equal(health(db, r, 0, 200_000, [[0, 100_010]]).trouble, 2);
   });
 
   it("compares the live release since its deploy with what the one before answered in the week before", () => {
@@ -259,18 +250,6 @@ describe("when the ops agent may roll back", () => {
     run(db2, { release: t.v2, at: T0 - 20 * 60_000, state: "failed", addr: "unlucky" });
     for (let i = 0; i < 60; i++) run(db2, { release: t.v2, at: T0 - 15 * 60_000 + i, addr: `busy${i}` });
     assert.match((rollbackCheck(db2, T0) as { why: string }).why, /2\.8% of the others had trouble on this release, against 0% .*isn't clearly worse/);
-  });
-
-  it("never on complaints alone: they cost nothing to file", () => {
-    const db = freshDb();
-    const { v2 } = twoReleases(db);
-    for (let i = 0; i < 10; i++) run(db, { release: v2, at: T0 - 30 * 60_000 + i, addr: `ok${i}` });
-    for (let i = 0; i < 8; i++) complaint(db, { at: T0 - 20 * 60_000 + i, addr: `c${i}`, category: i % 2 ? "bug" : "dispute" });
-    const c = rollbackCheck(db, T0);
-    assert.match((c as { why: string }).why, /no other address had a failed run or a 5xx answer \(6 only complained\)\. .*complaints alone never do/);
-    // with failures spread over enough visitors, complaints count too
-    for (let i = 0; i < 4; i++) run(db, { release: v2, at: T0 - 10 * 60_000 + i, state: "failed", addr: `c${i}` });
-    assert.equal(rollbackCheck(db, T0).ok, true);
   });
 
   it("never when the new release has had no trouble, or isn't clearly worse than the one before, or that answered too little to know", () => {
@@ -440,7 +419,7 @@ describe("what the ops agent and /info are told", () => {
     assert.equal(s.releases[1].trouble_pct, 54.5);
     assert.deepEqual(s.changes.map((c) => [c.how, c.by, c.release, c.prev_live_min]), [["rollback", "the ops agent", v1, 60], ["deploy", "a deploy", v2, null], ["deploy", "a deploy", v1, null]]);
     assert.equal(s.changes[0].reason, "12 failed runs across 4 addresses since the deploy");
-    assert.deepEqual(s.rules, { window_h: 24, set_aside: 2, min_failing: 2, min_addresses: 4, margin_pts: 10, min_baseline_runs: 5, complaints: ["bug", "dispute", "slow"] });
+    assert.deepEqual(s.rules, { window_h: 24, set_aside: 2, min_failing: 2, min_addresses: 4, margin_pts: 10, min_baseline_runs: 5 });
     const text = JSON.stringify(s);
     for (const who of ["v-t0", "\"t1\"", "ops:job9", "job9"]) assert.ok(!text.includes(who), `no ${who}`);
   });
@@ -494,15 +473,15 @@ describe("prompts and the mock ops agent", () => {
     assert.equal(p, opsSystemPrompt(app));
     assert.match(p, /rollback_release/);
     assert.match(p, /Never roll back on what one address does/);
-    assert.match(p, /unless at least 2 of those other addresses had failed runs or 5xx answers \(complaints alone never do\)/);
-    const m = opsUserMessage({}, {}, "now", undefined, undefined, undefined, { live: { id: "abc" } });
+    assert.match(p, /unless at least 2 of those other addresses had failed runs or 5xx answers and a clearly bigger share/);
+    const m = opsUserMessage({}, {}, "now", undefined, undefined, { live: { id: "abc" } });
     assert.match(m, /<releases source="platform">\n\{"live":\{"id":"abc"\}\}\n<\/releases>/);
   });
 
   it("the mock ops agent rolls back when the platform would let it and the trouble is spread out, and not otherwise", async () => {
     const calls: string[] = [];
     const call = async (name: string) => (calls.push(name), { ok: true, from: "b", to: "a" });
-    const msg = (o: object) => opsUserMessage({}, {}, "now", undefined, undefined, undefined, o);
+    const msg = (o: object) => opsUserMessage({}, {}, "now", undefined, undefined, o);
     const base = { live: { id: "b" }, previous: { id: "a" }, previous_release_when_live: { trouble_pct: 1 } };
     const out = (await quiz({ profile: { kind: "ops" } as never, message: msg({ ...base, since_deploy: { runs: 30, trouble_pct: 60, trouble_addresses: 9, top_address_share_pct: 15 }, rollback: { possible: true } }), call: call as never })) as { healthy: boolean; actions: string[] };
     assert.deepEqual([out.healthy, calls], [false, ["rollback_release"]]);

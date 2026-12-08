@@ -154,7 +154,6 @@ export function grantProblems(app: AppConfig, table: (name: string) => TableInfo
 export interface GrantView {
   route: string;
   writes: "anything" | "nothing" | { table: string; own_rows: string | null; insert: Cols | null; update: Record<string, "*" | Value[]> | "*" | null; increment: Record<string, number | null> | "*" | null; delete: boolean; rows: number | null }[];
-  thrown_away?: "support desk" | null; // a route whose writes the platform discards anyway
 }
 
 export function grantsView(app: AppConfig): GrantView[] {
@@ -174,7 +173,6 @@ export function grantsView(app: AppConfig): GrantView[] {
             delete: g.delete === true,
             rows: g.rows ?? null,
           })),
-      ...(r.support ? { thrown_away: "support desk" as const } : {}),
     };
   });
 }
@@ -377,8 +375,7 @@ export const OVERREACH: readonly Refusal["why"][] = ["owner", "table", "op", "va
 // A run tried writes its route's grant refused: kept on the job (refused; overreach, the ones
 // held against the visitor: src/access.ts refused_writes, a flag in src/threat.ts), and in the
 // ops log as kinds and tables, never the text (which names the player). `flag: false` keeps
-// them without holding them against anyone: a support desk run, whose own triage flags abuse,
-// or code a person promoted (no job; `by` says which). Never throws.
+// them without holding them against anyone: code a person promoted (no job; `by` says which). Never throws.
 export function recordRefusals(
   db: DB,
   job: { id: string | null; route: string },

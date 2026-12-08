@@ -403,7 +403,7 @@ describe("what anyone may see, and what the ops agent is told", () => {
     assert.deepEqual([ops.live, ops.learned_last_hour, ops.hits_last_hour, ops.addresses_last_hour], [1, 1, 3, 1]);
     assert.deepEqual(ops.top_addresses_last_hour, [{ ip: "203.0.113.9", hits: 3 }]);
     assert.doesNotMatch(JSON.stringify(ops), /jndi/);
-    const msg = opsUserMessage({}, {}, "now", undefined, undefined, undefined, undefined, ops);
+    const msg = opsUserMessage({}, {}, "now", undefined, undefined, undefined, ops);
     assert.match(msg, /<reflexes source="platform" note="counts only">/);
     assert.match(opsSystemPrompt(app), /<reflexes>, when present/);
   });
@@ -428,11 +428,11 @@ describe("a visitor who keeps sending what a reflex turns away", () => {
 describe("the route option and the prompts", () => {
   const base = { name: "t", model: "m-1", effort: "low", ops_model: "m-1", ops_effort: "low", max_turns: 8, egress: [] } as unknown as AppConfig;
   const problems = (route: Record<string, unknown>) => validateApp({ ...base, routes: [route] } as unknown as AppConfig);
-  it("is true or false, and never on the support desk", () => {
+  it("is true or false", () => {
     assert.deepEqual(problems({ match: "POST /api/register", reflexes: true }), []);
     assert.match(problems({ match: "* /api/*", reflexes: "yes" }).join(), /true or false/);
-    assert.match(problems({ match: "POST /api/support", support: true, reflexes: true }).join(), /support route can't have reflexes/);
-    assert.ok(!reflexRoute({ match: "POST /api/support", support: true, reflexes: true }));
+    assert.ok(reflexRoute({ match: "POST /api/register", reflexes: true }));
+    assert.ok(!reflexRoute({ match: "POST /api/register" }));
   });
 
   it("the shipped app allows them on registration and on paths it doesn't have", () => {

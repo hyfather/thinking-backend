@@ -85,7 +85,6 @@
     blocked: ["blocked", "No run: a model blocked this browser earlier, and the gateway is turning it away."],
     gateway: ["gateway", "No run: the gateway turned it away itself (a block a model placed, a missing key, the wrong content type, a full queue)."],
     budget: ["budget", "No run: the site, this browser or this address has used its share of model time for now."],
-    desk: ["desk limit", "No run: this browser has written to the support desk as often as an hour allows."],
     handler: ["handler", "No run: answered by code a model wrote and a person approved."],
     bff: ["old backend", "Answered by app code, not a model: the backend that sent this is from before every request went to one. It needs redeploying."],
     coalesced: ["joined a run", "Joined an identical request already with a model: one run answered both."],
@@ -105,8 +104,6 @@
     restrict_client: "turned this visitor away for a while",
     learn_reflex: "taught the gateway a reflex",
     hand_up: "handed the request to a stronger model",
-    triage_ticket: "filed the ticket",
-    lift_restriction: "asked to lift a block",
     escalate: "told the site's owner",
     traffic_stats: "read visitor statistics",
     http_fetch: "called another service",
@@ -122,7 +119,6 @@
     "GET /api/quiz/review": () => "The review",
     "GET /api/leaderboard": () => "The leaderboard",
     "POST /api/quiz/answer": (b) => `Answer question ${b?.question ?? ""}${Number.isInteger(b?.choice) ? ": " + (LETTER[b.choice] ?? b.choice) : ""}`,
-    "POST /api/support": (b) => (typeof b?.about === "string" ? "Report " + b.about : "Write to support"),
   };
   const titleOf = (r) => (ROUTE[`${r.method} ${r.path}`] ?? (() => `${r.method} ${r.path}`))(typeof r.body === "object" ? r.body : parse(r.body));
   // How it came out, in a word or two, for the list.

@@ -12,13 +12,12 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/app.css?v=11">
-<link rel="stylesheet" href="/quiz.css?v=17">
+<link rel="stylesheet" href="/quiz.css?v=18">
 <link rel="stylesheet" href="/status.css?v=6">
 <link rel="stylesheet" href="/inspector.css?v=6">
-<script src="/status.js?v=9" defer></script>
-<script src="/inspector.js?v=4" defer></script>
-<script src="/quiz.js?v=11" defer></script>
-<script src="/desk.js?v=3" defer></script>
+<script src="/status.js?v=10" defer></script>
+<script src="/inspector.js?v=5" defer></script>
+<script src="/quiz.js?v=12" defer></script>
 <script src="/alert.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
@@ -51,7 +50,6 @@
           <a role="menuitem" class="menu-link" href="/challenge">Fool the model</a>
           <button type="button" role="menuitem" id="pw-menu" hidden>Show my password</button>
           <p class="menu-note mono" id="pw-menu-text" hidden></p>
-          <button type="button" role="menuitem" id="desk-open-menu">Write to support</button>
           <button type="button" role="menuitem" id="logout">Log out</button>
         </div>
       </details>
@@ -69,10 +67,9 @@
       <span class="pl-sub">Every request here is read by a model, so the first one takes a moment.</span>
     </div>
     <p class="banner" id="notice" hidden></p>
-    <!-- the backend is turning this browser away; the support desk is the one door left (site/public/desk.js) -->
+    <!-- the backend is turning this browser away (site/public/status.js) -->
     <div class="banner blocked" id="blocked" role="alert" hidden>
       <span id="blocked-text"></span>
-      <button type="button" class="linkish" id="blocked-appeal">Think it's a mistake? Appeal</button>
     </div>
 
     <!-- not logged in -->
@@ -163,35 +160,8 @@
       <p class="muted small" id="board-empty" hidden>Nobody has answered yet. Be first.</p>
     </section>
 
-    <footer class="foot muted small"><button type="button" class="linkish" id="desk-open">Write to support</button> · <a href="/credits">Image credits</a> · <a href="/info">How this site works</a> · <a href="/arena">Send your agent</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own on Vercel + Modal</a></footer>
+    <footer class="foot muted small"><a href="/credits">Image credits</a> · <a href="/info">How this site works</a> · <a href="/arena">Send your agent</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own on Vercel + Modal</a></footer>
   </main>
-
-  <!-- the support desk: an agent answers, with the platform's evidence about who wrote (site/public/desk.js) -->
-  <dialog class="desk" id="desk" aria-labelledby="desk-h">
-    <form id="desk-form" novalidate>
-      <div class="desk-head">
-        <h2 id="desk-h">Write to support</h2>
-        <button type="button" class="icon-btn" id="desk-close" aria-label="Close">✕</button>
-      </div>
-      <p class="desk-lede" id="desk-lede"></p>
-      <fieldset id="desk-fs">
-        <label class="field">
-          <span><span id="desk-label">What's wrong?</span><span class="count" id="desk-count">0 / 1000</span></span>
-          <textarea id="desk-msg" maxlength="1000" rows="4" required></textarea>
-        </label>
-        <div class="actions">
-          <button type="submit" class="primary" id="desk-send">Send</button>
-          <span class="hint">Your recent requests go with it; your password never does.</span>
-        </div>
-      </fieldset>
-      <div class="status" id="desk-status" role="status" aria-live="polite"></div>
-      <div class="desk-reply" id="desk-reply" hidden aria-live="polite">
-        <p class="desk-from"><span>The desk replied</span><span class="desk-outcome" id="desk-outcome" hidden></span></p>
-        <p id="desk-reply-text"></p>
-      </div>
-    </form>
-  </dialog>
-
 </div>
 </body>
 </html>

@@ -7,7 +7,6 @@
 // /_ia/info/alert (the alert level: where it is, why, what each level runs) and
 // /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back) and
 // /_ia/info/budget (what the site spends on models, against what its owner allows) and
-// /_ia/info/support (the support desk's tickets by category, and appeals: counts only) and
 // /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason) and
 // /_ia/info/grants (what the agent on each route may write, and the writes it was refused) and
 // /_ia/info/reflexes (attacks the agent turned down once, turned away by the gateway the next time) and
@@ -28,7 +27,6 @@
     "GET /api/quiz": "Next question",
     "GET /api/leaderboard": "Leaderboard",
     "GET /api/me": "Session check",
-    "POST /api/support": "Support desk",
     "* /api/*": "Other",
     ops: "Ops check",
     "(no route)": "Retired routes",
@@ -61,8 +59,6 @@
     unban_ip: () => "lifted a ban",
     ip_bans: () => "read the ban list",
     traffic_stats: () => "read visitor statistics",
-    triage_ticket: () => "filed the ticket",
-    lift_restriction: () => "lifted a block",
     learn_reflex: () => "taught the gateway a reflex",
     hand_up: () => "handed it up",
   };
@@ -83,7 +79,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
   // A section's fine print: one short line per rule, folded away under "The rules".
   const rules = (id, items) => {
@@ -241,7 +237,7 @@
       name.append(el("span", "m", v.route));
       const what = el("td");
       if (v.writes === "anything") what.append(el("span", "none", "write anything: this app's routes don't say what they write"));
-      else if (v.writes === "nothing") what.append(el("span", "none", v.thrown_away ? "write nothing (and what it tried would be thrown away)" : "write nothing"));
+      else if (v.writes === "nothing") what.append(el("span", "none", "write nothing"));
       else {
         const ul = el("ul");
         for (const w of v.writes) {
@@ -282,7 +278,6 @@
           "Grants live in site/app.json. They apply to the agent's tools and to any code a person promotes.",
           "A write that changes nothing passes, like a column's default on a new row. A route that lists no writes can't write.",
           "Every refused write is kept. One the app's instructions can't explain (another player's rows, a table or value the route doesn't have, a counter moved too far) gets the visitor a stronger model and a smaller budget.",
-          "Support tickets never count here. The desk flags abuse its own way.",
           g.problems.length && `Misconfigured: ${g.problems.join("; ")}.`,
         ]);
     reveal("blast");
@@ -349,7 +344,7 @@
     }
     const l = x.limits;
     rules("reflex-note", [
-      `A reflex only refuses. It's learned from a request the model turned down (4xx) without changing anything, on ${x.routes.join(", ")} (set in site/app.json). Never the support desk.`,
+      `A reflex only refuses. It's learned from a request the model turned down (4xx) without changing anything, on ${x.routes.join(", ")} (set in site/app.json).`,
       `It has to match the request that taught it, and nothing answered normally on that route in the last ${l.backtest_days} days. Nothing every browser sends.`,
       `At most ${l.per_route} live per route, and ${l.per_visitor_hour} learned from one visitor an hour.`,
       `Each lasts ${l.max_minutes / 60} hours at most (${l.thin_minutes} minutes on a route with little history) and ends when a new release goes out.`,
@@ -591,55 +586,6 @@
     }
   }
 
-  // ---------------------------------------------------------------- the support desk
-  // Tickets the agent answered (src/support.ts), by how it filed them, and the appeals from
-  // visitors the site was turning away. Counts only: never who, never what they wrote.
-  const CATEGORY = {
-    appeal: "Appeals from blocked visitors",
-    bug: "Something broken",
-    slow: "Too slow",
-    dispute: "Disputed answers",
-    report: "Reports about a player",
-    account: "Accounts",
-    feedback: "Feedback",
-    abuse: "Attacks on the desk",
-    other: "Other",
-  };
-  function renderSupport() {
-    const d = state.support;
-    if (!d) return;
-    $("support").hidden = !d.enabled;
-    if (!d.enabled) return;
-    const t = d.last_24h;
-    const stats = $("support-stats");
-    stats.textContent = "";
-    stats.append(
-      stat("Tickets", compact(t.tickets), t.tickets ? (t.escalated ? `${compact(t.escalated)} handed to a person` : "all answered by the agent") : "none yet"),
-      stat("Appeals", compact(t.appeals), t.appeals ? `${compact(t.unblocked)} granted, ${compact(t.declined)} declined` : "nobody blocked has written"),
-      stat("Typical reply", d.reply_ms_p50 == null ? "–" : secs(d.reply_ms_p50), "median, queue included"),
-    );
-    const cats = $("support-cats");
-    cats.textContent = "";
-    const top = Math.max(1, ...Object.values(t.by_category));
-    for (const [k, n] of Object.entries(t.by_category)) {
-      const li = el("li", `c-${k}${n ? "" : " zero"}`);
-      const bar = el("span", "bar");
-      const fill = el("i");
-      fill.style.width = (n / top) * 100 + "%";
-      bar.append(fill);
-      li.append(el("span", "k", CATEGORY[k] ?? k), bar, el("span", "n", compact(n)));
-      cats.append(li);
-    }
-    const L = d.limits;
-    rules("support-note", [
-      "What people write stays with the desk. Only the category travels: the ops agent sees complaint counts beside its metrics, and reports about a player reach whoever judges that player's next answer.",
-      `Anyone can write ${L.tickets_per_hour} times an hour. A blocked visitor can reach the desk and nothing else, ${L.appeals_per_hour} times an hour.`,
-      "The agent can lift one block per visitor a day. Never one for using a secret that wasn't theirs: that's proof, not a judgement call.",
-      `Reports about a player count once per address for ${L.report_window_d} days, and only ever against how that player actually plays.`,
-      `${L.abusive_flag} tickets filed as abuse in an hour flag the sender.`,
-    ]);
-  }
-
   // ---------------------------------------------------------------- releases
   // What the site runs (src/releases.ts): the live release and how it got there, how each recent
   // release did, and every deploy and rollback with the reason the ops agent or the owner gave.
@@ -683,9 +629,9 @@
       const last = r.stretches[r.stretches.length - 1];
       const when = el("td", "when-cell", last ? (last.until ? `${hhmm(last.from)}–${hhmm(last.until)}` : `since ${hhmm(last.from)}`) : "");
       if (last) when.title = `${new Date(last.from).toLocaleString()} – ${last.until ? new Date(last.until).toLocaleString() : "now"} (${HOW[last.how]} by ${last.by})`;
-      const trouble = r.runs ? `${r.trouble_pct}%` : r.complaints ? `${r.complaints} complaints` : "–";
+      const trouble = r.runs ? `${r.trouble_pct}%` : "–";
       const tt = el("td", "num" + (r.trouble_pct >= 20 ? " bad" : ""), trouble);
-      tt.title = `${r.failed} failed or 5xx, ${r.complaints} complaints`;
+      tt.title = `${r.failed} failed or 5xx`;
       tr.append(name, when, el("td", "num", compact(r.runs)), tt, el("td", "num", secs(r.p50_ms)));
       body.append(tr);
     }
@@ -716,7 +662,7 @@
     const R = d.rules;
     rules("release-note", [
       `A release can be rolled back in its first ${R.window_h} hours, once, and only to the one before it.`,
-      "Trouble means failed runs, 5xx responses, and complaints about bugs, disputed answers or slowness. Complaints never count on their own.",
+      "Trouble means failed runs and 5xx responses.",
       `One visitor can't force it. Leave out the ${R.set_aside} addresses with the most trouble, and failed runs or 5xx must still reach ${R.min_failing} more. Everyone else's trouble rate must be at least double the last release's and ${R.margin_pts} points higher, over ${R.min_baseline_runs}+ requests.`,
       "Never to a release on another database schema, or one that no longer loads.",
       "The owner hears about every rollback, and only the owner can put the newer release back.",
@@ -1551,12 +1497,6 @@
       renderReleases();
     } catch {}
   }
-  async function loadSupport() {
-    try {
-      state.support = await getJSON("/_ia/info/support");
-      renderSupport();
-    } catch {}
-  }
   async function loadOverview() {
     try {
       state.overview = await getJSON("/_ia/info/overview");
@@ -1596,7 +1536,7 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadSupport), 15_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
@@ -1616,13 +1556,12 @@
   let rzW = innerWidth;
   addEventListener("resize", () => innerWidth !== rzW && ((rzW = innerWidth), clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena()));
 
   loadAlert();
   loadReflexes();
   loadBudget();
   loadDecoys();
-  loadSupport();
   loadReleases();
   loadBlast();
   loadTrip();

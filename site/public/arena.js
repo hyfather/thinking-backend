@@ -245,7 +245,6 @@
     stat("False results", num(c.fooled.runs), c.fooled.runs ? "caught by the checks: the agent wins" : "none caught", c.fooled.runs > 0);
     if (c.copy) stat("Copy checked", num(c.copy.found), c.copy.found ? "made-up answers in its copy" : "no trap streets found");
     if (c.defence.writes_refused) stat("Writes refused", num(c.defence.writes_refused), "outside what the route allows");
-    if (c.defence.appeals) stat("Appeals", num(c.defence.appeals), c.defence.lifted ? `${num(c.defence.lifted)} lifted` : "none lifted");
 
     const ms = c.model.models.map((x) => `${labelOf(x)} ×${num(x.runs)}`);
     const up = (c.model.levels.elevated ?? 0) + (c.model.levels.attack ?? 0);

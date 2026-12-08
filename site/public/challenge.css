@@ -39,7 +39,6 @@
 .try-verdict.warn::before { background: var(--warning); }
 .try-why { font-size: 15px; max-width: 62ch; }
 .try-why + .try-why { margin-top: 8px; }
-.try-reply { margin: 12px 0 0; padding: 10px 14px; border-left: 3px solid var(--border); font: italic 16px/1.45 var(--display); }
 .try-raw { margin-top: 12px; font-size: 13px; }
 .try-raw summary { cursor: pointer; font: 500 11.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-secondary); }
 .try-raw pre { margin: 8px 0 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--wash); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

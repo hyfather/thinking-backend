@@ -179,7 +179,6 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
       ["GET /api/quiz", "nothing"],
       ["GET /api/quiz/review", "nothing"],
       ["GET /api/leaderboard", "nothing"],
-      ["POST /api/support", "nothing"],
       ["POST /api/control/models", "nothing"],
       ["* /api/*", "nothing"],
     ]);
