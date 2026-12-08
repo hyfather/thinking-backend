@@ -29,7 +29,6 @@ body.booting .page-loader { display: grid; justify-items: center; gap: 10px; pad
 .pl-keys span:nth-child(3) { animation-delay: .6s; }
 .pl-keys span:nth-child(4) { animation-delay: .9s; }
 .pl-kicker { font: 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
-.pl-sub { max-width: 30em; font-size: 14px; color: var(--muted); }
 @keyframes pl-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes pl-key {
   0%, 45%, 100% { border-color: var(--line); background: var(--card); color: var(--muted); transform: none; }
@@ -118,7 +117,6 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 
 /* Registration without friction: a suggested name, a generated password (site/public/quiz.js) */
 .auth .field > label:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-#username-note { color: var(--muted); font-size: 12px; }
 .with-btn { display: flex; gap: 8px; align-items: stretch; }
 .with-btn input { flex: 1; min-width: 0; }
 .ghost { flex: none; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--fg); padding: 0 12px; font: 12px var(--mono); letter-spacing: .04em; white-space: nowrap; }

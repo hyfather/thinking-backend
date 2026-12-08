@@ -1,28 +1,41 @@
 /* /admin: the owner's page for picking the models the loop runs on. On top of info.css. */
 .admin main { padding-bottom: 80px; }
+/* Locked: one small field in the middle of the page and nothing else, the inspector included. */
+.admin.locked { padding-bottom: 0 !important; }
+.admin.locked .insp { display: none; }
+.admin.locked main { padding-bottom: 0; }
+.ad-gate { min-height: calc(100vh - 53px); min-height: calc(100dvh - 53px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding-bottom: 14vh; }
+.ad-gate input { width: 220px; max-width: 100%; text-align: center; font: 14px/1.4 var(--mono); color: var(--text-primary); background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 8px 4px; outline: none; transition: border-color .15s, opacity .15s; }
+.ad-gate input::placeholder { color: var(--deemph); font-family: var(--font-sans); }
+.ad-gate input:focus { border-bottom-color: var(--text-primary); }
+.ad-gate input[aria-invalid="true"] { border-bottom-color: var(--critical); animation: ad-shake .28s; }
+.ad-gate.checking input { opacity: .45; }
+.ad-gate-note { min-height: 1.5em; max-width: 46ch; text-align: center; font-size: 12.5px; color: var(--critical); }
+@keyframes ad-shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+@media (prefers-reduced-motion: reduce) { .ad-gate input[aria-invalid="true"] { animation: none; } }
+.ad-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 40px 0 20px; }
+.ad-top h1 { font: 700 28px/1.1 var(--display); letter-spacing: -.02em; }
 .ad-card { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-xs); padding: 20px 22px 22px; margin-bottom: 20px; }
 .ad-card h2 { font: 700 20px/1.2 var(--display); letter-spacing: -.01em; margin-bottom: 14px; }
-.ad-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .ad-link { background: none; border: 0; padding: 0; color: var(--text-secondary); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .ad-link:hover { color: var(--text-primary); }
-.ad-note { color: var(--text-secondary); font-size: 13.5px; line-height: 1.5; margin-top: 10px; max-width: 76ch; }
-.ad-note.bad { color: var(--critical); }
+.ad-note { color: var(--text-secondary); font-size: 13.5px; line-height: 1.5; margin-bottom: 4px; max-width: 76ch; }
 .ad-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-top: 14px; }
 .ad-grow { flex: 1 1 260px; }
 .ad-field { display: block; margin-top: 14px; }
 .ad-row .ad-field { margin-top: 0; }
 .ad-field .label { display: block; color: var(--text-secondary); margin-bottom: 6px; }
-.ad-field small { display: block; color: var(--text-secondary); font-size: 12.5px; margin-top: 5px; }
 .ad-field input, .ad-field textarea { width: 100%; box-sizing: border-box; font: 14px/1.4 var(--mono); color: var(--text-primary); background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow-2xs); padding: 9px 10px; }
 .ad-field textarea { font-family: inherit; font-size: 15px; resize: vertical; }
 .ad-field input::placeholder, .ad-field textarea::placeholder { color: var(--deemph); }
 .ad-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 2px 20px; }
 .btn[disabled] { opacity: .5; cursor: default; }
-.ad-scroll { overflow-x: auto; margin-top: 12px; }
+.ad-scroll { overflow-x: auto; }
+.ad-note + .ad-scroll { margin-top: 12px; }
 .ad-table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
 .ad-table th { text-align: left; font: 500 11.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-secondary); padding: 0 12px 8px 0; border-bottom: 1px solid var(--axis); }
 .ad-table td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
-.ad-table td b { display: block; font-weight: 600; }
+.ad-table td b { font-weight: 600; }
 .ad-table td span { color: var(--text-secondary); font-size: 12.5px; }
 .ad-table code, .ad-changes code { font: 13px var(--mono); overflow-wrap: anywhere; }
 .ad-tag { display: inline-block; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 2px 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-secondary); }

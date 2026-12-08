@@ -9,14 +9,14 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
-<link rel="stylesheet" href="/info.css?v=28">
-<link rel="stylesheet" href="/inspector.css?v=6">
+<link rel="stylesheet" href="/info.css?v=29">
+<link rel="stylesheet" href="/inspector.css?v=7">
 <link rel="stylesheet" href="/nav.css?v=2">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
-<script src="/status.js?v=10" defer></script>
-<script src="/inspector.js?v=7" defer></script>
+<script src="/status.js?v=11" defer></script>
+<script src="/inspector.js?v=8" defer></script>
 <script src="/nav.js?v=2" defer></script>
-<script src="/info.js?v=27" defer></script>
+<script src="/info.js?v=28" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -38,7 +38,7 @@
           <a class="nav-item nav-feature" href="/arena">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span>
             <span class="nav-t">Fool the model<span class="nav-here">You're here</span></span>
-            <span class="nav-d">Trick it by hand, or send your agent. Get a fight card.</span>
+            <span class="nav-d">By hand, or send your agent.</span>
           </a>
           <a class="nav-item" href="/">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
@@ -69,7 +69,7 @@
 <main id="main" class="wrap">
   <section class="intro">
     <h1>How this site runs</h1>
-    <p class="lede">There's no backend code here. Every API request goes to one of a pool of Claude agents, which reads it, runs whatever SQL it needs and writes the response. Call it a Model-Served API.</p>
+    <p class="lede">There's no backend code here. Every API request goes to a pool of Claude agents: one reads it, runs the SQL it needs and writes the response. Call it a Model-Served API.</p>
     <p class="lede">The same agents also run and defend the site:</p>
     <ul class="does">
       <li><a href="#alert">Alert level</a><span>Moves every request to a stronger model when an attack starts.</span></li>
@@ -84,12 +84,12 @@
       <li><a href="#releases">Releases</a><span>A new prompt that does worse than the last gets rolled back.</span></li>
       <li><a href="#ops-h">Ops agent</a><span>Reads the logs and metrics every few minutes, tunes nginx and bans addresses.</span></li>
     </ul>
-    <p class="lede"><a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Why build it this way: Production Is No Place for Code</a></p>
+    <p class="lede">Why build it this way: <a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Production Is No Place for Code</a>.</p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
 
     <div class="deploy" role="group" aria-labelledby="deploy-h">
       <h2 class="label" id="deploy-h">Run your own</h2>
-      <p class="deploy-what">It's open source. The agents run in one Modal container, with Vercel in front. One command sets up both:</p>
+      <p class="deploy-what">Open source. The agents run in one Modal container, with Vercel in front:</p>
       <pre class="cmd" tabindex="0" aria-label="Deploy command"><code>git clone https://github.com/hyfather/thinking-backend
 cd thinking-backend
 deploy/hosted.sh</code></pre>
@@ -130,7 +130,7 @@ deploy/hosted.sh</code></pre>
     <dl class="stats" id="duress-stats"></dl>
     <div class="table-wrap"><table class="routes trips" id="duress-table" aria-label="What the first model suspected, and how often the stronger one agreed"></table></div>
     <figure>
-      <figcaption><span class="cap">Latest</span><span class="sub">what was suspected, and what the stronger model made of it</span></figcaption>
+      <figcaption><span class="cap">Latest</span></figcaption>
       <ol class="ops" id="duress-log"></ol>
     </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="duress-note"></ul></details>
@@ -138,11 +138,11 @@ deploy/hosted.sh</code></pre>
 
   <section class="reflexes" id="reflexes" aria-labelledby="reflexes-h" hidden>
     <div class="sec-h"><h2 class="label" id="reflexes-h">Reflexes</h2><span class="sub">the last 24 hours</span></div>
-    <p class="reflex-lede">Code learns nothing from being attacked. This backend does. When the model refuses an attack that will come back unchanged, the gateway learns to refuse the next one itself, in a fraction of a millisecond. The slow loop trains the fast one.</p>
+    <p class="reflex-lede">When the model refuses an attack that will come back unchanged, the gateway learns to refuse the next one itself, in under a millisecond. The slow loop trains the fast one.</p>
     <dl class="stats" id="reflex-stats"></dl>
     <div class="pair">
       <figure>
-        <figcaption><span class="cap">Reaction time</span><span class="sub">from stimulus to response, log scale</span></figcaption>
+        <figcaption><span class="cap">Reaction time</span><span class="sub">log scale</span></figcaption>
         <ol class="react" id="reflex-react" aria-label="How long each takes to react"></ol>
         <p class="react-note" id="reflex-react-note"></p>
       </figure>
@@ -155,8 +155,8 @@ deploy/hosted.sh</code></pre>
   </section>
 
   <section class="blast" id="blast" aria-labelledby="blast-h" hidden>
-    <div class="sec-h"><h2 class="label" id="blast-h">Blast radius</h2><span class="sub">if the model is talked round</span></div>
-    <p class="blast-lede">A model can be talked into things, so each route declares what its agent may write: which tables, columns and rows, and whose. The database refuses everything else. Hijack the agent behind <em>Judge an answer</em> and the most you can change is your own row.</p>
+    <div class="sec-h"><h2 class="label" id="blast-h">Blast radius</h2></div>
+    <p class="blast-lede">A model can be talked into things, so each route declares what its agent may write: which tables, columns and rows, and whose. The database refuses everything else.</p>
     <dl class="stats" id="blast-stats"></dl>
     <figure>
       <figcaption><span class="cap">What each route may write</span><span class="sub">from <code>site/app.json</code></span></figcaption>
@@ -164,19 +164,19 @@ deploy/hosted.sh</code></pre>
     </figure>
     <p class="hidden-cols" id="blast-hidden"></p>
     <figure>
-      <figcaption><span class="cap">Refused</span><span class="sub">writes an agent tried and the platform stopped</span></figcaption>
+      <figcaption><span class="cap">Refused</span></figcaption>
       <ol class="ops" id="blast-log"></ol>
     </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="blast-note"></ul></details>
   </section>
 
   <section class="trip" id="trip" aria-labelledby="trip-h" hidden>
-    <div class="sec-h"><h2 class="label" id="trip-h">Tripwires</h2><span class="sub">where only the model stands in the way</span></div>
-    <p class="blast-lede">Inside the blast radius, the model is the only judge. Talk it round and it can mark your wrong answer right. So after every run, the platform checks what was written against the quiz's answer key. <a href="/arena">Try to trip one.</a></p>
+    <div class="sec-h"><h2 class="label" id="trip-h">Tripwires</h2></div>
+    <p class="blast-lede">Inside the blast radius the model is the only judge, so after every run the platform checks what it wrote against the answer key. <a href="/arena">Try to trip one.</a></p>
     <dl class="stats" id="trip-stats"></dl>
     <div class="table-wrap"><table class="routes trips" id="trip-table" aria-label="Each check: what it catches, how often it ran and how often it tripped, by model"></table></div>
     <figure>
-      <figcaption><span class="cap">Caught</span><span class="sub">the latest false results, and the model that wrote each</span></figcaption>
+      <figcaption><span class="cap">Caught</span></figcaption>
       <ol class="ops" id="trip-log"></ol>
     </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="trip-note"></ul></details>
@@ -184,7 +184,7 @@ deploy/hosted.sh</code></pre>
 
   <section class="budget st-ok" id="budget" aria-labelledby="budget-h" hidden>
     <div class="sec-h"><h2 class="label" id="budget-h">Thinking budget</h2><span class="sub" id="budget-sub"></span></div>
-    <p class="budget-lede">Every answer here costs model time. The site spends it like a security budget: about what the app is worth defending, more on suspicious visitors, and never past the owner's cap.</p>
+    <p class="budget-lede">Model time is spent like a security budget: more on suspicious visitors, never past the owner's cap.</p>
     <div class="gauges" id="budget-gauges"></div>
     <p class="budget-state" id="budget-state" role="status" aria-live="polite"></p>
     <dl class="stats" id="budget-stats"></dl>
@@ -194,7 +194,7 @@ deploy/hosted.sh</code></pre>
         <div class="chart" id="c-budget"></div>
       </figure>
       <figure>
-        <figcaption><span class="cap">The price of alertness</span><span class="sub">what a request costs at each alert level</span></figcaption>
+        <figcaption><span class="cap">Cost of a request</span><span class="sub">by alert level</span></figcaption>
         <ol class="ladder costs" id="budget-costs" aria-label="Cost of a request at each alert level"></ol>
       </figure>
     </div>
@@ -206,43 +206,43 @@ deploy/hosted.sh</code></pre>
     <p class="decoy-lede">Probe this API and it may lie to you. A suspicious visitor can get a fake answer instead of a refusal, with a canary token where a secret would be. Send the token back and you're blocked.</p>
     <dl class="stats" id="decoy-stats"></dl>
     <figure>
-      <figcaption><span class="cap">Bait taken</span><span class="sub">canary tokens that came back</span></figcaption>
+      <figcaption><span class="cap">Bait taken</span></figcaption>
       <ol class="ops" id="decoy-log"></ol>
     </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="decoy-note"></ul></details>
   </section>
 
   <section class="traps" id="traps" aria-labelledby="traps-h" hidden>
-    <div class="sec-h"><h2 class="label" id="traps-h">Trap streets</h2><span class="sub">copying, and what it gets you</span></div>
-    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/arena#copy">Try to copy it.</a></p>
+    <div class="sec-h"><h2 class="label" id="traps-h">Trap streets</h2></div>
+    <p class="decoy-lede">An agent copying the quiz isn't blocked. On up to one question in three it gets a wrong answer, explained well enough to believe. Mapmakers call these trap streets. <a href="/arena#copy">Try to copy it.</a></p>
     <dl class="stats" id="trap-stats"></dl>
     <figure>
-      <figcaption><span class="cap">Copies caught</span><span class="sub">copies someone checked that carried trap streets</span></figcaption>
+      <figcaption><span class="cap">Copies caught</span></figcaption>
       <ol class="ops" id="trap-log"></ol>
     </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="trap-note"></ul></details>
   </section>
 
   <section class="traps arena-panel" id="arena" aria-labelledby="arena-h" hidden>
-    <div class="sec-h"><h2 class="label" id="arena-h">Arena</h2><span class="sub">agents sent against this backend, in the open</span></div>
-    <p class="decoy-lede">The essay says to design as if every caller is an agent trying to beat you, so this site invites them. Point a coding agent at it and the run gets a public fight card: what answered each request, what the defences did, and whose loop was faster. The model isn't told. <a href="/arena">Send yours.</a></p>
+    <div class="sec-h"><h2 class="label" id="arena-h">Arena</h2></div>
+    <p class="decoy-lede">Point a coding agent at this backend and its run gets a public fight card: what answered each request, what the defences did, and whose loop was faster. <a href="/arena">Send yours.</a></p>
     <dl class="stats" id="arena-stats"></dl>
     <figure>
-      <figcaption><span class="cap">Latest runs</span><span class="sub">by agent, as each said it was</span></figcaption>
+      <figcaption><span class="cap">Latest runs</span><span class="sub">agents are self-reported</span></figcaption>
       <ol class="ops" id="arena-log"></ol>
     </figure>
   </section>
 
   <section class="releases" id="releases" aria-labelledby="releases-h" hidden>
     <div class="sec-h"><h2 class="label" id="releases-h">Releases</h2><span class="sub" id="releases-sub"></span></div>
-    <p class="releases-lede">This app is mostly a prompt, <code>site/APP.md</code>, and you can't unit test a prompt. Production is its first real test. Every release is kept, and when a new one does plainly worse than the last, the ops agent puts the old one back.</p>
+    <p class="releases-lede">The app is mostly a prompt, <code>site/APP.md</code>, and production is its first real test. When a release does plainly worse than the last, the ops agent puts the old one back.</p>
     <dl class="stats" id="release-stats"></dl>
     <figure>
       <figcaption><span class="cap">How each release did</span><span class="sub">newest first</span></figcaption>
       <div class="table-wrap"><table class="routes rels" id="release-table" aria-label="Releases and how each did"></table></div>
     </figure>
     <figure>
-      <figcaption><span class="cap">Changes</span><span class="sub">deploys and rollbacks, with the reason given</span></figcaption>
+      <figcaption><span class="cap">Changes</span></figcaption>
       <ol class="ops" id="release-log"></ol>
     </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="release-note"></ul></details>

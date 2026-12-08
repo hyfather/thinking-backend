@@ -154,7 +154,6 @@
 .insp-push { animation: insp-push .28s cubic-bezier(.2, .8, .2, 1) both; }
 .insp-pop { animation: insp-pop .28s cubic-bezier(.2, .8, .2, 1) both; }
 .insp-none { margin: 12px 2px; color: var(--i-muted); max-width: 72ch; }
-.insp-hello { margin-top: 18px; font-size: 14px; }
 .insp-hint { margin: 10px 2px 0; color: var(--i-muted); font-size: 12px; max-width: 90ch; }
 .insp-head { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
 .insp-titles { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; }
