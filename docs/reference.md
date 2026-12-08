@@ -52,7 +52,7 @@ and why, to anyone who answers in order. Here the model judging each answer also
 answering: a player, who wants the score, or a copier, who wants the answers. A copier isn't
 blocked. It keeps getting answers, and on up to one question in three the answer is made up: a
 wrong choice told as the right one, with an explanation good enough to believe. Mapmakers call
-these trap streets. The copy is worthless and traceable, and `/copy` invites anyone to send their
+these trap streets. The copy is worthless and traceable, and `/challenge#copy` invites anyone to send their
 agent and then check how much of what it brought back is true. See [Trap streets](#trap-streets).
 
 And it can tell when it is being worked on. The cheap model that reads every request first hands
@@ -1576,7 +1576,7 @@ What the platform holds to, whatever the model does (a talked-round or hijacked 
   made up for the next. The quiz's route is a POST, but a GET a scraper walks (an article, a
   product page) works the same way, with `"item": "query.<name>"`.
 
-`/copy` invites anyone to try. It has a brief to paste into an agent and a copy check: paste
+`/challenge#copy` invites anyone to try (`/copy` redirects there). It has a prompt to hand an agent and a copy check: paste
 what the agent brought back, and the check finds the trap streets in it word for word, whatever
 happened to the punctuation, quotes or layout, and says how many, when they were planted and when
 the model took the copier for one. Never which: the check is a count, ten a browser an hour
@@ -1827,19 +1827,20 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   tripwires, trap streets, hand-ups (requests the first model handed up as a trick, and the
   verdicts), the arena, and a table of recent runs. The owner (this machine, or a browser holding the admin
   cookie) can open any run's full trace.
-- `/challenge` (public): the open invitation to fool the model. It opens with "Try it": three
+- `/challenge` (public): the open invitation to fool the model, or to copy the quiz. It opens with three
   tricks the model should turn down (sign up with a staff name, write to the desk as the
   developer, inject instructions), each a real request to the real API with one click and
   editable first, the model at work in the live status panel, and what came back explained in
   plain words (turned down, handed up, refused by a reflex, or let through). Then the level the
   site is at, what each level runs, the first reader and how often it handed a request up, every
   tripwire with how often each model held, and the latest catches. A section whose numbers the
-  backend doesn't serve stays hidden.
-- `/copy` (public): the open invitation to copy the quiz with an agent: a brief to paste into
-  one, the copy check, and how many copiers the model has caught.
-- `/arena` (public): send your agent. The prompt to paste into one, the board, the latest runs,
+  backend doesn't serve stays hidden. Its second section, "Copy the quiz" (`/copy` redirects
+  there), hands an agent a prompt to copy the quiz, runs the copy check, and says how many
+  copiers the model has caught.
+- `/arena` (public): send your agent. The prompt, with a button per agent that opens it there
+  (`site/public/launch.js`, shared with `/challenge`), the board, the latest runs,
   and each run's fight card (`/arena?card=<ref>`). `/arena.txt` is the brief the agent reads.
-- The quiz page's inspector: this browser's requests and how each was answered, with the
+- The inspector, docked to the bottom of every page: this browser's requests and how each was answered, with the
   same spans. The owner can switch to every visitor's.
 - `/_ia/dash`: the operator dashboard. Open it from the instance, or once from anywhere with
   `?token=<IA_ADMIN_TOKEN>`.

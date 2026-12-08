@@ -105,3 +105,28 @@
   .rung.here { border-top: 3px solid var(--lvl); }
   .challenge .navlinks { gap: 14px; font-size: 13.5px; }
 }
+
+/* 2 · copy the quiz: the traps right now, the prompt (launch.css), and the check */
+.copy .lede { font-size: 16px; max-width: 68ch; }
+.copy .now { --lvl: var(--accent); margin: 14px 0 20px; }
+.copy .looks { margin-top: 14px; max-width: 76ch; font-size: 14.5px; }
+.copy .looks summary { cursor: pointer; color: var(--text-secondary); font-size: 14px; }
+.copy .looks summary:hover { color: var(--text-primary); }
+.copy .looks p { margin-top: 8px; }
+.copy .looks a { color: var(--accent); text-underline-offset: 3px; }
+.copy .sub-h { margin: 28px 0 10px; font: 700 20px/1.25 var(--serif); letter-spacing: -.01em; }
+.copy .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.copy .size { font: 12px var(--mono); color: var(--text-secondary); }
+.check { max-width: 80ch; }
+.check .lbl { display: block; margin-bottom: 8px; font-size: 15px; }
+.check textarea { display: block; width: 100%; min-height: 150px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 0; background: var(--wash); color: var(--text-primary); font: 13px/1.55 var(--mono); resize: vertical; }
+.check textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.challenge button.btn[disabled] { opacity: .55; cursor: progress; }
+.verdict { margin-top: 18px; padding: 16px 18px; border: 1px solid var(--border); border-left: 3px solid var(--deemph); max-width: 80ch; }
+.verdict.caught { border-left-color: var(--critical); }
+.verdict.clean { border-left-color: var(--good); }
+.verdict .big { font: 700 clamp(22px, 3.4vw, 30px)/1.2 var(--serif); letter-spacing: -.01em; }
+.verdict.caught .big em { font-style: normal; color: var(--critical); }
+.verdict p + p { margin-top: 8px; }
+.verdict a { color: var(--accent); }
+.verdict .actions { margin-top: 14px; }

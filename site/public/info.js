@@ -493,7 +493,7 @@
 
   // ---------------------------------------------------------------- trap streets
   // Copiers the agent marked and the trap streets it made up for them (src/traps.ts), and the
-  // copies anyone checked on /copy. Counts and times only: never who, never which answers.
+  // copies anyone checked on /challenge. Counts and times only: never who, never which answers.
   function renderTraps() {
     const t = state.traps;
     if (!t) return;
@@ -516,7 +516,7 @@
       log.append(li);
     }
     const one = t.routes[0]?.one_in ?? 3;
-    $("trap-note").textContent = `Only an account or a browser the model judged to be copying gets trap streets, on about one question in ${one} that the platform picks for it, and only where its answer was wrong: whether an answer was right, and the score, always stay true. No agent can read back which answers were made up, so none can be talked into saying. A mark lasts ${t.mark_days} days, or until the owner lifts it. Anyone can check a copy on /copy, ${t.checks_per_hour} times an hour: it says how many trap streets a copy carries and when they were planted, never which.`;
+    $("trap-note").textContent = `Only an account or a browser the model judged to be copying gets trap streets, on about one question in ${one} that the platform picks for it, and only where its answer was wrong: whether an answer was right, and the score, always stay true. No agent can read back which answers were made up, so none can be talked into saying. A mark lasts ${t.mark_days} days, or until the owner lifts it. Anyone can check a copy on /challenge, ${t.checks_per_hour} times an hour: it says how many trap streets a copy carries and when they were planted, never which.`;
   }
 
   // ---------------------------------------------------------------- the arena

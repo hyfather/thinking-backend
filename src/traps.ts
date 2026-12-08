@@ -422,7 +422,7 @@ export function publicCheck(r: CheckResult): { words: number; found: number; cop
   const min = (t: number) => Math.floor(t / 60_000) * 60_000;
   return { words: r.words, found: r.found, copies: r.copies.map((c) => ({ ...c, from: min(c.from), to: min(c.to), marked_at: c.marked_at === null ? null : min(c.marked_at) })) };
 }
-// Every check is kept (trap_checks): the counts on /info and /copy, and for the owner which
+// Every check is kept (trap_checks): the counts on /info and /challenge, and for the owner which
 // copier a copy came from and who checked it. Never throws.
 export function noteCheck(db: DB, r: CheckResult, who: { client: string; addr: string; ip: string }, now = Date.now()): void {
   try {
@@ -441,7 +441,7 @@ export function noteCheck(db: DB, r: CheckResult, who: { client: string; addr: s
   }
 }
 
-// ---------- what anyone may see (/info, /copy): counts, never who or what ----------
+// ---------- what anyone may see (/info, /challenge): counts, never who or what ----------
 
 export function trapSummary(db: DB, app: AppConfig, now = Date.now()) {
   const day = now - DAY_MS;

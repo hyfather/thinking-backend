@@ -139,8 +139,6 @@ body.quiz {
 .fool-link .short { display: none; }
 @media (max-width: 480px) { .fool-link .long { display: none; } .fool-link .short { display: inline; } }
 @media (max-width: 700px) { .navlinks:has(> .account:not([hidden])) > .fool-link { display: none; } }
-/* the copy challenge: only where there is room; everywhere else it is in the menu, and on /challenge */
-@media (max-width: 1040px) { .navlinks > .copy-link { display: none; } }
 /* the arena, the site's headline: in the accent, and in the nav for longer than the challenges; on a
    phone, the menu leads there */
 .navlinks > a.arena-link { color: var(--accent); font-weight: 600; }

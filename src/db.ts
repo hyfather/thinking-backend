@@ -387,7 +387,7 @@ CREATE INDEX IF NOT EXISTS traps_at ON traps(at);
 CREATE INDEX IF NOT EXISTS traps_copier ON traps(copier, at);
 CREATE INDEX IF NOT EXISTS traps_expires ON traps(expires_at);
 
--- Every copy check (the public form on /copy, and \`ia traps check\`): the public counts, and for
+-- Every copy check (the public form on /challenge, and \`ia traps check\`): the public counts, and for
 -- the owner which copiers a copy came from and who checked it.
 CREATE TABLE IF NOT EXISTS trap_checks (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
