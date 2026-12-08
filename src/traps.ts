@@ -92,7 +92,6 @@ export function checkTraps(r: RouteConfig, i: number, app: AppConfig, p: string[
     else if (!r.writes || r.writes === "*" || !Object.hasOwn(r.writes, (o.column as string).split(".")[0]))
       p.push(`${at}.column: the route's "writes" must grant ${(o.column as string).split(".")[0]}, so that the platform can keep ${o.column} to trap streets`);
   }
-  if (r.support === true) p.push(`routes[${i}]: a support route can't have trap streets`);
   if (r.decoys === true) p.push(`routes[${i}]: a route that allows decoys can't also have trap streets (decoys are for paths no player uses)`);
 }
 

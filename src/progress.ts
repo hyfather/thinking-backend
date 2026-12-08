@@ -160,10 +160,6 @@ function toolText(name: string, args: string, error: boolean, table?: string, re
         return ["taught the gateway a reflex", "teach the gateway a reflex"];
       case "hand_up":
         return ["handed it up to a stronger model", "hand it up to a stronger model"];
-      case "triage_ticket":
-        return ["triaged the ticket", "triage the ticket"];
-      case "lift_restriction":
-        return ["lifted a block", "lift a block"];
       case "list_models":
         return ["looked through the model catalog", "look through the model catalog"];
       case "set_models":

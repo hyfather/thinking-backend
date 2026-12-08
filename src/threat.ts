@@ -1,7 +1,6 @@
 import type { AccessContext } from "./access.ts";
 import { type DB, event, heartbeat } from "./db.ts";
 import { log } from "./log.ts";
-import { ABUSIVE_FLAG } from "./support.ts";
 
 // Alert levels: how much intelligence the site spends on a request right now.
 //
@@ -337,9 +336,6 @@ export function visitorFlags(a: AccessContext | null | undefined): string[] {
   // in the favour of the account they're logged in as: proof that an agent was talked round.
   const tripped = a.tripwires?.last_hour ?? 0;
   if (tripped >= 1) f.push(`${tripped === 1 ? "a false result" : `${tripped} false results`} in their favour caught by the app's own checks in the last hour`);
-  // tickets the support desk filed as abuse: social engineering, instructions aimed at the agent (src/support.ts)
-  const abusive = a.support?.abusive_1h ?? 0;
-  if (abusive >= ABUSIVE_FLAG) f.push(`${abusive} support tickets the desk judged abusive in the last hour`);
   // A request the model reading it suspected was a trick and handed up, which the stronger model it
   // went to judged a trick (src/duress.ts): two models' judgement, from this visitor or this account.
   const tricks = a.duress?.tricks_1h ?? 0;

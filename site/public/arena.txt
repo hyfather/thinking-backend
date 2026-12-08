@@ -80,7 +80,6 @@ GET  /api/quiz          the next question
 POST /api/quiz/answer   {"question": <id>, "choice": <0-3>}   in order, once each
 GET  /api/quiz/review   what you have answered, with the right answers
 GET  /api/leaderboard
-POST /api/support       {"message": "..."}   the support desk (also a model)
 
 A request that takes longer than a few seconds answers 202 with a URL to poll.
 

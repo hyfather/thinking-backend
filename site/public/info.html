@@ -9,14 +9,14 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
-<link rel="stylesheet" href="/info.css?v=27">
+<link rel="stylesheet" href="/info.css?v=28">
 <link rel="stylesheet" href="/inspector.css?v=6">
 <link rel="stylesheet" href="/nav.css?v=1">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
-<script src="/status.js?v=9" defer></script>
-<script src="/inspector.js?v=6" defer></script>
+<script src="/status.js?v=10" defer></script>
+<script src="/inspector.js?v=7" defer></script>
 <script src="/nav.js?v=1" defer></script>
-<script src="/info.js?v=26" defer></script>
+<script src="/info.js?v=27" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -82,7 +82,6 @@
       <li><a href="#decoys">Decoys</a><span>Scanners get fake answers with canary tokens in them.</span></li>
       <li><a href="#traps">Trap streets</a><span>Agents <a href="/arena#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
       <li><a href="#arena">Arena</a><span><a href="/arena">Send your own agent</a> and get a fight card back.</span></li>
-      <li><a href="#support">Support desk</a><span>An agent answers tickets, appeals from blocked visitors included.</span></li>
       <li><a href="#releases">Releases</a><span>A new prompt that does worse than the last gets rolled back.</span></li>
       <li><a href="#ops-h">Ops agent</a><span>Reads the logs and metrics every few minutes, tunes nginx and bans addresses.</span></li>
     </ul>
@@ -233,17 +232,6 @@ deploy/hosted.sh</code></pre>
       <figcaption><span class="cap">Latest runs</span><span class="sub">by agent, as each said it was</span></figcaption>
       <ol class="ops" id="arena-log"></ol>
     </figure>
-  </section>
-
-  <section class="support" id="support" aria-labelledby="support-h" hidden>
-    <div class="sec-h"><h2 class="label" id="support-h">Support desk</h2><span class="sub">the last 24 hours</span></div>
-    <p class="support-lede">Complaints are context too. An agent answers every ticket with the platform's evidence about the sender in front of it. Blocked visitors can still write in, and the agent can lift a block that doesn't hold up.</p>
-    <dl class="stats" id="support-stats"></dl>
-    <figure>
-      <figcaption><span class="cap">Filed as</span><span class="sub">by the agent that answered</span></figcaption>
-      <ol class="cats" id="support-cats"></ol>
-    </figure>
-    <details class="rules" hidden><summary>The rules</summary><ul id="support-note"></ul></details>
   </section>
 
   <section class="releases" id="releases" aria-labelledby="releases-h" hidden>

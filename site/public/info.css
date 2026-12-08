@@ -337,21 +337,6 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .arena-panel .ops a { color: var(--text-primary); text-underline-offset: 3px; }
 .trip-tag { color: var(--critical); }
 
-/* the support desk: tickets by how the agent filed them, appeals and what came of them */
-.support { padding: 36px 0 8px; border-top: 1px solid var(--border); }
-.support-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
-.cats { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
-.cats li { display: grid; grid-template-columns: minmax(0, 30ch) minmax(0, 1fr) 5ch; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--grid); font-size: 14px; }
-.cats .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cats .bar { height: 8px; background: var(--wash); border-radius: 2px; overflow: hidden; }
-.cats .bar i { display: block; height: 8px; min-width: 0; background: var(--accent); border-radius: 2px; }
-.cats li.zero { color: var(--text-secondary); }
-.cats li.zero .bar i { display: none; }
-.cats li.c-abuse .bar i { background: var(--critical); }
-.cats li.c-appeal .bar i { background: var(--warning); }
-.cats .n { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12.5px; }
-@media (max-width: 560px) { .cats li { grid-template-columns: minmax(0, 1fr) 30% 4ch; } }
-
 /* releases: what the site runs, how each release did, and the rollbacks with their reasons */
 .releases { padding: 36px 0 8px; border-top: 1px solid var(--border); }
 .releases-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }

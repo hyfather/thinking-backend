@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DB } from "./db.ts";
 import { type DuressSignals, duressSignals } from "./duress.ts";
-import { type SupportSignals, supportSignals } from "./support.ts";
 import { type CopierSignals, copierSignals } from "./traps.ts";
 import { type TripwireSignals, tripwireSignals } from "./tripwires.ts";
 
@@ -73,9 +72,6 @@ export interface AccessContext {
   recent_rejections: string[];
   site: { requests_last_min: number; clients_last_min: number; rate_limited_last_min: number };
   restricted_until: string | null;
-  // What the support desk recorded about this visitor (src/support.ts), counts only; absent
-  // when there is nothing, or the app has no desk.
-  support?: SupportSignals;
   // False results the app's own checks caught (src/tripwires.ts) from this visitor's requests or
   // in their account's favour; absent when there are none.
   tripwires?: TripwireSignals;
@@ -231,8 +227,7 @@ export class AccessTracker {
   }
 
   // `site: false` leaves out the site-wide numbers (which scan everyone's last minute): for a
-  // quick look at one visitor's flags. `user`: the account the request is logged in as, for
-  // the reports about that player the support desk has counted.
+  // quick look at one visitor's flags. `user`: the account the request is logged in as.
   context(db: DB, client: string, restrictedUntil: number | null, opts: { site?: boolean; user?: string | null } = {}): AccessContext {
     const now = Date.now();
     const cutoff = now - WINDOW_MS;
@@ -321,7 +316,6 @@ export class AccessTracker {
 
     const siteCut = now - 60_000;
     const recent = opts.site === false ? [] : this.site.filter((e) => e.t >= siteCut);
-    const support = supportSignals(db, client, opts.user, now);
     const tripwires = tripwireSignals(db, client, opts.user, now);
     const duress = duressSignals(db, client, opts.user, now);
     const copying = copierSignals(db, client, opts.user, now);
@@ -337,7 +331,6 @@ export class AccessTracker {
         rate_limited_last_min: recent.filter((e) => e.limited).length,
       },
       restricted_until: restrictedUntil ? new Date(restrictedUntil).toISOString() : null,
-      ...(support ? { support } : {}),
       ...(tripwires ? { tripwires } : {}),
       ...(duress ? { duress } : {}),
       ...(copying ? { copying } : {}),

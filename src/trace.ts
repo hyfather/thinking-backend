@@ -20,9 +20,6 @@ export type TraceStep =
   // The run answered with a decoy (src/decoy.ts): served with these canaries, or replaced by a
   // plain 404. Its writes, if any, were thrown away. Shown to the site's owner only.
   | { kind: "decoy"; at: number; served: boolean; canaries: string[]; discarded: number; why?: string }
-  // A support desk ticket was recorded (src/support.ts): its category, what came of it, why a
-  // lift the agent asked for was refused, and how many database writes were thrown away.
-  | { kind: "desk"; at: number; category: string; outcome: string; lifted: boolean; why_not?: string; discarded?: number }
   // The agent asked for a reflex (src/reflex.ts): learned (or an identical live one extended), or
   // why not. Which part of the request and how, never the value.
   | { kind: "reflex"; at: number; learned: boolean; where: string; op: string; minutes: number; id?: number; extended?: boolean; why_not?: string }
@@ -53,7 +50,7 @@ const MAX_STEPS = 120;
 // Past the cap only what says how a run ended is kept, and the steps that decide what anyone but
 // the owner may see of it (src/gateway.ts ownerView): a decoy, a copier's run, a reflex. A few per
 // run at most, so the cap still holds.
-const KEEP = new Set<TraceStep["kind"]>(["result", "commit", "error", "decoy", "trap", "desk", "reflex", "tripwire", "models"]);
+const KEEP = new Set<TraceStep["kind"]>(["result", "commit", "error", "decoy", "trap", "reflex", "tripwire", "models"]);
 const PREVIEW = 400;
 
 export const preview = (v: unknown, n = PREVIEW): string => {

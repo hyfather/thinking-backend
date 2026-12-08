@@ -91,7 +91,6 @@ describe("site/app.json traps", () => {
     // and kept to trap streets by the route's grant
     assert.match(problems({ item: "body.q", column: "answers.trap" }, {}, { writes: undefined }).join(), /the route's "writes" must grant answers/);
     assert.match(problems({ item: "body.q", column: "answers.trap" }, {}, { writes: { users: { insert: "*" } } }).join(), /must grant answers/);
-    assert.match(problems({ item: "body.q" }, {}, { support: true, match: "POST /api/support" }).join(), /a support route can't have trap streets/);
     assert.match(problems({ item: "body.q" }, {}, { decoys: true }).join(), /can't also have trap streets/);
   });
 
@@ -455,9 +454,9 @@ describe("what each answer showed its player (site/migrations/004_shown.sql)", (
     const review = quiz.routes.find((r) => r.match === "GET /api/quiz/review")!;
     assert.deepEqual(review.hide, ["questions.answer", "questions.explanation"]);
     assert.ok(quiz.hidden_columns!.includes("answers.trap"));
-    // every route but the two that judge an answer reads the key as NULL
+    // every route but the one that judges an answer reads the key as NULL
     const sees = quiz.routes.filter((r) => !r.admin && !(r.hide ?? []).includes("questions.answer")).map((r) => r.match);
-    assert.deepEqual(sees, ["POST /api/quiz/answer", "POST /api/support"]);
+    assert.deepEqual(sees, ["POST /api/quiz/answer"]);
   });
 });
 

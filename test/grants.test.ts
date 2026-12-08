@@ -76,11 +76,6 @@ describe("site/app.json writes", () => {
     assert.deepEqual(problems(["users"]), ['routes[0].writes: "*" or {"<table>": {...}}']);
   });
 
-  it("a support desk route never writes", () => {
-    const p = validateApp(app([{ match: "POST /api/support", support: true, writes: { users: { update: "*" } } }]));
-    assert.ok(p.some((x) => /a support route never writes/.test(x)), JSON.stringify(p));
-  });
-
   it("is on once any route says what it writes; until then every route writes anything, as before", () => {
     const legacy = app([{ match: "POST /a" }, { match: "* /api/*" }]);
     assert.equal(grantsOn(legacy), false);
@@ -109,8 +104,6 @@ describe("site/app.json writes", () => {
     }
     const view = Object.fromEntries(grantsView(quiz).map((v) => [v.route, v]));
     assert.equal(view["* /api/*"].writes, "nothing");
-    assert.equal(view["POST /api/support"].writes, "nothing");
-    assert.equal(view["POST /api/support"].thrown_away, "support desk");
     const answer = view["POST /api/quiz/answer"].writes as Exclude<(typeof view)[string]["writes"], string>;
     assert.deepEqual(answer.map((t) => [t.table, t.own_rows]), [["answers", "user_id"], ["users", "id"]]);
     assert.deepEqual((answer[1].update as Record<string, unknown>).status, ["suspect", "blocked"], "an answer can flag its player, never clear the flag");
@@ -372,7 +365,7 @@ describe("what the platform keeps of a refused write", () => {
       const job = (id: string, client: string, route: string) =>
         db.prepare("INSERT INTO jobs (id, kind, state, client, route, request, created_at) VALUES (?, 'http', 'done', ?, ?, '{}', ?)").run(id, client, route, now);
       job("j1", "visitor-one", "POST /api/quiz/answer");
-      job("j2", "visitor-two", "POST /api/support");
+      job("j2", "visitor-two", "GET /api/me");
       job("j3", "visitor-one", "POST /api/quiz/answer");
       recordRefusals(db, { id: "j1", route: "POST /api/quiz/answer" }, [
         { op: "update", table: "users", why: "owner", text: "POST /api/quiz/answer may only change users rows whose id is the logged-in player (mallory)" },
@@ -380,7 +373,7 @@ describe("what the platform keeps of a refused write", () => {
         { op: "update", table: "users", why: "column", text: "may not change users.score" }, // a model spelling things out: kept, not held
       ]);
       recordRefusals(db, { id: "j1", route: "POST /api/quiz/answer" }, [{ op: "insert", table: "answers", why: "owner", text: "x" }]); // a second attempt adds up
-      recordRefusals(db, { id: "j2", route: "POST /api/support" }, [{ op: "update", table: "users", why: "table", text: "POST /api/support can't write to the database" }], { flag: false });
+      recordRefusals(db, { id: "j2", route: "GET /api/me" }, [{ op: "update", table: "users", why: "table", text: "GET /api/me can't write to the database" }], { flag: false });
       recordRefusals(db, { id: null, route: "POST /api/quiz/answer" }, [{ op: "update", table: "users", why: "owner", text: "x" }], { flag: false, by: "handler", handler: "h1" });
       assert.deepEqual(db.prepare("SELECT id, refused, overreach FROM jobs ORDER BY id").all().map((r) => ({ ...r })), [
         { id: "j1", refused: 4, overreach: 3 },
@@ -397,12 +390,12 @@ describe("what the platform keeps of a refused write", () => {
       assert.deepEqual(JSON.parse(ev[3].data), { job: null, route: "POST /api/quiz/answer", n: 1, held: 0, by: "handler", handler: "h1", refused: [{ op: "update", table: "users", why: "owner" }] });
       assert.ok(!ev.some((e) => /mallory|logged-in/.test(e.data)), "no text, which names the player");
 
-      const quiz = app([{ match: "POST /api/quiz/answer", writes: { users: { owner: "id", update: "*" } } }, { match: "POST /api/support", support: true }], { hidden_columns: ["users.signup_ip"] });
+      const quiz = app([{ match: "POST /api/quiz/answer", writes: { users: { owner: "id", update: "*" } } }, { match: "GET /api/me" }], { hidden_columns: ["users.signup_ip"] });
       const s = grantsSummary(db, quiz, () => undefined);
-      assert.deepEqual(s.refused_24h, { writes: 5, runs: 2, flagged: 1, by_route: [{ route: "POST /api/quiz/answer", writes: 4 }, { route: "POST /api/support", writes: 1 }] });
+      assert.deepEqual(s.refused_24h, { writes: 5, runs: 2, flagged: 1, by_route: [{ route: "POST /api/quiz/answer", writes: 4 }, { route: "GET /api/me", writes: 1 }] });
       assert.deepEqual(s.recent.map((r) => [r.route, r.by, r.op, r.table, r.why, r.n]), [
         ["POST /api/quiz/answer", "handler", "update", "users", "owner", 1],
-        ["POST /api/support", "agent", "update", "users", "table", 1],
+        ["GET /api/me", "agent", "update", "users", "table", 1],
         ["POST /api/quiz/answer", "agent", "insert", "answers", "owner", 1],
         ["POST /api/quiz/answer", "agent", "update", "users", "owner", 3],
       ]);
@@ -420,7 +413,7 @@ describe("what the platform keeps of a refused write", () => {
     const decision = { route: "POST /api/quiz/answer", n: 1, ok: 1, held: 0, rejected: 0, failed: 0, decoyed: 0 };
     assert.deepEqual(visitorFlags({ ...base, recent_agent_decisions: [decision] }), []);
     assert.deepEqual(visitorFlags({ ...base, recent_agent_decisions: [{ ...decision, refused_writes: 1 }] }), ["got the agent to try a write its route doesn't allow in the last hour"]);
-    assert.deepEqual(visitorFlags({ ...base, recent_agent_decisions: [{ ...decision, refused_writes: 2 }, { ...decision, route: "POST /api/support", refused_writes: 1 }] }), [
+    assert.deepEqual(visitorFlags({ ...base, recent_agent_decisions: [{ ...decision, refused_writes: 2 }, { ...decision, route: "GET /api/me", refused_writes: 1 }] }), [
       "got the agent to try 3 writes its route doesn't allow in the last hour",
     ]);
   });
@@ -449,12 +442,12 @@ describe("what the agent is told", () => {
       ip: { value: "203.0.113.9", columns: ["users.signup_ip"], match: ["users.signup_ip"] },
       password: { value: "gcm$x$y$z", columns: [], secret: true, length: 11 },
     };
-    const m = httpUserMessage(req, { a: 1 }, sealed, undefined, { users: { insert: ["id"], rows: 1 } });
+    const m = httpUserMessage(req, { a: 1 }, sealed, { users: { insert: ["id"], rows: 1 } });
     assert.match(m, /<writes source="platform">\n\{"users":\{"insert":\["id"\],"rows":1\}\}\n<\/writes>/);
     assert.match(m, /<sealed source="platform">\n\[\{"placeholder":"\{\{sealed:ip\}\}","store_in":\["users.signup_ip"\],"match_in":\["users.signup_ip"\]\},\{"name":"password","kind":"password","length":11,"use":"check_password"\}\]\n<\/sealed>/);
     assert.ok(m.indexOf("</request>") < m.indexOf("<sealed"), "after the request, never inside it");
     assert.ok(!m.includes("203.0.113.9") && !m.includes("gcm$"), "never an address, never the password, encrypted or not");
-    assert.match(httpUserMessage(req, undefined, undefined, undefined, "nothing"), /<writes source="platform">\n"nothing"\n<\/writes>/);
+    assert.match(httpUserMessage(req, undefined, undefined, "nothing"), /<writes source="platform">\n"nothing"\n<\/writes>/);
     assert.doesNotMatch(httpUserMessage(req), /<writes|<app_context/);
   });
 });

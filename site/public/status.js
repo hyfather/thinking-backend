@@ -1,6 +1,6 @@
 "use strict";
 // A request to the model-served backend, and what it is doing while you wait. Shared by the quiz
-// (quiz.js, desk.js through it) and /arena. Provides window.IAStatus:
+// (quiz.js) and /arena. Provides window.IAStatus:
 //
 //   api(path, opts, onProgress) -> { status, body, ran, via }
 //     One request through the 202-then-poll protocol. A request a model has to read comes back
@@ -43,7 +43,14 @@
     }
   })();
   const session = () => SESSION;
-  // What the page's other scripts share (quiz.js adds api, desk.js the support desk, inspector.js itself).
+  // A 403 from the backend's block: show the page's banner, where it has one (the quiz).
+  const blocked = (body) => {
+    const b = document.getElementById("blocked");
+    if (!b) return;
+    document.getElementById("blocked-text").textContent = body?.error || "You've been temporarily blocked.";
+    b.hidden = false;
+  };
+  // What the page's other scripts share (quiz.js adds api, inspector.js itself).
   window.IA = { ...(window.IA ?? {}), session: SESSION };
 
   // Who answered a request, from the gateway's headers. Null when no model ran (the app's own
@@ -128,8 +135,8 @@
           continue;
         }
         if (via || ![408, 425, 429, 500, 502, 503, 504].includes(res.status)) {
-          // The backend is turning this browser away, and says whether it may appeal (desk.js).
-          if (res.status === 403 && body && "appeal" in body) window.IA?.desk?.blocked?.(body);
+          // The backend is turning this browser away: say so, on a page that has the banner.
+          if (via === "blocked") blocked(body);
           const job = res.headers.get("x-ia-job");
           return { status: res.status, body: body ?? {}, ran: ranOf(res), via: via ?? null, headers: res.headers, job: job && /^[a-f0-9]{32}$/.test(job) ? job : null };
         }

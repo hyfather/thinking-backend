@@ -318,7 +318,7 @@ export function tripCanary(db: DB, hit: CanaryHit, who: { client: string; ip: st
   db.prepare("UPDATE canaries SET trips = trips + 1, tripped_at = COALESCE(tripped_at, ?) WHERE token = ?").run(now, hit.token);
   const until = now + BLOCK_MINUTES * 60_000;
   const reason = `sent back the canary "${c.name}" from a decoy (${hit.where})`;
-  // by 'canary': the support desk can't lift this one (src/support.ts), whatever it is told.
+  // by 'canary': proof, not a judgement.
   const restrict = db.prepare(
     `INSERT INTO restrictions (client, until, reason, job_id, created_at, by) VALUES (?, ?, ?, ?, ?, 'canary')
      ON CONFLICT(client) DO UPDATE SET until = MAX(restrictions.until, excluded.until), reason = excluded.reason, job_id = excluded.job_id, by = 'canary',

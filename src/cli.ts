@@ -12,7 +12,6 @@ import { enqueue, getJob } from "./queue.ts";
 import { reflexList, retireReflex } from "./reflex.ts";
 import { comparison, diskReleaseId, findRelease, liveRelease, periods, RELEASE_FILES, type ReleaseFile, rollBack, rollbackCheck, rollForward, servingNow, storedRelease, who } from "./releases.ts";
 import { AppStore } from "./store.ts";
-import { ticketList } from "./support.ts";
 import { isLevel, publicWhy, readAssessment, readHold, writeHold } from "./threat.ts";
 import { checkCopy, liftCopier, noteCheck, publicCheck, trapSummary } from "./traps.ts";
 import { tripwireProblems, tripwireSummary } from "./tripwires.ts";
@@ -238,35 +237,13 @@ switch (cmd) {
     break;
 
   case "restrictions":
-    // by: agent (restrict_client; the support desk may lift it on appeal) or canary (proof: only you can)
+    // by: agent (restrict_client) or canary (a canary token sent back: proof)
     table(
       db
         .prepare("SELECT substr(client, 1, 12) AS client, datetime(until/1000,'unixepoch') AS until, by, reason, job_id FROM restrictions WHERE until > ? ORDER BY until DESC")
         .all(Date.now()) as Record<string, unknown>[],
     );
     break;
-
-  case "tickets": {
-    // ia tickets [n]   the support desk (src/support.ts): what each visitor wrote, how the agent filed it, what came of it
-    const clip = (v: string | null, n: number) => (v && v.length > n ? v.slice(0, n - 1) + "…" : (v ?? ""));
-    table(
-      ticketList(db, Number(args[0] ?? 20)).map((t) => ({
-        at: new Date(t.at).toISOString(),
-        job: t.job_id.slice(0, 12),
-        visitor: t.visitor,
-        player: t.player ?? "",
-        appeal: t.appeal ? "yes" : "",
-        category: t.category,
-        about: t.about ?? "",
-        outcome: t.outcome,
-        wrote: clip(t.message, 60),
-        replied: clip(t.reply, 60),
-        summary: clip(t.summary, 60),
-      })),
-    );
-    console.log("full text of one: ia job <job>");
-    break;
-  }
 
   case "decoys": {
     // ia decoys [n]   the latest decoys (src/decoy.ts): who got one, the canaries in it, which came back
@@ -553,7 +530,7 @@ switch (cmd) {
     );
     const c = comparison(db);
     if (c) {
-      const pick = (h: typeof c.now) => ({ runs: h.runs, failed: h.failed, "5xx": h.server_errors, "4xx": h.refused, complaints: h.complaints.bug + h.complaints.dispute + h.complaints.slow, "trouble %": h.trouble_pct, "trouble from addresses": h.trouble_addresses, "top address %": h.top_address_share_pct, "p50 ms": h.p50_ms, "$/run": h.usd_per_run });
+      const pick = (h: typeof c.now) => ({ runs: h.runs, failed: h.failed, "5xx": h.server_errors, "4xx": h.refused, "trouble %": h.trouble_pct, "trouble from addresses": h.trouble_addresses, "top address %": h.top_address_share_pct, "p50 ms": h.p50_ms, "$/run": h.usd_per_run });
       console.log(`\nlive ${c.live.release} since its deploy, against ${c.live.prev} while it was live:`);
       table([{ release: c.live.release, ...pick(c.now) }, { release: c.live.prev!, ...pick(c.before) }]);
     }
@@ -694,7 +671,6 @@ switch (cmd) {
   rollforward [why]        put the release on disk back live, after a rollback; the why is shown on /info
   escalations              tickets the agent handed to humans
   restrictions             visitors the agent temporarily blocked
-  tickets [n]              the support desk: what visitors wrote, how the agent filed it, appeals
   decoys [n]               decoys served, their canary tokens, which ones came back
   grants [n]               what each route may write, and the runs that tried more (who, and what)
   reflexes [n]             attacks the agents taught the gateway to turn away without a model run

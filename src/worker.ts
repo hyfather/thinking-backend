@@ -20,7 +20,6 @@ import { claim, complete, enqueue, errorResponse, fail, handUpJob, prune, recove
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
 import { AppStore, type Txn } from "./store.ts";
-import { type DeskEvidence, type DeskRun, deskOn, finishTicket, isDeskRoute, supportForOps } from "./support.ts";
 import { type AuthRun, fileEscalation, fillRows, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
@@ -374,8 +373,6 @@ export class Worker {
     let req: NormalizedRequest | null = null;
     let sealed: SealedMap | undefined;
     let access: { decoy_allowed?: boolean; alert?: { visitor?: string[] }; copying?: { trap_street?: boolean } } | undefined; // computed by the gateway when the request was queued
-    let desk: DeskEvidence | undefined; // the same, on a support desk route (src/support.ts)
-    let deskRun: DeskRun | undefined; // what the desk's tools asked for in this run
     let reflexRun: ReflexRun | undefined; // what learn_reflex asked for in this run (src/reflex.ts)
     let duress: DuressRun | undefined; // where this request could be handed up, and whether it was (src/duress.ts)
     let trapRun: TrapRun | undefined; // on a route with trap streets: whether this is one, and what mark_copier asked for (src/traps.ts)
@@ -384,8 +381,8 @@ export class Worker {
 
     const level: Level = isLevel(job.level) ? job.level : "calm";
     if (job.kind === "http") {
-      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; desk?: DeskEvidence; admin?: boolean };
-      const { access: a, desk: d, admin: byOwner, ...request } = parsed;
+      const parsed = JSON.parse(job.request) as NormalizedRequest & { access?: typeof access; admin?: boolean };
+      const { access: a, admin: byOwner, ...request } = parsed;
       access = a;
       req = request;
       route = matchRoute(this.app, req.method, req.path);
@@ -403,10 +400,6 @@ export class Worker {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
       } catch {
         /* treated as none */
-      }
-      if (isDeskRoute(this.app, job.route)) {
-        desk = d;
-        deskRun = {};
       }
       if (reflexRoute(route)) reflexRun = {};
       // Hand-ups (src/duress.ts): whether this request could still go to a stronger model, and
@@ -426,14 +419,14 @@ export class Worker {
         const plain = openSecret(sealed.password.value, sessionSecretOf(this.cfg));
         if (plain !== null) sealed = { ...sealed, password_hash: { value: await hashPassword(plain), columns: [`${acc.table}.${acc.password}`] } };
       }
-      message = httpUserMessage(req, access, sealed, desk, writes === "*" ? undefined : (writes ?? "nothing"), duress ? handUpBlock(duress) : undefined);
+      message = httpUserMessage(req, access, sealed, writes === "*" ? undefined : (writes ?? "nothing"), duress ? handUpBlock(duress) : undefined);
     } else {
       profile = this.profileFor("ops", null);
       let trigger = "schedule";
       try {
         trigger = String(JSON.parse(job.request).trigger ?? "schedule");
       } catch {}
-      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), deskOn(this.app) ? supportForOps(this.db) : undefined, releasesForOps(this.db), reflexesOn(this.app) ? (reflexesForOps(this.db, this.serving) ?? undefined) : undefined);
+      message = opsUserMessage(metrics(this.db, 300), knobs, new Date().toISOString(), this.opsAlert(trigger), budgetForOps(this.db), releasesForOps(this.db), reflexesOn(this.app) ? (reflexesForOps(this.db, this.serving) ?? undefined) : undefined);
     }
 
     const trace = new Trace(this.db, job.id, job.trace);
@@ -444,7 +437,7 @@ export class Worker {
     // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
     // the owner sees its steps, size or cost.
     if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, desk: deskRun, reflex: reflexRun, trap: trapRun, duress, auth: authRun, rows: job.kind === "http" ? new Map<string, string>() : undefined };
+    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, reflex: reflexRun, trap: trapRun, duress, auth: authRun, rows: job.kind === "http" ? new Map<string, string>() : undefined };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -500,21 +493,6 @@ export class Worker {
         trace.add({ kind: "trap", copier: !!trapRun?.copying, trap_street: !!trapRun?.trap_street, marked: false, planted: 0, refused: trap.why, discarded: tx.pendingWrites().length });
         log.warn("trap.refused", { job: job.id, route: job.route, why: trap.why });
         response = trap.response;
-      } else if (deskRun) {
-        // A support desk ticket (src/support.ts). The desk changes nothing in the app's data,
-        // whatever it is talked into: its writes are thrown away, like a decoy's. Answered below
-        // 500: lift the block if the agent asked and may, and record the ticket, before the
-        // answer is published. A message the agent turned away as not a ticket at all (empty, far
-        // too long: a 4xx it never triaged) is not filed.
-        if (response.status < 400 || (response.status < 500 && deskRun.triage)) {
-          try {
-            const t = finishTicket(this.db, { job_id: job.id, client: job.client, addr: job.addr, user_id: req?.user?.id ?? null, appeal: !!desk?.blocked, run: deskRun });
-            const discarded = tx.pendingWrites().length;
-            trace.add({ kind: "desk", category: deskRun.triage?.category ?? (desk?.blocked ? "appeal" : "other"), outcome: t.outcome, lifted: t.lifted, ...(t.why_not ? { why_not: t.why_not } : {}), ...(discarded ? { discarded } : {}) });
-          } catch (e) {
-            log.warn("support.finish_failed", { job: job.id, error: (e as Error).message });
-          }
-        }
       } else if (response.status < 500) {
         const writes = tx.pendingWrites();
         const conflict = tx.commit();
@@ -620,9 +598,8 @@ export class Worker {
     } finally {
       clearTimeout(timer);
       // Writes outside the route's grant, whatever became of the run: they count against the
-      // visitor whose request led to them (src/grants.ts), except on the support desk, whose
-      // own triage flags abuse and whose writes would be thrown away anyway.
-      if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals, { flag: !deskRun });
+      // visitor whose request led to them (src/grants.ts).
+      if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals);
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
       if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
     }
@@ -716,7 +693,7 @@ export class Worker {
 
   // The request agent handed its request up (src/duress.ts). Nothing it wrote is committed (the
   // transaction is simply never committed), nothing it answered is kept, no reflex it asked for is
-  // learned and no ticket is filed: the request goes back in the queue at once for the stronger
+  // learned: the request goes back in the queue at once for the stronger
   // model, which reads it from scratch. Its bill is charged like any run's (the finally block).
   private handUp(job: JobRow, d: DuressRun, trace: Trace, tx: Txn, t0: number, stats: RunStats | null): void {
     const h = d.handedUp!;

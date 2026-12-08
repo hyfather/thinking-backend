@@ -147,15 +147,12 @@ export interface RouteConfig {
   // The agent may answer a visitor whose own traffic looks wrong with a decoy: a made-up
   // response with canary tokens in it (src/decoy.ts). Off unless a route says true.
   decoys?: boolean;
-  // The app's support desk (src/support.ts): tickets the agent answers with the platform's
-  // evidence about who wrote them, a blocked visitor's appeal included.
-  support?: boolean;
   // What the agent answering this route may write: tables, columns, how many rows, and whose
   // (src/grants.ts). Absent: nothing, once any route says what it writes.
   writes?: Writes;
   // The agent may teach the gateway a reflex here: when it turns a request down as an attack that
   // will come again as it is, the next one that matches is turned away without a model run
-  // (src/reflex.ts). Off unless a route says true; never on the support desk.
+  // (src/reflex.ts). Off unless a route says true.
   reflexes?: boolean;
   // The owner's route for picking the models the loop runs on (src/admin.ts): only a request
   // carrying IA_ADMIN_TOKEN gets as far as a model, and that model has two tools and no others.
@@ -314,20 +311,12 @@ export function validateApp(app: AppConfig): string[] {
         p.push(`routes[${i}].sync_wait_ms: integer 0..60000`);
       if (r.spares !== undefined && !(Number.isInteger(r.spares) && r.spares >= 0 && r.spares <= 16)) p.push(`routes[${i}].spares: integer 0..16`);
       if (r.decoys !== undefined && typeof r.decoys !== "boolean") p.push(`routes[${i}].decoys: true or false`);
-      if (r.support !== undefined && typeof r.support !== "boolean") p.push(`routes[${i}].support: true or false`);
-      // A desk route answers whoever writes, blocked visitors included: one exact path, a write.
-      if (r.support === true && !/^(POST|PUT) \/[^*\s]*$/.test(r.match ?? "")) p.push(`routes[${i}].support: only on one exact POST or PUT path, like "POST /api/support"`);
-      if (r.support === true && r.decoys === true) p.push(`routes[${i}]: a support route can't also allow decoys`);
       if (r.reflexes !== undefined && typeof r.reflexes !== "boolean") p.push(`routes[${i}].reflexes: true or false`);
-      // The desk is where a blocked visitor is heard, and where a reflex's mistakes get corrected.
-      if (r.support === true && r.reflexes === true) p.push(`routes[${i}]: a support route can't have reflexes: it is where their mistakes get heard`);
       if (r.admin !== undefined && typeof r.admin !== "boolean") p.push(`routes[${i}].admin: true or false`);
       if (r.admin === true && !/^(POST|PUT) \/[^*\s]*$/.test(r.match ?? "")) p.push(`routes[${i}].admin: only on one exact POST or PUT path, like "POST /api/control/models"`);
-      if (r.admin === true && (r.support || r.decoys || r.reflexes || r.traps || r.writes !== undefined || r.shared || r.model !== undefined))
-        p.push(`routes[${i}]: an admin route takes none of support, decoys, reflexes, traps, writes, shared or model: it changes the platform's settings, never the app's data`);
+      if (r.admin === true && (r.decoys || r.reflexes || r.traps || r.writes !== undefined || r.shared || r.model !== undefined))
+        p.push(`routes[${i}]: an admin route takes none of decoys, reflexes, traps, writes, shared or model: it changes the platform's settings, never the app's data`);
       checkWrites(r.writes, `routes[${i}].writes`, p);
-      // The desk changes nothing in the app's data, whatever it is talked into (src/support.ts).
-      if (r.support === true && r.writes !== undefined) p.push(`routes[${i}].writes: a support route never writes (its writes would be thrown away); leave it out`);
       checkTraps(r, i, app, p);
       if (r.hide !== undefined && !(Array.isArray(r.hide) && r.hide.every((c) => TABLE_COLUMN.test(c)))) p.push(`routes[${i}].hide: an array of "table.column"`);
     });

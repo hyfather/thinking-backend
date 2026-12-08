@@ -34,10 +34,8 @@
     "GET /api/quiz": { "advisor_model": null },
     "GET /api/quiz/review": { "advisor_model": null },
     "GET /api/leaderboard": { "advisor_model": null },
-    "POST /api/logout": { "advisor_model": null },
+    "POST /api/logout": { "advisor_model": null }
     // Logging in keeps the advisor: whether a right password is its player's can be a hard call.
-    // The support desk: appeals and social engineering land here, so a little more care.
-    "POST /api/support": { "effort": "medium" }
     // "POST /api/register": { "effort": "medium" }
   },
 

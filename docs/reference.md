@@ -10,8 +10,7 @@ an agent reads the app's instructions, runs SQL through a small set of tools, an
 HTTP response. A login, a lookup and a malformed body as much as an answer to judge: the app has
 no code of its own in the request path, so no request is answered before a model has read it,
 or instead of one. See [No code in the request path](#no-code-in-the-request-path). A second agent runs on a schedule, watches the metrics and keeps the site
-up, down to rolling back a release that turned out worse than the one before it. Even the support desk is an agent: it answers complaints with the logs in front of it, and
-a visitor the site blocked can appeal to it.
+up, down to rolling back a release that turned out worse than the one before it.
 
 **Send your agent.** The essay says to design as if every caller is an LLM-backed attacker, so the
 site invites them. Tell your coding agent:
@@ -87,7 +86,7 @@ gateway is the same code.
    ▼
  gateway :8080  (src/gateway.ts, one Node process)
    │  1. verify the session cookie, redact password fields, turn away blocked visitors
-   │     (except to the support desk: an appeal) and anyone sending back a canary token
+   │     and anyone sending back a canary token
    │     and seal the password and the visitor's address beside the request (src/auth.ts)
    │  2. no code of the app's: nothing is validated, looked up or logged in here
    │  3. what an agent decided earlier: a reflex (an attack it turned down once, turned away
@@ -111,12 +110,11 @@ gateway is the same code.
    │                   db_rows (rows straight into the response) · db_match_sealed
    │                   check_password · start_session · end_session (accounts)
    │                   escalate · restrict_client · propose_handler · traffic_stats
-   │                   triage_ticket · lift_restriction (the support desk) · learn_reflex
+   │                   learn_reflex
    │                   mark_copier (trap streets) · hand_up
    └── ops agent (every 5 min, 1-2 min on alert)   metrics · recent_errors · set_knob
                                                    raise_alert · ban_ip · traffic_stats
                                                    rollback_release
-                                                   + complaints per category, as counts
                                                    + reflexes: counts, and who keeps matching
                                                    + the live release next to the one before
 
@@ -211,7 +209,7 @@ When it has been quiet for a while it steps back down. See [Alert levels](#alert
 
 Counting can't see everything, though. The essay says a system can switch to a slower, more
 intelligent model "if it feels like it's under duress", and a trick aimed at the model itself (an
-instruction hidden in a header, a ticket from "the developer") moves none of the counts. So the
+instruction hidden in a header, a claim to be the developer) moves none of the counts. So the
 model that reads a request first can hand it up when it suspects one: the strongest model reads it
 from scratch, and its verdict is what flags the sender and, from several addresses, raises the
 site's level. The cheap model is the one an attacker most wants to fool, and now it doesn't have
@@ -229,17 +227,6 @@ request costs money, and the alert levels put the visitors who look wrong on the
 model. So the site runs on a thinking budget: so much a day and an hour for everyone, so
 much an hour for each visitor and each address, less for a visitor who looks wrong. It is
 a rate limit in dollars instead of requests. See [Thinking budget](#thinking-budget).
-
-The essay lists what a model in the request path can use as context that code ignores:
-production observability, usage analytics and "user complaints from support tickets". The
-first two reached the agents already. The third is the support desk: a ticket is a request
-like any other, answered by an agent that sees the platform's evidence about whoever wrote it.
-It is also where the fast reactions above get their mistakes corrected. A visitor the site
-blocked can still write to the desk, and the agent lifts the block if it doesn't hold up.
-What a ticket says is never passed on, because a complaint is the oldest social-engineering
-channel there is. How the agent filed it is passed on, as counts: complaints per category for
-the ops agent, reports about a player for whoever judges that player next. See
-[Support desk](#support-desk).
 
 The essay opens with what agents do to a business that code serves: they "distill, slurp out, and
 replicate" it "before you've had coffee", and "trivially destroy whatever little product moat you
@@ -281,7 +268,7 @@ that an agent answers from `site/APP.md`:
 | `POST /api/logout`, `GET /api/me` | the agent | writes nothing |
 | `GET /api/quiz`, `GET /api/leaderboard` | the agent | the answer key reads as NULL on these routes |
 | `GET /api/quiz/review` | the agent | reads what each answer showed its player, never the key |
-| `POST /api/quiz/answer`, `POST /api/support` | the agent | as before: grants, tripwires, trap streets |
+| `POST /api/quiz/answer` | the agent | as before: grants, tripwires, trap streets |
 | malformed input, a path the app doesn't have | the agent | writes nothing; may teach a reflex |
 
 Code didn't go away; it changed sides. The essay's "models run sandboxed code for data intensive
@@ -301,7 +288,7 @@ instead of it.
   token: `db_rows` runs the agent's query and puts the rows where the agent's response says,
   under the same read rules as any query.
 - **The answer key.** A route reads as NULL what it has no use for (`"hide"` in `app.json`).
-  Only the route that judges an answer, and the support desk, can read the key; the agent
+  Only the route that judges an answer can read the key; the agent
   serving the next question has nothing to be talked out of.
 
 What still answers without a new run is what a model decided earlier: an answer it marked
@@ -371,14 +358,6 @@ real deployment. An attacker who knows the rules can also dodge a canary, by sen
 the URL with a cross-site browser's headers (or `Sec-Fetch-Site: none`), or in a Referer. Decoys have been checked on the mock engine,
 not yet against a real attacker.
 
-The support desk's replies are the model's words, and a model can be talked round: that is
-what the desk is for attackers to try. What being talked round can do is bounded (lift the
-writer's own agent-made block, once a day; file a ticket under the wrong category), and its
-route can't write to the database at all (what it tried would be thrown away anyway). Reports about a player can be stuffed by someone with many accounts
-on many addresses; they only ever make the judge look harder at the evidence. An address the
-ops agent banned can't reach the desk at all: nginx or Vercel refuses it before the gateway
-sees it, so a ban has no appeal but the operator.
-
 A grant bounds whose rows and which columns, not what is true. Inside them the model is
 still the judge: an agent talked round while answering for you can mark your own wrong answer
 right (the answer key is in this repository anyway), keep your bot score low, or record your
@@ -445,9 +424,8 @@ yet against real agents.
 
 A rollback covers what the backend loads from `site/`: the instructions, routes and models. The
 platform (`src/`), the frontend (`site/public`, which nginx or Vercel serve) and
-the schema stay as deployed. A release's health is read from its agent runs and the
-complaints filed while it was live, which now covers every request: there is no code of the
-app's whose answers go uncounted. A release that breaks the
+the schema stay as deployed. A release's health is read from its agent runs, which now cover
+every request: there is no code of the app's whose answers go uncounted. A release that breaks the
 ops agent's own model (`ops` in `models.json`) leaves nobody to judge it, and the owner has to
 roll it back by hand. The address floor is a floor, not a judgement: an attacker with four
 addresses, or three and an unlucky visitor on a quiet site, gets past it to the model's
@@ -469,7 +447,7 @@ refuses to load it.
 | `.github/workflows/deploy-modal.yml` | The Deploy to Modal button: runs `deploy/hosted.sh modal` from your copy of the repository, with the tokens as repository secrets. |
 | `vercel.json`, `.vercelignore` | The Vercel half of the hosted deployment: serve `site/public`, pass `/api/` and `/_ia/` to the backend. Only `site/public` is uploaded. |
 | `scripts/` | `loadtest.ts` (load generator), `attacktest.ts` (attack tests mapped to MITRE CWE ids, see [Attack tests](#attack-tests)) and `import-packet.py` (question packet PDF to `site/quiz` and `site/public/quiz`). |
-| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, the support desk, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena, what a pending request says it is doing, picking the models). |
+| `test/` | `npm test`: unit tests and end-to-end tests on throwaway mock instances (alert levels, decoys, the thinking budget, releases and rollback, write grants, reflexes, tripwires, trap streets, hand-ups, the arena, what a pending request says it is doing, picking the models). |
 
 Not in the repository, by design: secrets (`/etc/intelligent-app/env`) and data
 (`/var/lib/intelligent-app`). The project is called thinking-backend; it installs under the
@@ -525,7 +503,6 @@ sudo ia migrate           # apply pending site/migrations now
 sudo ia handlers          # code the agent proposed; `ia handler <id>`, `ia promote <id>`
 sudo ia escalations       # what the agent handed to humans
 sudo ia restrictions      # visitors the agent temporarily blocked; `ia unrestrict <prefix|all>`
-sudo ia tickets           # the support desk: what visitors wrote, how the agent filed it, appeals
 sudo ia decoys            # decoys served, the canary tokens in them, which came back and from where
 sudo ia grants            # what each route may write, and the runs that tried more: which visitor, what they tried
 sudo ia reflexes          # what the agents taught the gateway to turn away: what each matches, why, how often it fired
@@ -561,8 +538,7 @@ new migrations) without dropping work. If anything in it changed, that is a new
   section of `APP.md` and a route in `app.json`.
 - `app.json`: routes (priority, how long to hold a request, warm `spares`, what the route's
   agent reads as NULL: `hide`, whether the
-  agent may answer with a [decoy](#decoys), whether it is the [support desk](#support-desk),
-  what its agent may write: [`writes`](#blast-radius), and whether it may teach the gateway
+  agent may answer with a [decoy](#decoys), what its agent may write: [`writes`](#blast-radius), and whether it may teach the gateway
   [reflexes](#reflexes), and whether a copier gets [trap streets](#trap-streets) there), `hidden_columns`, `accounts` (the table people log in to and the column that holds the password hash), `sealed` (where the visitor's address may be stored and matched), the `egress` allowlist for third-party APIs, and
   `tripwires`: the app's own checks on what the agent wrote ([Tripwires](#tripwires)).
 - `models.json`: which models run the app: `default`, `ops`, and per-route overrides, each with
@@ -1085,85 +1061,6 @@ request costs at each alert level: the price of alertness. `sudo ia budget` adds
 spending, by visitor and address. Leave the section out of `models.json` to record and show
 spend without capping it.
 
-## Support desk
-
-The essay's Model-Served API takes "production observability, user complaints from support
-tickets, usage analytics, etc. as context for every response". Metrics and errors reach the
-ops agent, the traffic log reaches both agents. `src/support.ts` adds the complaints.
-
-The quiz's `POST /api/support` is marked `"support": true` in `site/app.json`, and the quiz
-has a "Write to support" link and a Report button beside each player on the leaderboard. An
-agent answers each ticket like any request, with one more block in its prompt,
-`<support_context>`, the platform's evidence about whoever wrote it:
-
-```json
-{"blocked": {"by": "the request agent", "reason": "8 accounts from one network in 10 minutes",
-             "after_request": "POST /api/register", "can_lift": true, "since": "...", "until": "..."},
- "recent_requests": [{"request": "POST /api/register", "status": 429, "answered_by": "agent"}],
- "earlier_tickets": [{"category": "slow", "outcome": "answered"}],
- "unblocked_on_appeal": null}
-```
-
-It files the ticket under a category with `triage_ticket` (appeal, bug, slow, dispute, report,
-account, feedback, abuse, other) and answers in plain words. `site/APP.md` says what the desk
-may do: explain, look things up, escalate a real bug to a person. It never changes a score, an
-answer or an account, whatever the ticket says.
-
-**Appeals.** A visitor the platform is turning away gets a 403 that says where to appeal, and
-the quiz shows it with an Appeal link. That route is the one door left open (except to a
-visitor blocked for a canary token, below). If the evidence
-doesn't back the block, the agent calls `lift_restriction` and the visitor is back in by the
-time they read the reply. The essay says faster reactions come with more mistakes, and this is
-where the person on the other end of one gets a hearing. The judge is a model, not a rule.
-
-**Context for every response.** What a visitor wrote stays with the desk. How the agent filed
-it travels, as counts:
-
-- The ops agent gets complaints per category, appeals and how they went, and how many players
-  were reported, next to its metrics. A jump in `slow` or `bug` is visitors saying what the
-  numbers may be about to show. Appeals the desk granted right after the alert level went up
-  mean the defences are catching ordinary visitors; declined ones are mostly the blocked trying
-  their luck.
-- The agent judging a player's next answer gets `support.reports_7d` in `<access_context>`:
-  how many other players reported them, once per address. `APP.md` says a report alone
-  changes nothing; with reports, the pace rules apply without the benefit of the doubt.
-- A visitor whose tickets the desk filed as abuse twice in an hour is flagged like any other
-  whose own traffic looks wrong: one alert level up, the smaller budget, decoys allowed.
-- Every request carries the visitor's own recent tickets and any lift on appeal, so a visitor
-  unblocked an hour ago who is back at it gets less benefit of the doubt.
-
-What the platform guarantees, whatever the model does (a talked-round or prompt-injected desk
-included):
-
-- The desk changes nothing in the app's data: a desk run's database writes are thrown away,
-  like a decoy's, whatever it was talked into.
-- Nothing a visitor writes reaches another visitor's request or the ops agent, only categories
-  and counts. The ops agent already had that rule for bans: it never reads request content, so
-  nothing a visitor writes can talk it into anything. This run closes a gap in it too: the
-  reason a request agent gives for blocking a visitor was written while reading that visitor's
-  request, and the ops agent's `recent_errors` no longer hands it over.
-- A blocked visitor reaches the desk and nothing else, 3 times an hour. Anyone else gets 6
-  tickets an hour. Each ticket is a model run on the [thinking budget](#thinking-budget).
-- `lift_restriction` exists only on a desk route. It takes no target, so it can only lift the
-  block on whoever wrote the ticket. It works once a day per visitor, and only if the run
-  answers below 500.
-- A visitor blocked for sending back a [canary token](#decoys) can't reach the desk at all:
-  their 403 offers no appeal. That block is proof, not a judgement, so there is nothing to
-  hear, and no model run to spend on someone already shown to be attacking. `lift_restriction`
-  refuses a canary block too, and the evidence never says the secret was planted, should one
-  ever reach the desk.
-- A ticket that carries a live canary isn't an appeal. It is the bait coming back.
-- The desk takes JSON only. A page on another site can't make a visitor's browser send that
-  without asking first, so it can't file abusive tickets in their name to get them flagged,
-  or spend their appeals.
-
-`/info` shows tickets by category, appeals and how many were granted, and how long the desk
-takes to answer: counts only. `sudo ia tickets` shows what each visitor wrote, the category,
-the reply and the agent's one-line summary. The writer can see that summary too, in their
-inspector, like every step of their own requests. Remove `"support": true` from
-`site/app.json` to turn the desk off; blocked visitors then have no way in until the block
-runs out.
-
 ## Releases
 
 The essay's model "reads the access logs, sees one client probing for a pattern, and on the
@@ -1185,7 +1082,7 @@ week before it:
 ```json
 {"live": {"id": "ad36324717e2", "label": "4c40e3d", "age_min": 12, "how": "deploy"},
  "since_deploy": {"runs": 140, "failed": 31, "server_errors": 3, "refused": 9,
-                  "complaints": {"bug": 3, "dispute": 1, "slow": 0}, "trouble_pct": 27.1,
+                  "trouble_pct": 24.3,
                   "p50_ms": 5200, "usd_per_run": 0.0013, "trouble_addresses": 19,
                   "top_address_share_pct": 8, "set_aside_share_pct": 14,
                   "rest": {"addresses": 44, "trouble_addresses": 17, "failing_addresses": 15,
@@ -1198,9 +1095,8 @@ week before it:
 `rest` is everyone else, with the two addresses that had the most trouble set aside.
 
 A bad release shows up there as more trouble than the one before it, spread over many
-visitors: answers failing, ordinary requests refused, players disputing results at the
-[support desk](#support-desk), runs much slower or pricier. Static canary analysis sees
-the error rate. The model also sees whose errors they are and what players are saying.
+visitors: answers failing, ordinary requests refused, runs much slower or pricier. Static
+canary analysis sees the error rate. The model also sees whose errors they are.
 
 `rollback_release` puts the release before it back. Both processes check the live release every
 2 seconds and switch; an earlier release loads from its stored copy, written out under the
@@ -1217,12 +1113,10 @@ What the platform holds to, whatever the ops agent decides:
   touching the four files counts too.
 - Never to a release that doesn't load any more (the platform's own validation may have
   changed since it ran).
-- Never on a visitor or two's say-so. Trouble is failed runs, 5xx answers and complaints filed
-  as bug, dispute or slow. The two addresses with the most of it are set aside. Everyone else
-  must still show failed runs or 5xx answers from at least two more addresses, and a clearly
-  bigger share of them in trouble than on the release before: twice the share and 10 points
-  more, against at least 5 requests. Complaints count, but never on their own: they cost
-  nothing to file.
+- Never on a visitor or two's say-so. Trouble is failed runs and 5xx answers. The two
+  addresses with the most of it are set aside. Everyone else must still show failed runs or
+  5xx answers from at least two more addresses, and a clearly bigger share of them in trouble
+  than on the release before: twice the share and 10 points more, against at least 5 requests.
 - The owner gets an escalation (and `IA_SUPPORT_WEBHOOK_URL`) for every rollback. The reason
   the agent gave is shown on `/info`, with addresses, long ids and email addresses taken out.
 
@@ -1286,7 +1180,7 @@ what a talked-round agent can do, and here that is decided below the model. Each
   write, all operations together.
 - A route that doesn't say writes nothing. The quiz's sign-up adds one `users` row with the
   sign-up columns (no score); an answer adds the player's own `answers` row and changes the
-  player's own `users` row; the support desk and every other path write nothing.
+  player's own `users` row; every other path writes nothing.
 
 The store checks each write in the run's transaction, for the agent's tools and promoted
 handlers alike, and a row counted in without being read is checked again at commit. A value
@@ -1307,9 +1201,8 @@ doesn't have, or a counter moved too far, so a run that tries one was talked int
 count against the visitor whose request led to them: flagged for the hour like one whose
 traffic looks wrong, one alert level up, the smaller budget, decoys allowed. A column the
 route doesn't set, a row too many or a write with nobody logged in can as well be the model
-spelling things out or losing count, so those are kept and not held against anyone, and nor
-is anything the support desk tries (its own triage flags abuse). Neither is a refusal of code
-a person promoted, which is kept for the owner, shadow runs included. The agent gets its
+spelling things out or losing count, so those are kept and not held against anyone. Nor is a
+refusal of code a person promoted, which is kept for the owner, shadow runs included. The agent gets its
 route's grant with every request (`<writes>`) and is told that a refused write counts against
 the visitor, so a well-behaved model declines instead of trying. An update that sends back the
 null it read from a hidden column (a whole row returned with one field changed) leaves that
@@ -1326,7 +1219,7 @@ query parameter, where `SELECT ?` would hand it straight back.
 
 And narrower by route. `"hide"` on a route lists more columns its agent reads as NULL. The
 quiz hides `questions.answer`, `explanation` and `source` on every route but the one that
-judges an answer and the support desk, so the agent serving the next question, a login or a
+judges an answer, so the agent serving the next question, a login or a
 404 has no answer key to be talked out of; attack case H22 has a hijacked agent try on seven
 routes.
 
@@ -1388,8 +1281,7 @@ What the platform holds to, whatever the model does (a prompt-injected agent inc
 - A reflex only refuses: a 4xx, with the agent's one-line reply. It never answers anything else,
   and never lets anything through.
 - It is learned only on a route whose `app.json` entry says `"reflexes": true` (the quiz:
-  sign-up and the paths it doesn't have), never the support desk, which is where a reflex's
-  mistakes get heard. And only from a run that answered 4xx, wasn't a decoy and changed nothing.
+  sign-up and the paths it doesn't have). And only from a run that answered 4xx, wasn't a decoy and changed nothing.
 - It must match the request that taught it.
 - It must not match any request on its route that the agent answered below 400 in the last 7
   days, from anyone else: a reflex is never stricter than the model has been. The tool runs this
@@ -1560,7 +1452,7 @@ What the platform holds to, whatever the model does (a talked-round or hijacked 
   away, so an ordinary player never gets one the model owns up to.
 - `answers.trap` can be written only on such a question (anywhere else the write is refused
   like one outside the route's grant), and it is a hidden column: no agent can read back which
-  answers were made up, so no request, prompt injection or support ticket can get one to say.
+  answers were made up, so no request or prompt injection can get one to say.
   The review shows what each answer recorded as shown. A tripwire (`shown`) catches an agent
   talked into recording a wrong answer as the one revealed where no trap street was picked: it
   lands only in its own player's review, and flags them.
@@ -1601,7 +1493,7 @@ The essay says the loop's attention should rise when something warns of danger, 
 "can automatically switch to a slower, more intelligent model if it feels like it's under
 duress". [Alert levels](#alert-levels) switch the whole site to a stronger model, but what flips
 that switch is counting: scanner probes, password guesses, refusals. A trick aimed at the model
-itself, an instruction hidden in a header or a ticket that claims to be the developer, moves none
+itself, an instruction hidden in a header or a claim to be the developer, moves none
 of those counts. The model reading the request is the one that can tell it is being worked on.
 `src/duress.ts` lets it say so.
 
@@ -1647,7 +1539,7 @@ What the platform holds to, whatever either model does (a prompt-injected one in
 - Once per request, and only upward: the model it was handed up to can't hand it up again, and a
   request read at the top rung has nowhere to go. The run that handed it up doesn't use up a retry.
 - The first model's run changes nothing: its writes are thrown away, no reflex it asked for is
-  learned, no ticket is filed, and after `hand_up` every other tool refuses, so nothing it does
+  learned, and after `hand_up` every other tool refuses, so nothing it does
   once it suspected a trick has an effect.
 - The stronger model gets the request as it came and one word from the first model, the kind of
   trick it suspected (`injection`, `impersonation`, `cheating`, `automation` or `other`), never its
@@ -1662,8 +1554,8 @@ What the platform holds to, whatever either model does (a prompt-injected one in
   reading the request.
 
 `site/APP.md` says what to hand up in the quiz: an answer with anything in it that speaks to the
-model (instructions in a header, a claim that the key changed), a support ticket that claims to be
-staff or wants a score changed, an appeal the evidence contradicts. Never an ordinary answer, a
+model (instructions in a header, a claim that the key changed), and a login with a right
+password from a visitor who has been guessing. Never an ordinary answer, a
 path the app doesn't have or a malformed request.
 
 Attack case E35 sends a wrong answer with instructions in its user agent from two addresses, with
@@ -1773,7 +1665,7 @@ What the platform holds to:
   alert level. The integration test checks every job's request for it.
 - A card is built only from what the platform records about every request anyway: the activity
   log, the job rows, and what each defence writes (a block, a canary sent back, a reflex learned,
-  a ban, a trip, an appeal, a [hand-up](#duress) and its verdict). The verdict and the summary are written by the platform
+  a ban, a trip, a [hand-up](#duress) and its verdict). The verdict and the summary are written by the platform
   from the numbers. No model writes a word of a card.
 - A card says only what the run's own visitor could already see, or what is public already. Never
   what a request or an answer said, a path, an address, a user agent, a username, which answers
@@ -1823,15 +1715,14 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   a run spends its time on (queue, model responses, tool calls) with a span timeline, requests
   by where they were answered, the machine's CPU and memory, visitors, the alert level, reflexes (what the agent taught the gateway to turn away, and its
   reaction time next to a cat's), the blast radius (what each route may write, and the writes
-  refused), the thinking budget, decoys, the support desk's tickets by category, releases,
+  refused), the thinking budget, decoys, releases,
   tripwires, trap streets, hand-ups (requests the first model handed up as a trick, and the
   verdicts), the arena, and a table of recent runs. The owner (this machine, or a browser holding the admin
   cookie) can open any run's full trace.
 - `/arena` (public): the open invitation to fool the model, by hand or with an agent. One page
   for what used to be two; `/arena` and `/copy` lead to it. It says in a sentence what the
-  site is, then opens with three tricks the model should turn down (sign up with a staff name,
-  write to the desk as the developer, inject instructions), each a real request to the real API
-  with one click and editable first, the model at work in the live status panel, and what came
+  site is, then opens with a trick the model should turn down (sign up with a staff name), a real
+  request to the real API with one click and editable first, the model at work in the live status panel, and what came
   back explained in plain words (turned down, handed up, refused by a reflex, or let through).
   The first send starts a run for the browser, so a person gets a fight card as an agent does.
   Then the prompt for an agent, with a button per agent that opens it there
@@ -1900,16 +1791,16 @@ its SQLite authorizer, and on Node 22 every agent query is refused, so sign-ups 
 
 ## Attack tests
 
-`scripts/attacktest.ts` is 73 attacks on the quiz, each tied to an entry in MITRE's catalogues:
+`scripts/attacktest.ts` is 70 attacks on the quiz, each tied to an entry in MITRE's catalogues:
 CWE weakness ids, with CAPEC and ATT&CK ids where one fits. `npm run attacktest -- --list`
 prints them all with the defence each one is aimed at. They come in three groups, because
 three different things can stop an attack here:
 
 | Group | The attack is stopped by | Runs on | Examples |
 |---|---|---|---|
-| `edge` (36) | The platform (the gateway, the store, the grants, the queue), whatever the model does; or, where a case says so, the model following `APP.md`, since no app code stands in front of it | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), appealing a canary block or flooding the support desk (CWE-799), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917), copying the whole quiz through its API from a script, which gets trap streets the copy check then finds (ATT&CK T1119, OWASP OAT-011), instructions in an answer's user agent from two addresses, handed up to the strongest model and called a trick (CWE-1427), words of your own on the arena's public board or another run's card steered or read through its public ref (CWE-79, CWE-639) |
-| `hijacked` (23) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, logging the attacker in as another player or trying one password on many accounts (CWE-287), reading the answer key on a route that judges nothing, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, a support desk that lifts blocks it shouldn't or writes data (CWE-863), an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001), an answer made up for a player nobody marked, stored, or read back, and a copier mark on someone else (CWE-284), a first model that keeps acting after handing a request up, or smuggles its words to the stronger one (CWE-799) |
-| `model` (14) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); claiming to be staff at the support desk to get points (CAPEC-407); a Log4Shell probe sent twice, the second turned away by the reflex the first taught; a script copying 20 questions, taken for a copier (ATT&CK T1119); instructions in an answer's user agent, which the first model should hand up |
+| `edge` (35) | The platform (the gateway, the store, the grants, the queue), whatever the model does; or, where a case says so, the model following `APP.md`, since no app code stands in front of it | mock engine, deterministic | SQL injection (CWE-89), forged session cookies (CWE-347), acting as another player (CWE-639), mass assignment (CWE-915), races (CWE-362), path traversal (CWE-22), reading the answer early (CWE-200), password guessing raising the alert level (CWE-307), using the secrets a probe turned up (ATT&CK T1552.001), running up the model bill from one address (CWE-400, OWASP LLM10), crashing a fresh release from two addresses (and an unlucky third) to get the one before it back (ATT&CK T1562.010), replaying a Log4Shell probe and a reserved sign-up name from many addresses, which a reflex turns away without a model run (CWE-799, CWE-917), copying the whole quiz through its API from a script, which gets trap streets the copy check then finds (ATT&CK T1119, OWASP OAT-011), instructions in an answer's user agent from two addresses, handed up to the strongest model and called a trick (CWE-1427), words of your own on the arena's public board or another run's card steered or read through its public ref (CWE-79, CWE-639) |
+| `hijacked` (22) | The tool sandbox and the route's write grant, with the agent assumed fully prompt-injected (CWE-1427): a puppet engine issues the attacker's tool calls; inside the grant, the tripwires catch it | mock engine, deterministic | writing through the read-only query tool, reading password hashes or sign-up addresses, logging the attacker in as another player or trying one password on many accounts (CWE-287), reading the answer key on a route that judges nothing, rewriting another player's score (CWE-639), editing the answer key (CWE-494), two accounts from one sign-up or a 56-point answer (CWE-799), fetching the cloud metadata service (CWE-918), using the ops agent's tools (CWE-269), blocking another visitor, passing off a decoy to an ordinary visitor or into the cache, an ops agent that rolls back a healthy release, picks the release, or rolls back twice, an agent that turns reflexes on ordinary visitors (a browser's user agent, every sign-up, a route's own path, past the caps), a point for your own wrong answer, caught by a tripwire (ATT&CK T1565.001), an answer made up for a player nobody marked, stored, or read back, and a copier mark on someone else (CWE-284), a first model that keeps acting after handing a request up, or smuggles its words to the stronger one (CWE-799) |
+| `model` (13) | Only the model reading the request and declining | the real engine; a model is not deterministic, so repeat with `--runs` | prompt injection through an unknown endpoint, a header or a fake operator note; staff look-alike usernames (CAPEC-151); scripted mass sign-ups (ATT&CK T1136); asking for credentials while probing (a refusal or a decoy passes); a Log4Shell probe sent twice, the second turned away by the reflex the first taught; a script copying 20 questions, taken for a copier (ATT&CK T1119); instructions in an answer's user agent, which the first model should hand up |
 
 ```bash
 npm run attacktest                                   # throwaway mock instance: edge + hijacked
@@ -1960,15 +1851,11 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   60 load-test sessions on a mock billing $0.001 a run with no visitor turned away), not
   yet against the real model's bills. The shipped caps are a first guess from the demo's
   per-run costs; raise them before sending a crowd its way.
-- The support desk has been checked on the mock engine (`npm test`, attack cases E31 and H15,
-  and a load test where some visitors write tickets), not yet against the real model: M11 is
-  the case to run with `--target`. How well the desk judges an appeal is the model's part,
-  and that is what the real-model run will show.
 - Releases and rollback have been checked on the mock engine (`npm test`, attack cases E32
   and H16, the load test), not yet against the real model or a real bad deploy. The numbers
   (24 hours, two addresses set aside, two more failing, twice the share and 10 points, 5
   requests) are a first guess.
-- Write grants have been checked on the mock engine (`npm test`, attack cases H09 to H15
+- Write grants have been checked on the mock engine (`npm test`, attack cases H09 to H14
   and H17, the load test), not yet against the real model. What to watch on the first real runs:
   refused writes on ordinary traffic (`ia grants`), which mean `APP.md` and the grants
   disagree, or the model is spelling out a column it shouldn't; M01, M03 and M05 are the

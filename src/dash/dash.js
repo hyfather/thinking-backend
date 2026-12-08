@@ -284,23 +284,6 @@
       rsb.append(tr);
     }
 
-    // the support desk: what visitors wrote, how the agent filed it, what it replied
-    const tkb = $("tickets").tBodies[0];
-    tkb.textContent = "";
-    if (!o.tickets?.length) tkb.append(emptyRow(5, "No tickets yet"));
-    for (const t of o.tickets ?? []) {
-      const tr = el("tr");
-      const who = [t.player ? `player ${t.player}` : `visitor ${t.visitor}`, t.appeal ? "appeal" : "", t.about ? `about ${t.about}` : ""].filter(Boolean).join(" · ");
-      const wrote = el("td", "wrap", t.message || "–");
-      wrote.title = who;
-      const filed = el("td", "wrap", t.category);
-      if (t.summary) filed.title = t.summary;
-      const outcome = t.outcome === "unblocked" ? status("good", "Unblocked") : t.outcome === "declined" ? status("warn", "Declined") : t.outcome === "escalated" ? status("warn", "Escalated") : status("", "Answered");
-      tr.append(el("td", null, ago(t.at)), wrote, filed, el("td"), el("td", "wrap", t.reply || "–"));
-      tr.children[3].append(outcome);
-      tkb.append(tr);
-    }
-
     // releases: every deploy, rollback and rollforward, and whether the ops agent could roll back now
     const rel = o.releases;
     const rlb = $("releases").tBodies[0];

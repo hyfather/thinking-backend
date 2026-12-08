@@ -70,7 +70,7 @@ describe("site/app.json: accounts, sealed values and what a route can't read", (
   it("the quiz names its accounts table, and every endpoint is a route an agent answers", () => {
     assert.deepEqual(QUIZ.accounts, { table: "users", password: "password_hash", username: "username" });
     assert.deepEqual(QUIZ.sealed, { ip: ["users.signup_ip", "answers.ip"] });
-    for (const match of ["POST /api/login", "POST /api/logout", "POST /api/register", "GET /api/me", "GET /api/quiz", "GET /api/quiz/review", "GET /api/leaderboard", "POST /api/quiz/answer", "POST /api/support"]) {
+    for (const match of ["POST /api/login", "POST /api/logout", "POST /api/register", "GET /api/me", "GET /api/quiz", "GET /api/quiz/review", "GET /api/leaderboard", "POST /api/quiz/answer"]) {
       assert.ok(QUIZ.routes.some((r) => r.match === match), match);
     }
     for (const tool of ["check_password", "start_session", "end_session", "db_match_sealed", "db_rows"]) assert.ok(toolsFor("http", config, QUIZ).some((t) => t.name === tool), tool);

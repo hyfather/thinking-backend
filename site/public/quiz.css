@@ -112,28 +112,8 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .quiz .topnav-inner { max-width: 680px; }
 .quiz .icon-btn { font-size: 16px; }
 
-/* the support desk (site/public/desk.js) */
-.foot .linkish { color: var(--muted); font-size: inherit; }
-.foot .linkish:hover { color: var(--fg); }
+/* the backend is turning this browser away (site/public/status.js) */
 .banner.blocked { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 18px; background: var(--bad-soft); border-color: var(--bad); }
-.banner.blocked .linkish { color: var(--bad); font-weight: 600; }
-.desk { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); box-shadow: 0 24px 60px rgba(0,0,0,.25); }
-.desk::backdrop { background: rgba(10,10,10,.45); }
-.desk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.desk-head h2 { font-family: var(--display); font-size: 24px; line-height: 1.15; letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
-.desk-lede { margin: 6px 0 16px; font-size: 14px; color: var(--muted); }
-.desk textarea { background: var(--bg); }
-.desk .field > span:first-child { gap: 12px; }
-.desk .count { white-space: nowrap; flex: none; }
-.desk .hint { margin-left: 0; }
-.desk-reply { margin-top: 14px; padding: 12px 14px; border-left: 3px solid var(--accent); background: var(--bg); border-radius: 0 8px 8px 0; }
-.desk-from { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 4px; font: 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.desk-outcome { font-weight: 600; } .desk-outcome.ok { color: var(--ok); } .desk-outcome.warn { color: var(--bad); }
-#desk-reply-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.board .report { margin-left: 10px; padding: 0; border: 0; background: none; font: 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); opacity: 0; }
-.board li:hover .report, .board .report:focus-visible { opacity: 1; }
-.board .report:hover { color: var(--bad); }
-@media (hover: none) { .board .report { opacity: .8; } }
 .menu button + button { margin-top: 0; }
 
 /* Registration without friction: a suggested name, a generated password (site/public/quiz.js) */

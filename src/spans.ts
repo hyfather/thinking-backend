@@ -72,7 +72,7 @@ export function runSpans(j: { created_at: number; started_at: number | null; fin
       cursor = Math.max(cursor, s.at);
       return;
     }
-    if (s.kind === "note" || s.kind === "decoy" || s.kind === "desk" || s.kind === "reflex" || s.kind === "trap" || s.kind === "verdict") return; // text the model wrote on the way, or bookkeeping: part of its response
+    if (s.kind === "note" || s.kind === "decoy" || s.kind === "reflex" || s.kind === "trap" || s.kind === "verdict") return; // text the model wrote on the way, or bookkeeping: part of its response
     burst = null;
     if (s.kind === "attempt") {
       // A request handed up (src/duress.ts) waits in line again for the stronger model.

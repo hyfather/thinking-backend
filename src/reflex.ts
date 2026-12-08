@@ -24,9 +24,8 @@ import type { HttpResponse, NormalizedRequest } from "./types.ts";
 // What the platform holds to, whatever the model does (a prompt-injected agent included):
 //   - a reflex only refuses, with a 4xx and the agent's one-line reply; it never answers
 //     anything else and never lets anything through
-//   - it is learned only on a route that allows reflexes (site/app.json "reflexes": true; never
-//     the support desk, where a reflex's mistakes get heard), from a run that answered 4xx, wasn't
-//     a decoy and changed nothing
+//   - it is learned only on a route that allows reflexes (site/app.json "reflexes": true), from a
+//     run that answered 4xx, wasn't a decoy and changed nothing
 //   - it must match the request that taught it
 //   - it must not match any request on its route that the agent answered below 400 in the last
 //     BACKTEST_DAYS days, from anyone else: a reflex is never stricter than the model has been.
@@ -299,8 +298,8 @@ export interface ReflexRun {
   calls?: number; // learn_reflex calls so far in this run
 }
 
-export const reflexesOn = (app: AppConfig): boolean => app.routes.some((r) => r.reflexes === true && !r.support);
-export const reflexRoute = (route: RouteConfig | null | undefined): boolean => route?.reflexes === true && route.support !== true;
+export const reflexesOn = (app: AppConfig): boolean => app.routes.some((r) => r.reflexes === true);
+export const reflexRoute = (route: RouteConfig | null | undefined): boolean => route?.reflexes === true;
 
 // thin: too few runs on the route to check it against (MIN_BACKTEST): it lasts THIN_MINUTES at most.
 export type Checked = { ok: true; value: string; thin: boolean; extends: number | null } | { ok: false; why: string };
