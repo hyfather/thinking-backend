@@ -233,8 +233,9 @@
     const tbody = el("tbody");
     for (const v of g.routes) {
       const tr = el("tr");
-      const name = el("td", "route", label(v.route));
-      name.append(el("span", "m", v.route));
+      const title = label(v.route);
+      const name = el("td", "route", title);
+      if (title !== v.route) name.append(el("span", "m", v.route));
       const what = el("td");
       if (v.writes === "anything") what.append(el("span", "none", "write anything: this app's routes don't say what they write"));
       else if (v.writes === "nothing") what.append(el("span", "none", "write nothing"));
@@ -258,11 +259,11 @@
     if (g.hidden.length) {
       hidden.append("No agent can read ");
       g.hidden.forEach((c) => hidden.append(el("code", null, c)));
-      hidden.append(": each reads as nothing in every query. For what an agent needs to know about one, it asks the platform a question with a yes, a no or a count for an answer: is this the account's password, how many accounts came from this visitor's address.");
+      hidden.append(": each reads as nothing in every query. About these an agent can only ask the platform yes-or-no and how-many questions.");
     }
     const log = $("blast-log");
     log.textContent = "";
-    if (!g.recent.length) log.append(el("li", "empty-note", "No agent has tried a write its route doesn't allow in the last 24 hours."));
+    if (!g.recent.length) log.append(el("li", "empty-note", "None in the last 24 hours."));
     for (const x of g.recent) {
       const li = el("li", "t-crit");
       const text = el("span");
@@ -327,12 +328,10 @@
       li.append(el("span", "who", row.who), bar, el("span", "v", row.v == null ? "–" : fine(row.v)));
       react.append(li);
     }
-    $("reflex-react-note").textContent =
-      (r.reflex_ms == null ? "No reflex has fired since this server started. " : `Reflex: median time from request to refusal, last ${r.samples}, ${fine(r.match_us / 1000)} of it matching. `) +
-      `Cat and person: figures from the essay. The model: how long it takes to refuse one${r.model_ms == null ? " (none in the last 24 hours)" : ""}.`;
+    $("reflex-react-note").textContent = "Reflex and model: median time to refuse. Cat and person: from the essay.";
     const log = $("reflex-log");
     log.textContent = "";
-    if (!x.list.length) log.append(el("li", "empty-note", "None live. The next attack the model turns down that will come again teaches one."));
+    if (!x.list.length) log.append(el("li", "empty-note", "None live."));
     for (const it of x.list.slice(0, 12)) {
       const li = el("li", it.hits ? "t-good" : "");
       const text = el("span");
@@ -428,7 +427,7 @@
     // names in prose: "Haiku 5.5", where the tables say "haiku 5.5"
     const Name = (m) => ((s) => (s ? s[0].toUpperCase() + s.slice(1) : s))(modelName(m));
     const from = Name(d.ladder.from.model), to = Name(d.ladder.to.model);
-    $("duress-lede").textContent = `Counts can't see a trick aimed at the model itself, like instructions hidden in a header or a claim to be staff. The model can. When ${from} suspects one and isn't sure, it hands the request up to ${to}, which reads it from scratch and answers it.`;
+    $("duress-lede").textContent = `Counts can't see a trick aimed at the model itself, like hidden instructions or a claim to be staff. When ${from} suspects one, it hands the request up to ${to}, which reads it from scratch.`;
     const x = d.last_24h;
     const stats = $("duress-stats");
     stats.textContent = "";
@@ -537,7 +536,7 @@
     );
     const log = $("trap-log");
     log.textContent = "";
-    if (!t.latest.length) log.append(el("li", "empty-note", "No copy with trap streets in it has been checked yet."));
+    if (!t.latest.length) log.append(el("li", "empty-note", "None yet."));
     for (const c of t.latest) {
       const li = el("li", "t-crit");
       li.append(el("span", "dot"), el("span", "when", ago(c.at)), el("span", null, `A copy carrying ${c.found} trap street${c.found === 1 ? "" : "s"}${c.copies > 1 ? `, from ${c.copies} copiers` : ""}.`));
@@ -598,7 +597,7 @@
     $("releases").hidden = !d.live;
     if (!d.live) return;
     const lv = d.live;
-    $("releases-sub").textContent = "what the site runs, and the way back";
+    $("releases-sub").textContent = "";
     const stats = $("release-stats");
     stats.textContent = "";
     const how = lv.how === "deploy" ? `deployed ${ago(lv.since)}` : `${HOW[lv.how]} by ${lv.by} ${ago(lv.since)}`;

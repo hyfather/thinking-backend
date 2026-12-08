@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
 <link rel="stylesheet" href="/_ia/dash/dash.css?v=5">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
-<script src="/_ia/dash/dash.js?v=7" defer></script>
+<script src="/_ia/dash/dash.js?v=8" defer></script>
 </head>
 <body class="viz-root">
 <header class="top">
@@ -44,7 +44,7 @@
     <div>
       <p class="label" id="hero-l">Answered without the model</p>
       <p class="hero-v" id="hero-v">–</p>
-      <p class="muted small" id="hero-sub">Share of API requests answered without a new run: an answer a model already gave (the edge and gateway caches), a reflex it taught, or the gateway's own refusals.</p>
+      <p class="muted small" id="hero-sub">API requests answered by a cache, a reflex or the gateway's own refusals.</p>
     </div>
     <div class="tiles" id="tiles"></div>
   </section>
@@ -76,7 +76,7 @@
   <div class="grid2">
     <section class="card" aria-labelledby="edge-h">
       <div class="card-h"><h2 id="edge-h">Coherent edge cache</h2><span class="pill" id="edge-pill"></span></div>
-      <p class="muted small">nginx keeps each shareable read until the agent writes to data that path read. Below: what each path depends on.</p>
+      <p class="muted small">nginx keeps each shareable read until the agent writes to data it read.</p>
       <dl class="kv" id="edge-kv"></dl>
       <div class="table-wrap"><table class="tbl" id="edge-routes"><thead><tr><th>Path</th><th>Reads</th></tr></thead><tbody></tbody></table></div>
     </section>

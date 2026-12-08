@@ -151,7 +151,7 @@
     $("tab-login").setAttribute("aria-selected", String(!reg));
     $("auth-submit").textContent = reg ? "Start playing" : "Log in";
     $("auth-hint").hidden = !reg;
-    $("username-dice").hidden = $("username-note").hidden = !reg;
+    $("username-dice").hidden = !reg;
     $("genpass").hidden = !reg;
     $("pw-gen").hidden = $("pw-copy").hidden = !reg;
     $("pw-wrap").hidden = reg && !pwOpen;
@@ -179,7 +179,7 @@
     pwOpen = open;
     $("pw-wrap").hidden = !open;
     $("pw-show").setAttribute("aria-expanded", String(open));
-    $("pw-show").textContent = open ? "Hide it" : "Show or change it";
+    $("pw-show").textContent = open ? "Hide" : "Show";
   }
   // The clipboard API needs https; the demo may be served over http, so fall back to a selection.
   async function copyText(text, input) {
@@ -361,13 +361,13 @@
       // model response and tool call of the run. An answer judged before has no run to show.
       // Kept whenever a model judged it, whether or not the backend named the model.
       const kept = !!r.ran || r.via === "agent" || r.via === "coalesced" || qPanel.stage !== "sent";
-      if (kept) qPanel.done({ ...r, verdict: "ok", text: `${qPanel.who(r.ran) ?? "A model"} read your HTTP request, judged your answer and wrote this response` });
+      if (kept) qPanel.done({ ...r, verdict: "ok", text: `Judged by ${qPanel.who(r.ran) ?? "a model"}` });
       else qPanel.clear();
       reveal(r.body, kept);
       return;
     }
     if (r.status === 0) {
-      qPanel.fail("Couldn't reach the judge. Pick your answer again to retry; it counts once.");
+      qPanel.fail("Couldn't reach the judge. Pick the same answer to retry.");
       for (const b of buttons()) b.disabled = Number(b.dataset.i) !== p.choice; // only the same choice: it is already on its way
       current = q;
       pendingRetry = p;
@@ -379,7 +379,7 @@
       me = null;
       setMode("login");
       show("v-auth");
-      authStatus("Your session ended. Log in to carry on where you left off.", "warn");
+      authStatus("Your session ended. Log in to carry on.", "warn");
       welcomeBack(true);
       return;
     }
@@ -414,7 +414,7 @@
     // comes back from the database, and says so.
     // (A model's run says so in the panel above, which stays.)
     $("ran-by").hidden = kept;
-    $("ran-by").replaceChildren(kept ? "" : el("span", "ran-by", "Judged earlier by a Claude agent; this is the result it recorded."));
+    $("ran-by").replaceChildren(kept ? "" : el("span", "ran-by", "Judged earlier."));
     $("next").textContent = res.finished ? "See your results" : "Next question";
     $("reveal").hidden = false;
     setProgress(res.progress);
@@ -430,7 +430,7 @@
       welcomeBack(true);
       return loadBoard();
     }
-    if (r.status !== 200) return notice("The quiz couldn't be loaded. Reload the page in a moment.");
+    if (r.status !== 200) return notice("The quiz couldn't be loaded. Reload in a moment.");
     notice("");
     me = r.body.user ?? me;
     setProgress(r.body.progress);

@@ -13,8 +13,9 @@
 //     can switch to every visitor's requests.
 //
 // It can be filtered and searched, resized by its top edge, maximized, and minimized to a one-line
-// bar that still says what the backend is doing; it remembers how it was left. Other scripts reach
-// it as window.IA.inspector: { open(job) }.
+// bar that still says what the backend is doing; it remembers how it was left. Until the reader
+// has opened or closed it, it is that bar on a page with nothing to show, and opens with the
+// first request. Other scripts reach it as window.IA.inspector: { open(job) }.
 //
 // On a phone it is a bottom sheet: the bar can be swiped up and down, the list of requests fills
 // the sheet, and picking one pushes its detail in its place, with a way back and to its neighbours.
@@ -79,15 +80,15 @@
   // ---------- the words ----------
   // Who answered, when it wasn't a fresh run: [chip, sentence].
   const VIA = {
-    cache: ["cache", "No run: a model wrote this answer earlier and nothing it read has changed since, so the gateway sent it again."],
-    edge: ["edge cache", "No run: the edge held an answer a model wrote earlier, still current."],
-    reflex: ["reflex", "No run: a model turned a request like this down before and taught the gateway to refuse the next one itself."],
-    blocked: ["blocked", "No run: a model blocked this browser earlier, and the gateway is turning it away."],
-    gateway: ["gateway", "No run: the gateway turned it away itself (a block a model placed, a missing key, the wrong content type, a full queue)."],
-    budget: ["budget", "No run: the site, this browser or this address has used its share of model time for now."],
+    cache: ["cache", "No run: a model wrote this answer earlier, and nothing it read has changed."],
+    edge: ["edge cache", "No run: the edge held an answer a model wrote earlier."],
+    reflex: ["reflex", "No run: a model refused this once and taught the gateway to refuse it."],
+    blocked: ["blocked", "No run: a model blocked this browser earlier."],
+    gateway: ["gateway", "No run: the gateway turned it away."],
+    budget: ["budget", "No run: out of model budget for now."],
     handler: ["handler", "No run: answered by code a model wrote and a person approved."],
-    bff: ["old backend", "Answered by app code, not a model: the backend that sent this is from before every request went to one. It needs redeploying."],
-    coalesced: ["joined a run", "Joined an identical request already with a model: one run answered both."],
+    bff: ["old backend", "Answered by app code, not a model: this backend needs redeploying."],
+    coalesced: ["joined a run", "Joined an identical request already with a model."],
   };
   const TOOL = {
     db_query: "queried the database",
@@ -176,8 +177,11 @@
   // Narrow (a phone, or a phone-sized window): one pane at a time, the list or a request.
   const compactQ = window.matchMedia("(max-width: 760px)");
   let drill = false; // narrow only: a request is open in place of the list
-  // A page that shows each answer itself (<body data-inspector="min">: /arena) starts with the bar.
-  let minimized = typeof saved.min === "boolean" ? saved.min : compactQ.matches || document.body.dataset.inspector === "min";
+  // Until the reader opens or closes it, it follows what there is to show: the bar alone on a
+  // page that has sent nothing, the panel once there is a request. A phone keeps to the bar, and
+  // so does a page that shows each answer itself (<body data-inspector="min">: /arena).
+  let auto = typeof saved.min !== "boolean" && !compactQ.matches && document.body.dataset.inspector !== "min";
+  let minimized = typeof saved.min === "boolean" ? saved.min : true;
   let maximized = false;
   let height = Number(saved.h) > 0 ? Number(saved.h) : compactQ.matches ? Math.round(window.innerHeight * 0.66) : Math.max(340, Math.round(window.innerHeight * 0.4));
   const persist = () => {
@@ -210,7 +214,7 @@
   const ranModel = (r) => !r.via || r.via === "agent" || r.via === "coalesced";
   function headline(r) {
     if (r.state === "pending") return r.progress?.title ?? (r.live ? "Sent: waiting for the backend" : "A model has it");
-    if (r.state === "expired") return "Answered; the details of this run are no longer kept.";
+    if (r.state === "expired") return "Answered. This run's details are no longer kept.";
     if (!r.status) return "No answer: the backend couldn't be reached.";
     if (!ranModel(r)) return VIA[r.via]?.[1] ?? "Answered without a run.";
     const name = modelOf(r);
@@ -381,10 +385,19 @@
     navBtn?.setAttribute("aria-expanded", String(!minimized));
   }
   const setMin = (v) => {
+    auto = false;
     minimized = v;
     persist();
     layout();
     render();
+  };
+  // Something to show, and the reader hasn't said how they want the panel: open it, this once.
+  const wake = () => {
+    if (!auto) return;
+    auto = false;
+    if (!minimized) return;
+    minimized = false;
+    layout();
   };
   // Its switch in the site's menu (site/public/nav.js), and the menu's button, which pulses while
   // a request is with the model so that shows with the menu shut.
@@ -570,8 +583,9 @@
     const r = busy[busy.length - 1] ?? live[live.length - 1] ?? null;
     root.classList.toggle("insp-busy", busy.length > 0);
     let text;
+    liveDot.hidden = !r;
     if (!r) {
-      text = "Every request this page sends is read and answered by a model. Each one shows up here as it works.";
+      text = "";
       liveClock.textContent = "";
     } else if (r.state === "pending") {
       text = `${titleOf(r)} · ${headline(r)}${busy.length > 1 ? ` · and ${busy.length - 1} more` : ""}`;
@@ -689,12 +703,12 @@
   function timeline(r) {
     const box = el("div", "insp-trace");
     if (r.state !== "pending" && (!r.status || !ranModel(r) || r.state === "expired")) {
-      box.append(el("p", "insp-none", headline(r)));
+      box.append(el("p", "insp-none", "No steps."));
       return box;
     }
     const rows = rowsOf(r);
     if (!rows.length) {
-      box.append(el("p", "insp-none", r.state === "pending" ? "Sent. Nothing back from the backend yet." : r.loading ? "Fetching the run…" : "Answered; the run's steps weren't kept for this request."));
+      box.append(el("p", "insp-none", r.state === "pending" ? "Sent. Nothing back from the backend yet." : r.loading ? "Fetching the run…" : "The run's steps weren't kept."));
       return box;
     }
     const total = Math.max(1, elapsed(r) ?? 1, ...rows.map((x) => x.at + x.ms));
@@ -831,10 +845,7 @@
 
   function paintDetail(r) {
     detail.replaceChildren();
-    if (!r) {
-      detail.append(el("p", "insp-none insp-hello", "Every request this page makes (who is logged in, the next question, an answer) goes to a model. Pick one to see what the model did with it, step by step."));
-      return;
-    }
+    if (!r) return;
     const head = el("div", `insp-head insp-${tone(r)}`);
     const dot = liveDot_();
     const titles = el("div", "insp-titles");
@@ -940,6 +951,7 @@
     history = more ? history.concat(items) : items;
     older = body.next;
     cleared = false;
+    if (history.length) wake();
     render();
   }
   // The owner's view of everyone keeps up by itself.
@@ -951,6 +963,7 @@
   let seq = 0;
   S.watch((type, d) => {
     if (type === "start") {
+      wake();
       live.push({ key: "l" + ++seq, id: d.id, live: true, mine: true, method: d.method, path: d.path, body: d.body, at: d.at, state: "pending", progress: null, run: null, trace: null });
       while (live.length > MAX_LIVE) live.shift();
       // A new request takes the view unless the reader picked one that is still going on.

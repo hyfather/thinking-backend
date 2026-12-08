@@ -342,6 +342,7 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .releases-lede { margin: 4px 0 26px; font-size: 16px; line-height: 1.55; max-width: 70ch; }
 .releases-lede code, #release-log code { font: 12.5px var(--mono); background: var(--wash); padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
 .releases .mono { font-family: var(--mono); }
+.releases figure + figure { margin-top: 30px; }
 .releases .stats dd.mono .d { font-family: var(--font-sans); }
 .table-wrap { overflow-x: auto; }
 .rels { margin-top: 6px; }

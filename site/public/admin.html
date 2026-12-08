@@ -9,17 +9,17 @@
 <title>Models · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
-<link rel="stylesheet" href="/info.css?v=28">
+<link rel="stylesheet" href="/info.css?v=29">
 <link rel="stylesheet" href="/status.css?v=6">
-<link rel="stylesheet" href="/admin.css?v=2">
-<link rel="stylesheet" href="/inspector.css?v=6">
+<link rel="stylesheet" href="/admin.css?v=3">
+<link rel="stylesheet" href="/inspector.css?v=7">
 <link rel="stylesheet" href="/nav.css?v=2">
-<script src="/status.js?v=10" defer></script>
-<script src="/inspector.js?v=7" defer></script>
+<script src="/status.js?v=11" defer></script>
+<script src="/inspector.js?v=8" defer></script>
 <script src="/nav.js?v=2" defer></script>
-<script src="/admin.js?v=2" defer></script>
+<script src="/admin.js?v=3" defer></script>
 </head>
-<body class="viz-root admin">
+<body class="viz-root admin locked">
 <a class="skip" href="#main">Skip to content</a>
 <header class="topnav">
   <div class="wrap topnav-inner">
@@ -38,7 +38,7 @@
           <a class="nav-item nav-feature" href="/arena">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span>
             <span class="nav-t">Fool the model<span class="nav-here">You're here</span></span>
-            <span class="nav-d">Trick it by hand, or send your agent. Get a fight card.</span>
+            <span class="nav-d">By hand, or send your agent.</span>
           </a>
           <a class="nav-item" href="/">
             <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
@@ -72,61 +72,47 @@
 </header>
 
 <main id="main" class="wrap">
-  <section class="intro">
-    <p class="kicker">For the site's owner</p>
-    <h1>Which model runs the loop.</h1>
-    <p class="lede">Every request that needs judgement is read by a model. This page picks which one: for calm traffic, for each alert level, and for the operations agent. With a Vercel AI Gateway key on the backend it can be any model in the gateway's catalog that can call tools.</p>
-    <p class="lede">The change is a request like any other. A model reads it, looks the models up, tries each new one with a real run, and only then switches. So you can pick exact ids below, or say what you want in your own words.</p>
-  </section>
-
-  <section id="gate" class="ad-card">
-    <h2>Admin key</h2>
-    <form id="key-form" class="ad-row" autocomplete="off">
-      <label class="ad-field ad-grow">
-        <span class="label">The backend's IA_ADMIN_TOKEN</span>
-        <input id="key" type="password" autocomplete="off" spellcheck="false" required>
-      </label>
-      <button class="btn solid" type="submit">Open</button>
-    </form>
-    <p id="gate-note" class="ad-note">Kept in this tab only, and sent with each request from this page.</p>
-  </section>
+  <form id="gate" class="ad-gate" autocomplete="off">
+    <input id="key" type="password" aria-label="Admin key" placeholder="Admin key" autocomplete="off" spellcheck="false" required>
+    <p id="gate-note" class="ad-gate-note" role="status" aria-live="polite"></p>
+  </form>
 
   <div id="panel" hidden>
+    <div class="ad-top">
+      <h1>Models</h1>
+      <button id="lock" class="ad-link" type="button">Lock</button>
+    </div>
+
     <section class="ad-card">
-      <div class="ad-head">
-        <h2>Running now</h2>
-        <button id="lock" class="ad-link" type="button">Forget the key</button>
-      </div>
-      <p id="where" class="ad-note"></p>
+      <p id="where" class="ad-note" hidden></p>
       <div class="ad-scroll">
         <table class="ad-table">
-          <thead><tr><th>Slot</th><th>Model</th><th>Picked by</th><th>Reached through</th></tr></thead>
+          <thead><tr><th>Slot</th><th>Model</th><th>Set by</th><th>Via</th></tr></thead>
           <tbody id="slots"></tbody>
         </table>
       </div>
     </section>
 
     <section class="ad-card">
-      <h2>Change it</h2>
+      <h2>Change</h2>
       <form id="change" autocomplete="off">
         <div id="picks" class="ad-grid"></div>
         <datalist id="catalog"></datalist>
-        <p id="catalog-note" class="ad-note"></p>
         <label class="ad-field">
-          <span class="label">Or say it</span>
-          <textarea id="instruction" rows="2" maxlength="600" placeholder="Put calm traffic on the cheapest OpenAI model that can call tools. Leave the rest."></textarea>
+          <span class="label">Or in words</span>
+          <textarea id="instruction" rows="2" maxlength="600" placeholder="Put calm traffic on the cheapest OpenAI model that can call tools."></textarea>
         </label>
         <div class="ad-row">
-          <button id="send" class="btn solid" type="submit">Send to the model</button>
-          <button id="reset" class="btn" type="button">Back to the release's models</button>
+          <button id="send" class="btn solid" type="submit">Apply</button>
+          <button id="reset" class="btn" type="button">Reset to the release</button>
         </div>
       </form>
       <div id="status"></div>
       <div id="answer" class="ad-answer" hidden></div>
     </section>
 
-    <section class="ad-card">
-      <h2>Recent changes</h2>
+    <section class="ad-card" id="history" hidden>
+      <h2>History</h2>
       <ol id="changes" class="ad-changes"></ol>
     </section>
   </div>
