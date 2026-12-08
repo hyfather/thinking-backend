@@ -285,6 +285,45 @@ button.insp-row:hover { background: var(--i-shade); }
   .insp-req { padding-right: 28px; }
   .insp-req::after { content: "›"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--i-muted); font-size: 18px; opacity: .6; }
 }
+
+/* ---- a phone, docked: the bottom third of the screen, following the newest request ---- */
+.insp-rail { display: none; }
+@media (max-width: 760px) {
+  /* it comes to rest with a little give, like a sheet set down */
+  .insp { transition: height .42s cubic-bezier(.2, 1.12, .32, 1), box-shadow .3s ease; }
+  .insp.insp-dock .insp-side, .insp.insp-dock .insp-crumb { display: none; }
+  .insp.insp-dock .insp-pane { display: flex; }
+  .insp-dock .insp-rail { display: flex; flex: none; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x; padding: 2px 10px 8px; border-bottom: 1px solid var(--i-line); scroll-padding-left: 64px; scroll-snap-type: x proximity; }
+  .insp-rail::-webkit-scrollbar { display: none; }
+  .insp-pill { flex: none; display: inline-flex; align-items: center; gap: 7px; max-width: 72%; padding: 5px 11px 5px 10px; border: 1px solid var(--i-line); border-radius: 999px; background: var(--i-bg); white-space: nowrap; font-size: 13px; scroll-snap-align: start; transition: background-color .16s ease, border-color .16s ease; }
+  .insp-pill-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+  .insp-pill .insp-out { font-size: 12px; }
+  .insp-pill .insp-took:empty { display: none; }
+  .insp-pill.insp-sel { background: color-mix(in srgb, var(--i-live) 11%, var(--i-bg)); border-color: color-mix(in srgb, var(--i-live) 50%, var(--i-line)); }
+  .insp-pill.insp-live .insp-dot { background: var(--i-live); animation: insp-ripple 1.6s ease-out infinite; }
+  .insp-pill:active { background: var(--i-shade2); }
+  /* the way to the whole list stays at the rail's start as the chips slide under it */
+  .insp-all { position: sticky; left: 0; z-index: 1; gap: 5px; color: var(--i-muted) !important; font-weight: 600; box-shadow: 8px 0 8px -4px var(--i-bg); }
+  .insp-all-i { font-size: 12px; }
+  .insp-pill-none { align-self: center; padding: 0 4px; font-size: 12px; color: var(--i-muted); white-space: nowrap; }
+  /* the chip says what it is: the detail opens on what the backend made of it */
+  .insp-dock .insp-detail { padding-top: 6px; }
+  .insp-dock .insp-head { display: flex; flex-wrap: nowrap; gap: 8px; }
+  .insp-dock .insp-titles, .insp-dock .insp-retry { display: none; }
+  .insp-dock .insp-facts { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .insp-dock .insp-facts::-webkit-scrollbar { display: none; }
+  .insp-dock .insp-say { margin: 4px 0 0 18px; font-size: 12.5px; }
+  .insp-dock .insp-tabs { top: -6px; margin-top: 6px; }
+  .insp-dock .insp-tab { padding-top: 7px; padding-bottom: 7px; }
+  /* a step a line, so a few fit in the third */
+  .insp-dock .insp-what { display: flex; gap: 8px; }
+  .insp-dock .insp-label { max-width: 58%; }
+  .insp-dock .insp-row { padding-top: 6px; padding-bottom: 6px; }
+}
+@media (max-width: 760px) and (pointer: coarse) {
+  .insp-pill { padding-top: 7px; padding-bottom: 7px; }
+}
+
 /* a small phone: the bar's room goes to what the backend is doing; a swipe up fills the screen */
 @media (max-width: 360px) { .insp-maxbtn { display: none; } }
 @media (max-width: 760px) and (prefers-color-scheme: dark) {

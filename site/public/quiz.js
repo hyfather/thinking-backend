@@ -386,6 +386,9 @@
     $("reveal").hidden = false;
     setProgress(res.progress);
     $("next").focus({ preventScroll: true });
+    // The verdict and the way on, in view: on a phone they can land under the inspector, which
+    // keeps the bottom of the window (inspector.js sets the scroll padding to clear it).
+    requestAnimationFrame(() => $("next").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
   }
 
   async function loadQuiz() {
