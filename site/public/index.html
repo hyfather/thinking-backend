@@ -11,15 +11,16 @@
 <meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
-<link rel="stylesheet" href="/app.css?v=11">
+<link rel="stylesheet" href="/app.css?v=12">
 <link rel="stylesheet" href="/quiz.css?v=18">
 <link rel="stylesheet" href="/status.css?v=6">
 <link rel="stylesheet" href="/inspector.css?v=6">
+<link rel="stylesheet" href="/nav.css?v=1">
 <script src="/status.js?v=9" defer></script>
-<script src="/inspector.js?v=4" defer></script>
-<script src="/quiz.js?v=11" defer></script>
+<script src="/inspector.js?v=6" defer></script>
+<script src="/nav.js?v=1" defer></script>
+<script src="/quiz.js?v=12" defer></script>
 <script src="/desk.js?v=3" defer></script>
-<script src="/alert.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="quiz">
@@ -27,32 +28,56 @@
 <header class="topnav">
   <div class="topnav-inner">
     <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
-    <nav class="navlinks" aria-label="Site">
-      <!-- the backend's alert level: how much model each request gets right now (site/public/alert.js) -->
-      <a class="alert-pill" id="alert-pill" href="/info#alert" hidden><span class="adot" aria-hidden="true"></span><span id="alert-pill-text"></span></a>
-      <a href="/info">How it works</a>
-      <!-- the open challenge (site/public/arena.html): fool the model by hand, or send an agent and get a fight card; the site's headline, so it stays on a phone -->
-      <a class="arena-link" href="/arena" aria-label="Fool the model"><span class="long">Fool the model</span><span class="short">Fool it</span></a>
-      <!-- opens the inspector on the bottom edge (site/public/inspector.js): what the model is doing with each request -->
-      <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false">
-        <span class="dot" aria-hidden="true"></span>
-        <span id="activity-label">Inspector</span>
-        <span class="badge" id="activity-badge" hidden></span>
-      </button>
-      <!-- the player: a name that opens a small menu, so signing out is never one stray click away -->
-      <details class="account" id="account" hidden>
-        <summary><span class="avatar" id="avatar" aria-hidden="true"></span><span id="who"></span></summary>
-        <div class="menu" role="menu">
-          <p class="menu-note">Signed in as <b id="who-full"></b></p>
-          <p class="menu-note" id="who-score"></p>
-          <a role="menuitem" class="menu-link" href="/arena">Fool the model</a>
-          <button type="button" role="menuitem" id="pw-menu" hidden>Show my password</button>
-          <p class="menu-note mono" id="pw-menu-text" hidden></p>
-          <button type="button" role="menuitem" id="desk-open-menu">Write to support</button>
-          <button type="button" role="menuitem" id="logout">Log out</button>
+    <!-- the site's nav (site/public/nav.js, nav.css): the headline stays in view; the rest is one menu -->
+    <div class="nav-actions">
+      <a class="nav-cta" href="/arena">Fool the model<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a>
+      <div class="nav-menu" id="nav-menu">
+        <button type="button" class="nav-trigger" id="nav-trigger" aria-expanded="false" aria-controls="nav-panel">
+          <span class="nav-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Menu</span>
+          <span class="nav-avatar" id="avatar" aria-hidden="true" hidden></span>
+          <span class="nav-pulse" aria-hidden="true"></span>
+        </button>
+        <div class="nav-panel" id="nav-panel" hidden>
+          <nav class="nav-sec" aria-label="Site">
+            <p class="nav-label">Explore</p>
+          <a class="nav-item nav-feature" href="/arena">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span>
+            <span class="nav-t">Fool the model<span class="nav-here">You're here</span></span>
+            <span class="nav-d">Trick it by hand, or send your agent. Get a fight card.</span>
+          </a>
+          <a class="nav-item" href="/">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+            <span class="nav-t">Play the quiz<span class="nav-here">You're here</span></span>
+            <span class="nav-d">56 illustrated questions, five rounds.</span>
+          </a>
+          <a class="nav-item" href="/info">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg></span>
+            <span class="nav-t">How it works<span class="nav-here">You're here</span></span>
+            <span class="nav-d">Every request here is read by a model.</span>
+          </a>
+          </nav>
+          <!-- the inspector on the bottom edge (site/public/inspector.js): what the model does with each request -->
+          <div class="nav-sec">
+            <button type="button" class="nav-item nav-insp" id="activity-btn" aria-expanded="false">
+              <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+              <span class="nav-t" id="activity-label">Inspector</span>
+              <span class="nav-d">Watch the model work on each request.</span>
+              <span class="nav-end"><span class="nav-count" id="activity-badge" hidden></span><span class="nav-switch" aria-hidden="true"></span></span>
+            </button>
+          </div>
+        <!-- the player (site/public/quiz.js): signing out sits at the bottom, never one stray click away -->
+        <div class="nav-sec" id="account" hidden>
+          <p class="nav-label">Signed in</p>
+          <div class="nav-who"><span class="nav-avatar lg" id="avatar-lg" aria-hidden="true"></span><span><b id="who"></b><span class="nav-d" id="who-score"></span></span></div>
+          <button type="button" class="nav-row" id="pw-menu" data-keep hidden>Show my password</button>
+          <p class="nav-pw" id="pw-menu-text" hidden></p>
+          <button type="button" class="nav-row" id="desk-open-menu">Write to support</button>
+          <button type="button" class="nav-row nav-danger" id="logout">Log out</button>
         </div>
-      </details>
-    </nav>
+        </div>
+      </div>
+    </div>
   </div>
 </header>
 

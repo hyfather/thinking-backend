@@ -680,8 +680,8 @@ Nothing in it moves just because it was redrawn: a row arrives once, a step stil
 keeps a steady flow, and the bar's line changes as the model moves on. With reduced motion
 set, nothing moves.
 
-It resizes by its top edge, fills the window, and minimizes (Esc, or the Inspector button in the
-nav) to a one-line bar that still says what the backend is doing; it remembers its size and
+It resizes by its top edge, fills the window, and minimizes (Esc, or the Inspector switch in the
+site's menu) to a one-line bar that still says what the backend is doing; it remembers its size and
 whether it was minimized, and starts minimized on a phone. It reads only what the gateway
 already reports to the visitor who sent a request: the progress in each `202`,
 `GET /_ia/jobs/<id>/run`, and that browser's own activity log (`GET /_ia/activity`). A run that
@@ -874,7 +874,7 @@ The trigger is a reflex, not a judge. The counts decide how much model a request
 what it may do; that is still up to the model reading the request.
 
 `/info` shows the level, why, what each level runs, the counts against their thresholds and
-every change. The quiz shows it as a dot in the nav. `sudo ia alert` prints the same with the
+every change. `sudo ia alert` prints the same with the
 raw counts. `sudo ia alert attack 30` holds the level for 30 minutes, up or down, for every
 visitor alike (`ia alert calm 60` before a load test), and `sudo ia alert auto` lets the
 counts decide again.

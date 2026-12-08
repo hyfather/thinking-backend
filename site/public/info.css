@@ -41,19 +41,6 @@ ol, ul { list-style: none; }
 .topnav-inner { display: flex; justify-content: space-between; align-items: center; height: 52px; }
 .brand { font: 700 19px var(--display); letter-spacing: -.01em; color: var(--text-primary); text-decoration: none; }
 .brand-dot { color: var(--accent); }
-.navlinks { display: flex; gap: 22px; font-size: 14px; }
-.navlinks a { color: var(--text-secondary); text-decoration: none; padding: 4px 0; border-bottom: 1px solid transparent; }
-.navlinks a:hover, .navlinks a[aria-current] { color: var(--text-primary); }
-.navlinks a[aria-current] { border-bottom-color: var(--text-primary); }
-/* three links (/, /arena, /info): on a phone the brand stands in for the quiz */
-@media (max-width: 560px) {
-  .navlinks { gap: 14px; font-size: 13.5px; }
-  .navlinks a[href="/"] { display: none; }
-}
-/* the open challenge is the site's headline: it stays in the nav down to a phone, in the accent */
-.navlinks a.arena-link { color: var(--accent); font-weight: 600; }
-.navlinks a.arena-link[aria-current] { border-bottom-color: var(--accent); }
-@media (max-width: 400px) { .navlinks a[href="/info"]:not([aria-current]) { display: none; } }
 
 /* type roles */
 .kicker, .label, .tabs button, .fl b, .stats dt, .facts dt, .pipe .k, .routes th, .tlist h3, .cap { font-family: var(--mono); font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; font-weight: 500; }
