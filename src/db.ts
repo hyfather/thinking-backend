@@ -508,7 +508,7 @@ function migrate(db: DB): void {
   addColumn(db, "jobs", "provider", "TEXT");
   addColumn(db, "jobs", "host", "TEXT");
   // The model a request asked to run on (the inspector's "retry with another model"): one of the
-  // models the site runs (src/admin.ts modelChoices), in place of whose turn it was. Null otherwise.
+  // standard models (src/admin.ts modelChoices), in place of whose turn it was. Null otherwise.
   addColumn(db, "jobs", "pin", "TEXT");
   // The model an arena run's agent said it runs on (src/arena.ts agentModel), and its words.
   addColumn(db, "arena", "model", "TEXT NOT NULL DEFAULT ''");

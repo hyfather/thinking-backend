@@ -162,22 +162,15 @@ export function applyPicks(base: AppConfig, picks: Picks): AppConfig {
   return app;
 }
 
-// Every model the site runs, as it runs (the release's settings with the owner's picks on top):
-// each slot's, every model a slot takes turns over, and a route's own. The inspector offers these
-// to run a request again on (the gateway's ?_ia_model=), and nothing else: a visitor can't send a
-// request to a model the owner didn't put to work. In the order the slots come, each once.
+// The models a request can be run again on (the inspector's retry, the gateway's ?_ia_model=):
+// the standard ones, those that answer ordinary traffic while the site is calm, as it runs (the
+// release's settings with the owner's picks on top): the calm slot's model, or every model it
+// takes turns over. Never the escalation models (the elevated and attack slots', the one a
+// request is handed up to, the ops agent's): those are kept for when they are needed, and a
+// visitor can't put a request on one. Each once, in turn order.
 export function modelChoices(app: AppConfig): { model: string; slots: string[] }[] {
-  const out = new Map<string, Set<string>>();
-  const add = (m: string | null | undefined, slot: string) => {
-    if (m && MODEL_ID.test(m)) (out.get(m) ?? out.set(m, new Set()).get(m)!).add(slot);
-  };
-  const levelModel = (l: "elevated" | "attack") => app.levels?.[l]?.model ?? app.model;
-  for (const s of SLOTS) {
-    const head = s === "default" ? app.model : s === "ops" ? app.ops_model : levelModel(s);
-    for (const m of app.rotation?.[s] ?? [head]) add(m, s);
-  }
-  for (const r of app.routes) if (!r.admin && r.model) add(r.model, r.match);
-  return [...out].map(([model, slots]) => ({ model, slots: [...slots] }));
+  const list = app.rotation?.default ?? [app.model];
+  return [...new Set(list.filter((m) => MODEL_ID.test(m)))].map((model) => ({ model, slots: ["default"] }));
 }
 
 // What a slot runs in the file: a level the file doesn't set up runs the calm model.

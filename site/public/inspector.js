@@ -893,7 +893,7 @@
   }
 
   // ---------- running a request again on another model ----------
-  // The models the site runs (GET /_ia/info/models), read when a request is first opened and
+  // The standard models, the calm slot's (GET /_ia/info/models), read when a request is first opened and
   // again after a minute: { models: [{ model, slots, provider }], retry: { ok, why } }.
   let choices = null, choicesAt = 0, choosing = false;
   async function loadChoices() {

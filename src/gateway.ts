@@ -742,7 +742,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     };
   }
 
-  // ---- /_ia/info/models: the models the site runs, which the inspector offers to run a request
+  // ---- /_ia/info/models: the standard models (the calm slot's), which the inspector offers to run a request
   // again on (?_ia_model=). Ids and slots, never who. While the site is on alert a visitor's
   // request runs on the alert models: `retry` says so. ----
   function modelsInfo() {
@@ -1647,7 +1647,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
     const client = clientId(req);
     const query = Object.fromEntries(url.searchParams);
     // Run on this model, not on whose turn it is (the inspector's "retry with another model"):
-    // ?_ia_model=<id>, one of the models the site runs. A query parameter, not a header, so no
+    // ?_ia_model=<id>, one of the standard models (the calm slot's). A query parameter, not a header, so no
     // cache on the way (nginx's, Vercel's) answers it with what another model wrote. The app
     // never sees it.
     const pin = typeof query._ia_model === "string" ? query._ia_model.trim() : null;
@@ -1734,7 +1734,7 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       // The owner's change of models runs on the release's own ops model, whatever is asked.
       if (adminRoute) return refusePin(400, "This route always runs on the release's own ops model.");
       const choices = modelChoices(app);
-      if (!choices.some((c) => c.model === pin)) return refusePin(400, `"${pin.slice(0, 80)}" isn't one of the models this site runs.`, { models: choices.map((c) => c.model) });
+      if (!choices.some((c) => c.model === pin)) return refusePin(400, `"${pin.slice(0, 80)}" isn't one of the standard models a request can be run again on.`, { models: choices.map((c) => c.model) });
     }
     if (reflexed && reflexAnswer()) return;
 
