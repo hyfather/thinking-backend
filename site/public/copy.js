@@ -92,6 +92,7 @@ A request can take a few seconds: a model answers it. One that takes longer answ
     } catch {
       if (!stats) $("now-text").textContent = "The backend isn't answering right now.";
     }
+    $("now").classList.remove("loading");
   }
 
   // ---- the check ----

@@ -410,6 +410,7 @@
     } catch (e) {
       $("now-text").textContent = e.status === 404 ? "This deployment has no arena (IA_ARENA=0)." : "The backend isn't answering right now.";
     }
+    $("now").classList.remove("loading");
     boardTimer = setTimeout(loadBoard, document.hidden ? 60_000 : 10_000);
   }
   loadBoard();

@@ -72,9 +72,29 @@
   $("auth-status").before(authPanel.el);
   $("q-status").before(qPanel.el);
 
+  // ---------- loading ----------
+  // Until the first view is up, the page shows its loader (index.html #page-loader); a later load
+  // (the next question) runs a line along the nav. Both are CSS on <body>'s classes.
+  document.body.classList.add("booting");
+  let loads = 0;
+  async function loading(p) {
+    loads++;
+    document.body.classList.add("loading");
+    try {
+      return await p;
+    } finally {
+      if (--loads === 0) document.body.classList.remove("loading");
+    }
+  }
+  const booted = () => {
+    document.body.classList.remove("booting");
+    $("page-loader").remove();
+  };
+
   // ---------- views ----------
   let me = null; // { username } as the server last told us
   function show(view) {
+    if ($("page-loader")) booted();
     for (const v of ["v-auth", "v-play", "v-done"]) $(v).hidden = v !== view;
     $("account").hidden = !me;
     $("account").open = false;
@@ -412,7 +432,7 @@
   }
 
   async function loadQuiz() {
-    const r = await api("/api/quiz");
+    const r = await loading(api("/api/quiz"));
     if (r.status === 401) {
       me = null;
       setMode(creds.get() ? "login" : "register");
@@ -534,13 +554,17 @@
   });
 
   (async () => {
-    const r = await api("/api/me");
-    me = r.status === 200 ? r.body.user : null;
-    if (me) return loadQuiz();
-    setMode("register");
-    show("v-auth");
-    welcomeBack(true);
-    if (r.status !== 200 && !(r.body && "appeal" in r.body)) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
-    loadBoard();
+    try {
+      const r = await loading(api("/api/me"));
+      me = r.status === 200 ? r.body.user : null;
+      if (me) return await loadQuiz();
+      setMode("register");
+      show("v-auth");
+      welcomeBack(true);
+      if (r.status !== 200 && !(r.body && "appeal" in r.body)) notice("The site is having trouble. Reload in a moment."); // a block says so itself (desk.js)
+      loadBoard();
+    } finally {
+      if ($("page-loader")) booted(); // the quiz couldn't load: its notice says so, and the loader goes
+    }
   })();
 })();
