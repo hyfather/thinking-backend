@@ -91,7 +91,7 @@ engine only knows the quiz, so develop your own app against the real model.
 A notes app, start to finish:
 
 1. Delete `migrations/*`, `quiz/` and the quiz's pages in `public/` (`index.html`,
-   `quiz.*`, `credits.*`, `challenge.*`, `copy.*`, `quiz/`). Add
+   `quiz.*`, `credits.*`, `arena.*`, `challenge.*`, `copy.*`, `moved.js`, `quiz/`). Add
    `migrations/001_notes.sql`:
 
    ```sql

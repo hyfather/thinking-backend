@@ -1,4 +1,4 @@
-/* Logo buttons that hand a prompt to an agent (site/public/launch.js): /arena and /challenge.
+/* Logo buttons that hand a prompt to an agent (site/public/launch.js): /arena.
    On /info's paper (info.css: --border, --accent, --wash, .cmd, .note). */
 .launch { max-width: 80ch; }
 .launch .prompt { margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; border-left: 3px solid var(--accent); }
@@ -16,3 +16,7 @@
 .launcher .how { font: 500 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); padding: 1px 5px; background: var(--wash); }
 .launch .copied { min-height: 1.4em; margin-top: 10px; font: 12px var(--mono); color: var(--text-secondary); }
 .launch .note { margin-top: 4px; }
+.launch-more { margin-top: 6px; }
+.launch-more summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); }
+.launch-more summary:hover { color: var(--text-primary); }
+.launch-more .note { margin: 8px 0 0; }

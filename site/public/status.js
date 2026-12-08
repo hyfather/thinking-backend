@@ -1,6 +1,6 @@
 "use strict";
 // A request to the model-served backend, and what it is doing while you wait. Shared by the quiz
-// (quiz.js) and /challenge. Provides window.IAStatus:
+// (quiz.js) and /arena. Provides window.IAStatus:
 //
 //   api(path, opts, onProgress) -> { status, body, ran, via }
 //     One request through the 202-then-poll protocol. A request a model has to read comes back

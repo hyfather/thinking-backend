@@ -319,7 +319,7 @@ describe("what is kept of a trip, and what follows from it", () => {
     assert.ok(tripEscalation(db, QUIZ, run(), [trip()], now + 11 * 60_000));
   });
 
-  it("/info and /challenge get counts by model and the latest trips under the public name: never who", () => {
+  it("/info and /arena get counts by model and the latest trips under the public name: never who", () => {
     const s = tripwireSummary(db, QUIZ, now);
     assert.equal(s.enabled, true);
     const key = s.tripwires.find((t) => t.id === "answer_key")!;

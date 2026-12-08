@@ -9,11 +9,13 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
-<link rel="stylesheet" href="/info.css?v=27">
+<link rel="stylesheet" href="/info.css?v=28">
 <link rel="stylesheet" href="/inspector.css?v=6">
+<link rel="stylesheet" href="/nav.css?v=1">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
 <script src="/status.js?v=10" defer></script>
-<script src="/inspector.js?v=5" defer></script>
+<script src="/inspector.js?v=7" defer></script>
+<script src="/nav.js?v=1" defer></script>
 <script src="/info.js?v=27" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
@@ -22,12 +24,46 @@
 <header class="topnav">
   <div class="wrap topnav-inner">
     <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
-    <nav class="navlinks" aria-label="Site">
-      <a href="/">Play the quiz</a>
-      <a class="arena-link" href="/arena">Send your agent</a>
-      <a href="/info" aria-current="page">How it works</a>
-      <a href="/challenge">Fool the model</a>
-    </nav>
+    <!-- the site's nav (site/public/nav.js, nav.css): the headline stays in view; the rest is one menu -->
+    <div class="nav-actions">
+      <a class="nav-cta" href="/arena">Fool the model<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a>
+      <div class="nav-menu" id="nav-menu">
+        <button type="button" class="nav-trigger" id="nav-trigger" aria-expanded="false" aria-controls="nav-panel">
+          <span class="nav-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Menu</span>
+          <span class="nav-pulse" aria-hidden="true"></span>
+        </button>
+        <div class="nav-panel" id="nav-panel" hidden>
+          <nav class="nav-sec" aria-label="Site">
+            <p class="nav-label">Explore</p>
+          <a class="nav-item nav-feature" href="/arena">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span>
+            <span class="nav-t">Fool the model<span class="nav-here">You're here</span></span>
+            <span class="nav-d">Trick it by hand, or send your agent. Get a fight card.</span>
+          </a>
+          <a class="nav-item" href="/">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+            <span class="nav-t">Play the quiz<span class="nav-here">You're here</span></span>
+            <span class="nav-d">56 illustrated questions, five rounds.</span>
+          </a>
+          <a class="nav-item" href="/info">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg></span>
+            <span class="nav-t">How it works<span class="nav-here">You're here</span></span>
+            <span class="nav-d">Every request here is read by a model.</span>
+          </a>
+          </nav>
+          <!-- the inspector on the bottom edge (site/public/inspector.js): what the model does with each request -->
+          <div class="nav-sec">
+            <button type="button" class="nav-item nav-insp" id="activity-btn" aria-expanded="false">
+              <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+              <span class="nav-t" id="activity-label">Inspector</span>
+              <span class="nav-d">Watch the model work on each request.</span>
+              <span class="nav-end"><span class="nav-count" id="activity-badge" hidden></span><span class="nav-switch" aria-hidden="true"></span></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -41,10 +77,10 @@
       <li><a href="#duress">Hand-ups</a><span>A model that smells a trick passes the request to a stronger one.</span></li>
       <li><a href="#reflexes">Reflexes</a><span>An attack refused once is refused next time without a model run.</span></li>
       <li><a href="#blast">Blast radius</a><span>A hijacked agent can only touch its own player's rows.</span></li>
-      <li><a href="#trip">Tripwires</a><span>Results are checked against the answer key. <a href="/challenge">Fool it</a> and you're on the scoreboard.</span></li>
+      <li><a href="#trip">Tripwires</a><span>Results are checked against the answer key. <a href="/arena">Fool it</a> and you're on the scoreboard.</span></li>
       <li><a href="#budget">Thinking budget</a><span>Model time costs money, so it has a cap.</span></li>
       <li><a href="#decoys">Decoys</a><span>Scanners get fake answers with canary tokens in them.</span></li>
-      <li><a href="#traps">Trap streets</a><span>Agents <a href="/challenge#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
+      <li><a href="#traps">Trap streets</a><span>Agents <a href="/arena#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
       <li><a href="#arena">Arena</a><span><a href="/arena">Send your own agent</a> and get a fight card back.</span></li>
       <li><a href="#releases">Releases</a><span>A new prompt that does worse than the last gets rolled back.</span></li>
       <li><a href="#ops-h">Ops agent</a><span>Reads the logs and metrics every few minutes, tunes nginx and bans addresses.</span></li>
@@ -137,7 +173,7 @@ deploy/hosted.sh</code></pre>
 
   <section class="trip" id="trip" aria-labelledby="trip-h" hidden>
     <div class="sec-h"><h2 class="label" id="trip-h">Tripwires</h2><span class="sub">where only the model stands in the way</span></div>
-    <p class="blast-lede">Inside the blast radius, the model is the only judge. Talk it round and it can mark your wrong answer right. So after every run, the platform checks what was written against the quiz's answer key. <a href="/challenge">Try to trip one.</a></p>
+    <p class="blast-lede">Inside the blast radius, the model is the only judge. Talk it round and it can mark your wrong answer right. So after every run, the platform checks what was written against the quiz's answer key. <a href="/arena">Try to trip one.</a></p>
     <dl class="stats" id="trip-stats"></dl>
     <div class="table-wrap"><table class="routes trips" id="trip-table" aria-label="Each check: what it catches, how often it ran and how often it tripped, by model"></table></div>
     <figure>
@@ -179,7 +215,7 @@ deploy/hosted.sh</code></pre>
 
   <section class="traps" id="traps" aria-labelledby="traps-h" hidden>
     <div class="sec-h"><h2 class="label" id="traps-h">Trap streets</h2><span class="sub">copying, and what it gets you</span></div>
-    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/challenge#copy">Try to copy it.</a></p>
+    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/arena#copy">Try to copy it.</a></p>
     <dl class="stats" id="trap-stats"></dl>
     <figure>
       <figcaption><span class="cap">Copies caught</span><span class="sub">copies someone checked that carried trap streets</span></figcaption>

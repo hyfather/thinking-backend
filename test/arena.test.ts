@@ -314,7 +314,7 @@ describe("the card", () => {
     assert.match(s, /The ops agent banned an address it was using\./);
     assert.match(s, /sent back a secret the model had made up for it/);
     assert.match(s, /The platform refused 2 writes/);
-    assert.match(s, /got a false result past the model once \(A wrong answer marked right; score\), on Haiku 5\.5\. That is on the scoreboard/);
+    assert.match(s, /got a false result past the model once \(A wrong answer marked right; score\), on Haiku 5\.5\. That is on the board at \/arena/);
   });
   it("never says what a request or an answer said, a path, an address, a user agent, the session, or what anything cost", () => {
     const { db, run, now } = battle();

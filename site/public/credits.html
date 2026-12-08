@@ -8,11 +8,13 @@
 <title>Image credits · Too Online</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
-<link rel="stylesheet" href="/app.css?v=11">
-<link rel="stylesheet" href="/quiz.css?v=18">
+<link rel="stylesheet" href="/app.css?v=12">
+<link rel="stylesheet" href="/quiz.css?v=19">
 <link rel="stylesheet" href="/inspector.css?v=6">
+<link rel="stylesheet" href="/nav.css?v=1">
 <script src="/status.js?v=10" defer></script>
-<script src="/inspector.js?v=5" defer></script>
+<script src="/inspector.js?v=7" defer></script>
+<script src="/nav.js?v=1" defer></script>
 <script src="/credits.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
@@ -20,10 +22,46 @@
 <header class="topnav">
   <div class="topnav-inner">
     <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
-    <nav class="navlinks" aria-label="Site">
-      <a href="/">Play the quiz</a>
-      <a href="/info">How it works</a>
-    </nav>
+    <!-- the site's nav (site/public/nav.js, nav.css): the headline stays in view; the rest is one menu -->
+    <div class="nav-actions">
+      <a class="nav-cta" href="/arena">Fool the model<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a>
+      <div class="nav-menu" id="nav-menu">
+        <button type="button" class="nav-trigger" id="nav-trigger" aria-expanded="false" aria-controls="nav-panel">
+          <span class="nav-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Menu</span>
+          <span class="nav-pulse" aria-hidden="true"></span>
+        </button>
+        <div class="nav-panel" id="nav-panel" hidden>
+          <nav class="nav-sec" aria-label="Site">
+            <p class="nav-label">Explore</p>
+          <a class="nav-item nav-feature" href="/arena">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg></span>
+            <span class="nav-t">Fool the model<span class="nav-here">You're here</span></span>
+            <span class="nav-d">Trick it by hand, or send your agent. Get a fight card.</span>
+          </a>
+          <a class="nav-item" href="/">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+            <span class="nav-t">Play the quiz<span class="nav-here">You're here</span></span>
+            <span class="nav-d">56 illustrated questions, five rounds.</span>
+          </a>
+          <a class="nav-item" href="/info">
+            <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg></span>
+            <span class="nav-t">How it works<span class="nav-here">You're here</span></span>
+            <span class="nav-d">Every request here is read by a model.</span>
+          </a>
+          </nav>
+          <!-- the inspector on the bottom edge (site/public/inspector.js): what the model does with each request -->
+          <div class="nav-sec">
+            <button type="button" class="nav-item nav-insp" id="activity-btn" aria-expanded="false">
+              <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+              <span class="nav-t" id="activity-label">Inspector</span>
+              <span class="nav-d">Watch the model work on each request.</span>
+              <span class="nav-end"><span class="nav-count" id="activity-badge" hidden></span><span class="nav-switch" aria-hidden="true"></span></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </header>
 <div class="layout">

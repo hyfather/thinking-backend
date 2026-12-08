@@ -95,11 +95,10 @@
   function show(view) {
     if ($("page-loader")) booted();
     for (const v of ["v-auth", "v-play", "v-done"]) $(v).hidden = v !== view;
-    $("account").hidden = !me;
-    $("account").open = false;
+    $("account").hidden = $("avatar").hidden = !me;
     if (me) {
-      $("who").textContent = $("who-full").textContent = me.username;
-      $("avatar").textContent = me.username.slice(0, 1).toUpperCase();
+      $("who").textContent = me.username;
+      $("avatar").textContent = $("avatar-lg").textContent = me.username.slice(0, 1).toUpperCase();
       const c = creds.get();
       $("pw-menu").hidden = !c || c.username !== me.username;
       $("pw-menu").textContent = "Show my password";
@@ -531,9 +530,6 @@
     $("pw-menu").textContent = ok ? "Password copied" : "Your password:";
   });
   $("logout").addEventListener("click", logout);
-  // the account menu closes on a click elsewhere or Escape
-  document.addEventListener("click", (e) => !$("account").contains(e.target) && ($("account").open = false));
-  document.addEventListener("keydown", (e) => e.key === "Escape" && ($("account").open = false));
   $("next").addEventListener("click", loadQuiz);
   document.addEventListener("keydown", (e) => {
     if ($("v-play").hidden || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return;
