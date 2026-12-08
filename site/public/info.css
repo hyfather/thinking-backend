@@ -72,6 +72,12 @@ ol, ul { list-style: none; }
 
 /* range: plain tabs, one row above everything they scope */
 .ranges { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); position: sticky; top: 52px; z-index: 15; background: var(--page); }
+/* a phone: with the bar slid away (nav.js) the row rides up to the top edge with it */
+@media (max-width: 760px) {
+  .ranges { transition: top .22s cubic-bezier(.2, .8, .2, 1); }
+  .nav-away .ranges { top: 0; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .ranges { transition: none; } }
 .tabs { display: flex; gap: 22px; }
 .tabs button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 12px 0 10px; margin-bottom: -1px; color: var(--text-secondary); }
 .tabs button:hover { color: var(--text-primary); }

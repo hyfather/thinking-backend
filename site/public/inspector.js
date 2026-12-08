@@ -183,7 +183,15 @@
   let auto = typeof saved.min !== "boolean" && !compactQ.matches && document.body.dataset.inspector !== "min";
   let minimized = typeof saved.min === "boolean" ? saved.min : true;
   let maximized = false;
-  let height = Number(saved.h) > 0 ? Number(saved.h) : compactQ.matches ? Math.round(window.innerHeight * 0.66) : Math.max(340, Math.round(window.innerHeight * 0.4));
+  // The part of the window the reader can see. On a phone that is the visual viewport: it shrinks
+  // under the keyboard and under a browser's toolbars, where innerHeight may not (iOS Safari).
+  const vv = window.visualViewport;
+  const viewH = () => (vv && vv.scale < 1.01 ? Math.round(vv.height) : window.innerHeight);
+  const maxH = () => Math.max(MIN_H, viewH() - 64);
+  const fit = (h) => Math.min(Math.max(h, MIN_H), maxH());
+  // The open height the reader chose. The window's height changes as a phone's address bar comes
+  // and goes, so it is fitted to the window when drawn, not cut down to it for good.
+  let height = Number(saved.h) > 0 ? Number(saved.h) : compactQ.matches ? Math.round(viewH() * 0.66) : Math.max(340, Math.round(viewH() * 0.4));
   const persist = () => {
     try {
       localStorage.setItem("ia.inspector.v1", JSON.stringify({ min: minimized, h: height }));
@@ -359,15 +367,17 @@
   // The bar's height comes from the stylesheet (taller where fingers point); the safe area under
   // it (an iPhone's home indicator) is added on top, so nothing sits beneath the indicator.
   const barH = () => (bar.offsetHeight || BAR_H - 1) + 1; // and the panel's top border
+  let padded = "";
   function layout() {
-    const max = Math.max(MIN_H, window.innerHeight - 64);
-    height = Math.min(Math.max(height, MIN_H), max);
-    const h = minimized ? barH() : maximized ? max : height;
+    const h = minimized ? barH() : maximized ? maxH() : fit(height);
     root.classList.toggle("insp-min", minimized);
     root.classList.toggle("insp-max", maximized && !minimized);
     root.classList.toggle("insp-drill", drill);
     root.style.setProperty("--insp-h", h + "px");
-    document.body.style.paddingBottom = `calc(${h}px + env(safe-area-inset-bottom, 0px))`;
+    // Room under the page for the panel. Written only when it changes: a new padding while the
+    // reader scrolls moves the end of the page under their finger.
+    const pad = `calc(${h}px + env(safe-area-inset-bottom, 0px))`;
+    if (pad !== padded) document.body.style.paddingBottom = padded = pad;
     toggle.setAttribute("aria-expanded", String(!minimized));
     toggle.title = minimized ? "Open the inspector" : "Minimize the inspector";
     // Closing: what is inside fades as the panel comes down, then goes. Opening: it rises in.
@@ -383,7 +393,37 @@
     maxBtn.textContent = maximized ? "⤡" : "⤢";
     maxBtn.title = maximized ? "Back to its size" : "Fill the window";
     navBtn?.setAttribute("aria-expanded", String(!minimized));
+    seat();
   }
+  // Keep the panel where it can be seen. It is fixed to the bottom of the layout viewport, and a
+  // phone's browser can lay its own toolbar over that edge: Safari's bottom address bar (on
+  // iOS 26 it floats over the page, and can be left out of place after the keyboard goes), a
+  // keyboard. Whatever of the panel falls below the visible part of the window lifts it by as much.
+  // Under the keyboard it stays put unless the reader is typing in it (its search): then the
+  // keyboard would cover the very field they are in.
+  let lift = 0;
+  function seat() {
+    let want = 0;
+    if (vv && vv.scale < 1.01) {
+      const seen = vv.offsetTop + vv.height;
+      want = Math.max(0, Math.round(root.getBoundingClientRect().bottom + lift - seen));
+      if (want > 120 && !root.contains(document.activeElement)) want = 0;
+    }
+    if (want === lift) return;
+    lift = want;
+    root.style.setProperty("--insp-lift", want + "px");
+  }
+  let seating = false;
+  const reseat = () => {
+    if (seating) return;
+    seating = true;
+    requestAnimationFrame(() => ((seating = false), seat()));
+  };
+  vv?.addEventListener("resize", reseat);
+  vv?.addEventListener("scroll", reseat);
+  window.addEventListener("scroll", reseat, { passive: true });
+  root.addEventListener("focusin", reseat);
+  root.addEventListener("focusout", reseat);
   const setMin = (v) => {
     auto = false;
     minimized = v;
@@ -493,7 +533,7 @@
     grip.setPointerCapture(e.pointerId);
     const startY = e.clientY, startH = root.offsetHeight;
     const move = (m) => {
-      height = startH + (startY - m.clientY);
+      height = fit(startH + (startY - m.clientY));
       layout();
     };
     const up = () => {
@@ -516,7 +556,7 @@
     const startY = e.clientY, startX = e.clientX;
     const wasMin = minimized;
     const keep = height; // the open height to go back to if this ends minimized
-    const startH = wasMin ? barH() : maximized ? window.innerHeight - 64 : height;
+    const startH = wasMin ? barH() : maximized ? maxH() : fit(height);
     let dragging = false, lastY = startY, lastT = e.timeStamp, v = 0;
     const move = (m) => {
       const dy = startY - m.clientY;
@@ -536,7 +576,7 @@
       lastY = m.clientY;
       lastT = m.timeStamp;
       height = startH + dy;
-      root.style.setProperty("--insp-h", Math.max(barH(), Math.min(window.innerHeight - 40, height)) + "px");
+      root.style.setProperty("--insp-h", Math.max(barH(), Math.min(viewH() - 40, height)) + "px");
     };
     const up = () => {
       bar.removeEventListener("pointermove", move);
@@ -552,8 +592,8 @@
         minimized = false; // so setMin animates it down from where the finger left it
         return setMin(true);
       }
-      if (to > window.innerHeight - 110) (maximized = true), (height = keep);
-      else height = to;
+      if (to > viewH() - 110) (maximized = true), (height = keep);
+      else height = fit(to);
       minimized = false;
       persist();
       layout();
@@ -563,7 +603,16 @@
     bar.addEventListener("pointerup", up);
     bar.addEventListener("pointercancel", up);
   });
-  window.addEventListener("resize", layout);
+  // The window changed size. On a phone that is mostly the address bar sliding in or out as the
+  // page scrolls: the panel follows at once rather than easing after it, which made it bob.
+  const relayout = () => {
+    root.classList.add("insp-drag");
+    layout();
+    void root.offsetHeight; // the new height lands with no transition on
+    root.classList.remove("insp-drag");
+  };
+  window.addEventListener("resize", relayout);
+  vv?.addEventListener("resize", relayout);
 
   // ---------- rendering ----------
   let queued = false;

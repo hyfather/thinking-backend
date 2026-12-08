@@ -73,6 +73,13 @@
 }
 @media (pointer: coarse) { .nav-item, .nav-row { padding-top: 11px; padding-bottom: 11px; } }
 
+/* a phone: scrolling down, the bar slides up out of the way (nav.js); scrolling up brings it back */
+@media (max-width: 760px) {
+  .topnav { transition: transform .22s cubic-bezier(.2, .8, .2, 1); }
+  .nav-away .topnav { transform: translateY(calc(-100% - 1px)); }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .topnav { transition: none; } }
+
 @media (prefers-reduced-motion: reduce) {
   .nav-panel.nav-in, .nav-insp.busy .nav-ico svg { animation: none; }
   .nav-bars i, .nav-switch::after { transition: none; }

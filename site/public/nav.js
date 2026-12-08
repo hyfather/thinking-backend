@@ -60,6 +60,95 @@
   document.addEventListener("keydown", (e) => e.key === "Escape" && isOpen() && close(true));
   menu.addEventListener("focusout", (e) => e.relatedTarget && !menu.contains(e.relatedTarget) && close());
 
+  // ---------- scrolling, on a phone ----------
+  // The bar steps aside as the reader scrolls down, as the browser's own toolbars do, and comes
+  // back as soon as they scroll up. It stays near the top of the page, while its menu is open or
+  // has focus, and through the bounce at the end of the page.
+  const bar = document.querySelector(".topnav");
+  const phone = window.matchMedia("(max-width: 760px)");
+  let lastY = Math.max(0, window.scrollY), travel = 0, away = false;
+  const setAway = (v) => {
+    if (v === away) return;
+    away = v;
+    document.documentElement.classList.toggle("nav-away", v);
+  };
+  function onScroll() {
+    const y = Math.max(0, window.scrollY);
+    const dy = y - lastY;
+    lastY = y;
+    const end = y + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    if (!phone.matches || !bar || isOpen() || menu.contains(document.activeElement) || y < bar.offsetHeight) {
+      travel = 0;
+      return setAway(false);
+    }
+    if (end || !dy) return;
+    if (Math.sign(dy) !== Math.sign(travel)) travel = 0;
+    travel += dy;
+    if (travel > 24) setAway(true);
+    else if (travel < -24) setAway(false);
+  }
+  phone.addEventListener("change", onScroll);
+  menu.addEventListener("focusin", () => setAway(false));
+
+  // The page keeps its place. Pages here repaint live (/info redraws a dozen sections every few
+  // seconds) and a section above the reader that grows or shrinks pushes what they are reading
+  // up or down. Browsers with scroll anchoring hold it still; Safari has none, so here the
+  // element at the top of the view is noted as the page scrolls, and when the page's size
+  // changes the view moves with it.
+  const main = document.querySelector("main");
+  const anchoring = main && window.ResizeObserver && !CSS.supports("overflow-anchor", "auto");
+  let chain = [], pickedAt = 0;
+  const pinned = (el) => {
+    for (; el && el !== document.body; el = el.parentElement) {
+      const p = getComputedStyle(el).position;
+      if (p === "sticky" || p === "fixed") return el;
+    }
+    return null;
+  };
+  function pick() {
+    chain = [];
+    pickedAt = window.scrollY;
+    if (pickedAt < 1) return;
+    // just under whatever stays on screen (the bar, a sticky row): those don't move with the page
+    let y = 4, el = null;
+    for (let i = 0; i < 4; i++) {
+      el = document.elementFromPoint(window.innerWidth / 2, y);
+      const stuck = pinned(el);
+      if (!stuck) break;
+      y = stuck.getBoundingClientRect().bottom + 4;
+      el = null;
+    }
+    // from the deepest element out: a repaint may replace the inner ones, the outer ones stay
+    for (; el && main.contains(el); el = el.parentElement) chain.push([el, el.getBoundingClientRect().top]);
+  }
+  function hold() {
+    // the page scrolled itself (a script, a jump to a link): that is where the reader is going
+    if (Math.abs(window.scrollY - pickedAt) > 1) return pick();
+    const hit = chain.find(([el]) => el.isConnected);
+    const dy = hit ? hit[0].getBoundingClientRect().top - hit[1] : 0;
+    if (Math.abs(dy) >= 1) {
+      lastY += dy; // not the reader scrolling: the bar stays as it is
+      window.scrollBy(0, dy);
+    }
+    pick();
+  }
+  if (anchoring) {
+    const ro = new ResizeObserver(hold);
+    ro.observe(main);
+    for (const c of main.children) ro.observe(c);
+  }
+
+  let ticking = false;
+  window.addEventListener("scroll", () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      onScroll();
+      if (anchoring) pick();
+    });
+  }, { passive: true });
+
   // inspector.js has run by now (every script here is deferred): no inspector, no switch for it
   document.addEventListener("DOMContentLoaded", () => {
     if (!window.IA?.inspector) document.getElementById("activity-btn")?.setAttribute("hidden", "");
