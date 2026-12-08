@@ -16,7 +16,7 @@ import { duressSummary } from "./duress.ts";
 import { type Edge, EdgeSync } from "./edge.ts";
 import { VercelEdge } from "./edge_vercel.ts";
 import { Observer, type Tier } from "./observe.ts";
-import { effectiveModels } from "./config.ts";
+import { cleanKey, effectiveModels } from "./config.ts";
 import { grantsSummary, guardFor, recordRefusals } from "./grants.ts";
 import { HandlerTable } from "./handlers.ts";
 import { log } from "./log.ts";
@@ -345,15 +345,25 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
 
   // ---- admin (dashboard, observability): from this machine, or with IA_ADMIN_TOKEN ----
   const fromThisMachine = (req: http.IncomingMessage) => /^(127\.|::1$|::ffff:127\.)/.test((cfg.trustProxy && (req.headers["x-real-ip"] as string)) || req.socket.remoteAddress || "");
-  const tokenOk = (v: string | null | undefined) => !!cfg.adminToken && !!v && v.length === cfg.adminToken.length && timingSafeEqual(Buffer.from(v), Buffer.from(cfg.adminToken));
+  // Compared as digests: equal lengths whatever was sent (timingSafeEqual throws on unequal
+  // buffers, and a string's length isn't its length in bytes), and no early exit on a length.
+  const digest = (v: string) => createHash("sha256").update(v, "utf8").digest();
+  const adminDigest = cfg.adminToken ? digest(cfg.adminToken) : null;
+  const tokenOk = (v: string | null | undefined) => {
+    const k = cleanKey(v);
+    return !!adminDigest && !!k && timingSafeEqual(digest(k), adminDigest);
+  };
 
   // The owner's key on a request that changes or shows the platform's settings (src/admin.ts):
   // IA_ADMIN_TOKEN in the Authorization header, sent by the page each time (never a cookie, so
   // another site can't make the owner's browser send it). Without a token configured, only this
   // machine, and never on a hosted deployment, where every request arrives through a proxy.
   function ownerKey(req: http.IncomingMessage): { ok: true } | { ok: false; status: 401 | 403; message: string } {
-    const given = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization ?? ""))?.[1] ?? (typeof req.headers["x-ia-admin-key"] === "string" ? (req.headers["x-ia-admin-key"] as string) : null);
-    if (cfg.adminToken) return tokenOk(given) ? { ok: true } : { ok: false, status: 401, message: given ? "That key isn't right." : "This needs the admin key." };
+    const given = /^Bearer\s+(.+)$/is.exec(String(req.headers.authorization ?? "").trim())?.[1] ?? (typeof req.headers["x-ia-admin-key"] === "string" ? (req.headers["x-ia-admin-key"] as string) : null);
+    if (cfg.adminToken)
+      return tokenOk(given)
+        ? { ok: true }
+        : { ok: false, status: 401, message: cleanKey(given) ? "That key isn't right. It has to match IA_ADMIN_TOKEN as the backend reads it. On Modal that is the Modal Secret, which each deploy rewrites from the IA_ADMIN_TOKEN repository secret; a variable set on Vercel doesn't reach the backend." : "This needs the admin key." };
     if (!originSecret && fromThisMachine(req)) return { ok: true };
     return { ok: false, status: 403, message: "No admin key is set on this backend (IA_ADMIN_TOKEN), so this only works from the machine itself." };
   }

@@ -21,12 +21,23 @@
   let view = null;
   let busy = false;
   try {
-    key = sessionStorage.getItem(KEY) ?? "";
+    key = cleanKey(sessionStorage.getItem(KEY));
   } catch {
     /* private mode: asked for each visit */
   }
 
   const auth = () => ({ authorization: `Bearer ${key}` });
+  // What was pasted, as the key: a whole line from an env file (IA_ADMIN_TOKEN=...), a header
+  // value (Bearer ...) or a quoted value all come down to the key itself, as the backend reads it.
+  function cleanKey(v) {
+    let k = String(v ?? "").trim();
+    k = k.replace(/^(?:export\s+)?IA_ADMIN_TOKEN\s*[=:]\s*/i, "").replace(/^Bearer\s+/i, "").trim();
+    const q = /^(["'])([\s\S]*)\1$/.exec(k);
+    return q ? q[2].trim() : k;
+  }
+  // A 401 or 403 is the backend's answer about the key only when it says so in JSON; anything
+  // else (a proxy's or the host's own page) is about getting there, and the key may be fine.
+  const keyRefused = (status, body) => (status === 401 || status === 403) && typeof body?.error === "string";
   // The gate says nothing until a key fails: then why, in a few words, under the field.
   const gateNote = (text) => {
     $("gate").classList.remove("checking");
@@ -60,8 +71,8 @@
     try {
       body = await res.json();
     } catch {}
-    if (res.status === 401) return lock("Wrong key.");
-    if (res.status === 403) return lock(body.error ?? "Wrong key.");
+    if (keyRefused(res.status, body)) return lock(res.status === 401 ? "Wrong key." : body.error);
+    if (res.status === 401 || res.status === 403) return gateNote(`Turned away before the backend (${res.status}), not by the key.`);
     if (!res.ok) return gateNote(body.error ?? `The backend answered ${res.status}.`);
     view = body;
     try {
@@ -183,9 +194,9 @@
     const path = view.route.replace(/^\S+\s+/, "");
     const r = await window.IAStatus.api(path, { method: "POST", body, headers: auth() }, (p) => panel.progress(p));
     setBusy(false);
-    if (r.status === 401 || r.status === 403) {
+    if (keyRefused(r.status, r.body) && !r.via) { // the gateway's own answer about the key, not the model's
       panel.clear();
-      return lock(r.status === 401 ? "Wrong key." : (r.body.error ?? "Wrong key."));
+      return lock(r.status === 401 ? "Wrong key." : r.body.error);
     }
     const ok = r.status === 200 && r.body.ok !== false;
     const text = r.status === 0 ? "No answer from the backend. Check the slots above." : (r.body.message ?? r.body.error ?? `The backend answered ${r.status}.`);
@@ -202,7 +213,7 @@
 
   $("gate").addEventListener("submit", (e) => {
     e.preventDefault();
-    key = $("key").value.trim();
+    key = cleanKey($("key").value);
     if (!key) return;
     gateNote();
     $("gate").classList.add("checking");
