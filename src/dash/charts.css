@@ -2,18 +2,19 @@
    The page defines the color roles: --surface-1, --text-primary, --text-secondary,
    --grid, --axis, --border, --series-1..5, --deemph. */
 .chart { position: relative; min-height: 240px; }
-.chart svg { display: block; width: 100%; overflow: visible; }
+.chart svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
 .chart .gridline { stroke: var(--grid); stroke-width: 1; shape-rendering: crispEdges; }
 .chart .baseline { stroke: var(--axis); stroke-width: 1; shape-rendering: crispEdges; }
 .chart .tick { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart .endlabel { fill: var(--text-primary); font-size: 11px; font-weight: 500; }
 .chart .cross { stroke: var(--text-secondary); stroke-width: 1; shape-rendering: crispEdges; }
 .chart .empty { fill: var(--text-secondary); font-size: 13px; }
+.chart-empty { position: absolute; top: 0; left: 0; right: 0; display: grid; place-items: center; margin: 0; padding: 0 16px; text-align: center; color: var(--text-secondary); font-size: 13px; line-height: 1.4; pointer-events: none; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 8px; padding: 0; list-style: none; font-size: 12px; color: var(--text-secondary); align-items: center; }
 .legend li { display: inline-flex; align-items: center; gap: 6px; }
 .legend .sw { width: 10px; height: 10px; border-radius: 3px; }
 .legend .ln { width: 14px; height: 2px; border-radius: 1px; }
-.legend .tbtn { margin-left: auto; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 6px; padding: 1px 8px; font-size: 12px; }
+.legend .tbtn { margin-left: auto; min-height: 24px; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 6px; padding: 1px 8px; font-size: 12px; }
 .legend .tbtn[aria-pressed="true"] { color: var(--text-primary); border-color: var(--text-secondary); }
 .chart-table { max-height: 240px; overflow: auto; }
 

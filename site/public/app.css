@@ -15,7 +15,12 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* clip, not hidden: nothing can push the page sideways on a phone, and sticky still works */
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-x: clip; -webkit-tap-highlight-color: transparent; }
+/* the side margins keep clear of an iPhone's notch and rounded corners in landscape
+   (the pages ask for the whole screen: viewport-fit=cover) */
+:root { --gutter-l: max(16px, env(safe-area-inset-left, 0px)); --gutter-r: max(16px, env(safe-area-inset-right, 0px)); }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .skip { position:absolute; left:-999px; top:8px; background:var(--card); padding:6px 10px; border-radius:6px; z-index:50; }
 .skip:focus { left:8px; }
@@ -27,7 +32,7 @@ button { font: inherit; cursor: pointer; }
 
 /* ---- top nav ---- */
 .topnav { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
-.topnav-inner { max-width: 680px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.topnav-inner { max-width: 680px; margin: 0 auto; padding: 10px var(--gutter-r) 10px var(--gutter-l); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .brand { font-weight: 700; color: var(--fg); text-decoration: none; font-size: 17px; display:flex; align-items:center; gap:8px; }
 .brand-mark { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:8px; background:var(--accent); color:#fff; font-size:14px; }
 .navlink { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 14px; padding: 5px 10px; border-radius: 8px; }
@@ -43,7 +48,7 @@ button { font: inherit; cursor: pointer; }
 
 /* ---- page ---- */
 .layout { max-width: 680px; margin: 0 auto; }
-main { padding: 28px 16px 72px; }
+main { padding: 28px var(--gutter-r) 72px var(--gutter-l); }
 .hero h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.01em; }
 .sub { color: var(--muted); margin: 0 0 22px; font-size: 15px; }
 .banner { background: var(--warn-soft); border: 1px solid var(--warn); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
@@ -55,7 +60,7 @@ fieldset:disabled input, fieldset:disabled textarea { opacity: .7; }
 .field > span:first-child { display: flex; justify-content: space-between; }
 .count { font-variant-numeric: tabular-nums; }
 .count.near { color: var(--warn); }
-input, textarea { font: inherit; font-size: 16px; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%; }
+input, textarea { font: inherit; font-size: 16px; /* 16px: iOS zooms into anything smaller */ color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%; }
 input:focus, textarea:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--bad); }
 textarea { min-height: 96px; resize: vertical; }

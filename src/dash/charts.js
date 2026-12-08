@@ -181,7 +181,7 @@ window.IACharts = (() => {
       return;
     }
 
-    const W = Math.max(280, box.clientWidth), H = opts.height ?? 210;
+    const W = Math.max(220, box.clientWidth), H = opts.height ?? 210;
     const m = { l: 46, r: 64, t: 8, b: 24 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": box.previousElementSibling?.querySelector("h2")?.textContent ?? "" });
@@ -191,9 +191,10 @@ window.IACharts = (() => {
     const hasData = draw.some((s) => s.values.some((v) => v != null && v > 0));
     if (!n || !hasData) {
       svg.append(sv("line", { class: "baseline", x1: m.l, x2: m.l + iw, y1: m.t + ih, y2: m.t + ih }));
-      const tx = sv("text", { class: "empty", x: m.l + iw / 2, y: m.t + ih / 2, "text-anchor": "middle" });
-      tx.textContent = opts.empty ?? "No data in this range yet";
-      svg.append(tx);
+      // in HTML, not the SVG, so a long note wraps on a narrow screen
+      const note = el("p", "chart-empty", opts.empty ?? "No data in this range yet");
+      note.style.height = m.t + ih + "px";
+      box.append(note);
       return;
     }
     const t0 = times[0], t1 = times[n - 1] === t0 ? t0 + 1000 : times[n - 1];
@@ -235,8 +236,9 @@ window.IACharts = (() => {
       svg.append(tx);
     }
     svg.append(sv("line", { class: "baseline", x1: m.l, x2: m.l + iw, y1: m.t + ih + 0.5, y2: m.t + ih + 0.5 }));
-    // x ticks
-    const nx = Math.max(2, Math.min(6, Math.floor(iw / 110)));
+    // x ticks: as many as fit without touching (on a phone, often just the two ends)
+    const labelW = timeLabel(t1, t1 - t0).length * 6.4 + 20;
+    const nx = Math.max(1, Math.min(6, Math.floor(iw / labelW)));
     for (let k = 0; k <= nx; k++) {
       const t = t0 + ((t1 - t0) * k) / nx;
       const tx = sv("text", { class: "tick", x: X(t), y: H - 6, "text-anchor": k === 0 ? "start" : k === nx ? "end" : "middle" });
@@ -326,8 +328,11 @@ window.IACharts = (() => {
       if (v == null) continue;
       const y = Math.round(Y(v)) + 0.5;
       svg.append(sv("line", { x1: m.l, x2: m.l + iw, y1: y, y2: y, stroke: s.color, "stroke-width": 1 }));
-      const tx = sv("text", { class: "tick", x: m.l + iw + 6, y: y + 4 });
-      tx.textContent = s.name + " " + (opts.fmt ? opts.fmt(v) : compact(v));
+      const label = s.name + " " + (opts.fmt ? opts.fmt(v) : compact(v));
+      // in the right margin if it fits there; else over the line's right end
+      const fits = label.length * 6.2 < m.r - 6;
+      const tx = sv("text", fits ? { class: "tick", x: m.l + iw + 6, y: y + 4 } : { class: "tick", x: m.l + iw, y: y - 5, "text-anchor": "end" });
+      tx.textContent = label;
       svg.append(tx);
     }
     // selective direct labels: series end values (<= 4 series, skip collisions)
@@ -409,16 +414,17 @@ window.IACharts = (() => {
     const box = $(id);
     box.textContent = "";
     const total = opts.bins.reduce((a, b) => a + b.n, 0);
-    const W = Math.max(280, box.clientWidth), H = opts.height ?? 230;
+    const W = Math.max(220, box.clientWidth), H = opts.height ?? 230;
     const m = { l: 34, r: 12, t: 30, b: 24 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
     const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": opts.label ?? "" });
     box.append(svg);
     if (!total) {
       svg.append(sv("line", { class: "baseline", x1: m.l, x2: m.l + iw, y1: m.t + ih, y2: m.t + ih }));
-      const tx = sv("text", { class: "empty", x: m.l + iw / 2, y: m.t + ih / 2, "text-anchor": "middle" });
-      tx.textContent = opts.empty ?? "No data in this range yet";
-      svg.append(tx);
+      // in HTML, not the SVG, so a long note wraps on a narrow screen
+      const note = el("p", "chart-empty", opts.empty ?? "No data in this range yet");
+      note.style.height = m.t + ih + "px";
+      box.append(note);
       return;
     }
     const n = opts.bins.length, slot = iw / n, bw = Math.max(3, Math.min(24, slot - 2));
@@ -506,7 +512,7 @@ window.IACharts = (() => {
       const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.36;
     };
-    const W = Math.max(280, box.clientWidth);
+    const W = Math.max(220, box.clientWidth);
     parts.forEach((p, i) => {
       const share = total ? p.value / total : 0;
       const li = el("li");

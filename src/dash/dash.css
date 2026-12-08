@@ -17,7 +17,10 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-x: clip; -webkit-tap-highlight-color: transparent;
+  /* the side margins keep clear of an iPhone's notch in landscape (viewport-fit=cover) */
+  --gl: max(24px, env(safe-area-inset-left, 0px)); --gr: max(24px, env(safe-area-inset-right, 0px)); }
 h1, h2 { margin: 0; font-weight: 600; }
 h1 { font-size: 17px; }
 h2 { font-size: 14px; }
@@ -26,7 +29,7 @@ h2 { font-size: 14px; }
 :focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
 button { font: inherit; cursor: pointer; }
 
-.top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 24px 8px; max-width: 1440px; margin: 0 auto; }
+.top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px var(--gr) 8px var(--gl); max-width: 1440px; margin: 0 auto; }
 .top-l { display: flex; gap: 12px; align-items: center; }
 .top-l p { margin: 0; }
 .mark { width: 32px; height: 32px; border-radius: 9px; background: var(--text-primary); color: var(--surface-1); display: grid; place-items: center; font-weight: 700; font-size: 13px; letter-spacing: .02em; }
@@ -36,13 +39,13 @@ button { font: inherit; cursor: pointer; }
 .health.warn .hicon { background: var(--warning); color: #0b0b0b; } .health.warn .hicon::before { content: "!"; }
 .health.crit .hicon { background: var(--critical); } .health.crit .hicon::before { content: "×"; }
 
-.filters { display: flex; align-items: center; gap: 14px; padding: 8px 24px 12px; max-width: 1440px; margin: 0 auto; flex-wrap: wrap; }
+.filters { display: flex; align-items: center; gap: 14px; padding: 8px var(--gr) 12px var(--gl); max-width: 1440px; margin: 0 auto; flex-wrap: wrap; }
 .seg { display: inline-flex; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 3px; }
 .seg button { border: 0; background: transparent; color: var(--text-secondary); border-radius: 6px; padding: 5px 12px; }
 .seg button:hover { background: var(--wash); }
 .seg button[aria-checked="true"] { background: var(--text-primary); color: var(--surface-1); font-weight: 600; }
 
-main { max-width: 1440px; margin: 0 auto; padding: 0 24px 48px; display: grid; gap: 16px; }
+main { max-width: 1440px; margin: 0 auto; padding: 0 var(--gr) calc(48px + env(safe-area-inset-bottom, 0px)) var(--gl); display: grid; gap: 16px; }
 main.loading .chart, main.loading .tiles { opacity: .55; transition: opacity .2s; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
 .card-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
@@ -76,3 +79,28 @@ main.loading .chart, main.loading .tiles { opacity: .55; transition: opacity .2s
 .kv dt { color: var(--text-secondary); }
 .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ---- a phone ---- */
+@media (max-width: 640px) {
+  body { --gl: max(14px, env(safe-area-inset-left, 0px)); --gr: max(14px, env(safe-area-inset-right, 0px)); }
+  .top { flex-wrap: wrap; align-items: flex-start; gap: 10px; padding-top: 14px; }
+  .top-l { flex: 1 1 100%; min-width: 0; align-items: flex-start; }
+  .mark { flex: none; }
+  .filters { gap: 6px 12px; padding-top: 4px; }
+  /* the ranges stay on one line and scroll sideways; the chosen one is scrolled into view */
+  .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .seg::-webkit-scrollbar { display: none; }
+  .seg button { flex: none; white-space: nowrap; padding: 7px 12px; }
+  main { gap: 12px; }
+  .card { padding: 14px; border-radius: 10px; }
+  .card-h { flex-wrap: wrap; gap: 2px 12px; }
+  .hero { gap: 14px; }
+  .hero-v { font-size: 44px; }
+  .tiles { gap: 8px; }
+  .tile .v { font-size: 19px; }
+  /* a table keeps its columns readable and scrolls sideways, rather than breaking every word */
+  .table-wrap .tbl:has(th:nth-child(4)) { min-width: 540px; }
+  .kv { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); }
+  .kv dd { overflow-wrap: anywhere; }
+}
+@media (pointer: coarse) { .legend .tbtn { padding: 4px 10px; } }

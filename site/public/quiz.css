@@ -62,7 +62,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .q-meta { display: flex; justify-content: space-between; gap: 12px; margin: 20px 0 8px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
 .q-round { color: var(--accent); font-weight: 600; }
-.q-no { color: var(--muted); }
+.q-no { color: var(--muted); white-space: nowrap; }
 .q-text { font-family: var(--serif); font-weight: 700; font-size: clamp(22px, 5.2vw, 29px); line-height: 1.22; letter-spacing: -.01em; margin: 0 0 20px; outline: none; }
 .choices { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .choice { display: grid; grid-template-columns: 34px minmax(0, 1fr) max-content; gap: 14px; align-items: center; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 10px; padding: 8px 10px; color: var(--fg); font-size: 16px; }
@@ -140,6 +140,10 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .menu button:hover { background: var(--shade); }
 .quiz .icon-btn { font-size: 16px; }
 @media (max-width: 520px) { .navlinks { gap: 14px; } .account summary #who { display: none; } }
+/* a small phone: the inspector's own bar is always on the bottom edge, so its nav button goes */
+@media (max-width: 400px) { .quiz .activity-btn { display: none; } }
+/* fingers: the menu's rows are easier to hit */
+@media (pointer: coarse) { .menu button, .menu .menu-link { padding-top: 12px; padding-bottom: 11px; } }
 
 /* the backend's alert level (site/public/alert.js) */
 .alert-pill { display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-decoration: none; white-space: nowrap; }
