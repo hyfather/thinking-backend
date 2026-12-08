@@ -1,10 +1,7 @@
 /* Logo buttons that hand a prompt to an agent (site/public/launch.js): /arena.
    On /info's paper (info.css: --border, --accent, --wash, .cmd, .note). */
 .launch { max-width: 80ch; }
-.launch .prompt { margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; border-left: 3px solid var(--accent); }
-.launch-row { display: grid; grid-template-columns: 13ch minmax(0, 1fr); gap: 6px 12px; align-items: start; margin-top: 10px; }
-.launch-row .lg-h { padding-top: 8px; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-secondary); }
-@media (max-width: 640px) { .launch-row { grid-template-columns: 1fr; } .launch-row .lg-h { padding-top: 0; } }
+.launch .prompt { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; border-left: 3px solid var(--accent); }
 .launchers { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .launcher { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); box-shadow: var(--shadow-xs); font: 600 14px/1.3 inherit; font-family: inherit; color: var(--text-primary); text-decoration: none; cursor: pointer; }
 .launcher::after { content: "↗"; font-weight: 400; color: var(--text-secondary); }
@@ -13,10 +10,5 @@
 .launcher:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .launch .logo { width: 18px; height: 18px; flex: none; display: block; }
 @media (prefers-color-scheme: dark) { .launch .logo.mono { filter: invert(1); } }
-.launcher .how { font: 500 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); padding: 1px 5px; background: var(--wash); }
 .launch .copied { min-height: 1.4em; margin-top: 10px; font: 12px var(--mono); color: var(--text-secondary); }
 .launch .note { margin-top: 4px; }
-.launch-more { margin-top: 6px; }
-.launch-more summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); }
-.launch-more summary:hover { color: var(--text-primary); }
-.launch-more .note { margin: 8px 0 0; }

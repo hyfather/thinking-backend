@@ -6,8 +6,7 @@
 .arena .mine { margin-top: 12px; font-size: 13.5px; color: var(--text-secondary); }
 .arena .mine a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 .arena .sub-h { margin: 28px 0 10px; font: 700 20px/1.25 var(--display); letter-spacing: -.01em; }
-.arena #goal-all .note { margin-top: 10px; }
-.arena .copy { margin-top: 22px; }
+.arena .copy .lede { margin-bottom: 12px; }
 
 /* what comes back: a card under the prompt, without its numbers */
 .fight.mini { margin-top: 0; max-width: 80ch; }
@@ -38,7 +37,7 @@
 .arena button.btn[disabled] { opacity: .55; cursor: progress; }
 
 /* the brief (the prompt and its buttons: launch.css) */
-.brief-wrap { margin-top: 18px; max-width: 80ch; }
+.brief-wrap { margin-top: 6px; max-width: 80ch; }
 .brief-wrap summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); }
 .brief-wrap summary:hover { color: var(--text-primary); }
 .arena .brief { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; font-size: 12.5px; }
