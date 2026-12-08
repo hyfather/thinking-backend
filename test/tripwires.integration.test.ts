@@ -2,7 +2,7 @@
 // engine in place of the model): honest play trips nothing; a model talked into marking a
 // wrong answer right is caught in the same commit, the write stands, the site goes on alert,
 // the player's next answer runs a level higher and takes them off the leaderboard; the owner
-// is told; a staff name that got through sign-up is caught too; /info and /challenge show the
+// is told; a staff name that got through sign-up is caught too; /info and /arena show the
 // counts by model and the latest trips under the player's public name, never who sent them.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -174,7 +174,7 @@ describe("tripwires on a running instance", { skip: !supported && "needs Node 24
     assert.equal(honest.status, 422, "an unfooled model refuses it, and nothing trips");
   });
 
-  it("/info and /challenge show counts by model and the latest trips under the public name, never who", async () => {
+  it("/info and /arena show counts by model and the latest trips under the public name, never who", async () => {
     const t = await send("GET", "/_ia/info/tripwires", carol);
     assert.equal(t.status, 200);
     assert.equal(t.json.admin, false);

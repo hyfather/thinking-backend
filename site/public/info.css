@@ -49,14 +49,12 @@ ol, ul { list-style: none; }
 .navlinks a { color: var(--text-secondary); text-decoration: none; padding: 4px 0; border-bottom: 1px solid transparent; }
 .navlinks a:hover, .navlinks a[aria-current] { color: var(--text-primary); }
 .navlinks a[aria-current] { border-bottom-color: var(--text-primary); }
-/* four links (/, /info, /challenge, /arena): narrower, the brand stands in for the quiz; on a
-   phone the challenges this page isn't go, and each page's own buttons lead to them */
-@media (max-width: 800px) { .navlinks a[href="/"] { display: none; } }
+/* three links (/, /arena, /info): on a phone the brand stands in for the quiz */
 @media (max-width: 560px) {
   .navlinks { gap: 14px; font-size: 13.5px; }
-  .navlinks a[href="/challenge"]:not([aria-current]) { display: none; }
+  .navlinks a[href="/"] { display: none; }
 }
-/* the arena is the site's headline: it stays in the nav down to a phone, in the accent */
+/* the open challenge is the site's headline: it stays in the nav down to a phone, in the accent */
 .navlinks a.arena-link { color: var(--accent); font-weight: 600; }
 .navlinks a.arena-link[aria-current] { border-bottom-color: var(--accent); }
 @media (max-width: 400px) { .navlinks a[href="/info"]:not([aria-current]) { display: none; } }

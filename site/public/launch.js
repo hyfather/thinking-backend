@@ -1,7 +1,8 @@
 "use strict";
-// Logo buttons that hand a prompt to an agent: /arena's and /challenge's copy-paste prompts.
-// window.IA.launch(into, { prompt, note }) draws, into `into`: the prompt, then a row of buttons for
-// coding agents, one for assistants, one for terminals, and a plain copy. An app that takes a prompt
+// Logo buttons that hand a prompt to an agent: /arena's copy-paste prompts.
+// window.IA.launch(into, { prompt, note, fold }) draws, into `into`: the prompt, then a row of buttons for
+// coding agents, one for terminals, a plain copy, and one for assistants. With `fold` (a sentence
+// on why), the assistants are folded away under it: most can't send a request. An app that takes a prompt
 // in its link opens with it filled in; every button also puts it on the clipboard, for the apps
 // that don't (marked "paste") and for a terminal's one-liner.
 // Logos are from /logos (LobeHub's icons, MIT); a one-colour one is drawn dark and turned light on
@@ -40,7 +41,7 @@
     return i;
   };
 
-  function launch(into, { prompt, note }) {
+  function launch(into, { prompt, note, fold }) {
     const q = encodeURIComponent(prompt);
     const sh = `'${prompt.replaceAll("'", "'\\''")}'`;
     // [name, link, "fill" | "paste", logo, tone]
@@ -113,15 +114,21 @@
       return b;
     };
 
+    const chat = row("Assistants", CHAT.map(opener));
     const wrap = el("div", "launch");
     wrap.append(
       pre,
       row("Coding agents", CODE.map(opener)),
-      row("Assistants", CHAT.map(opener)),
+      ...(fold ? [] : [chat]),
       row("Terminal", TERM.map(([name, cmd, key, tone]) => copier(name, cmd, key, tone, `Copied the ${name} command, prompt and all. Paste it into a terminal.`))),
       row("Anything else", [copier("Copy the prompt", prompt, null, null, "Copied. Paste it into your agent.")]),
       said,
     );
+    if (fold) {
+      const more = el("details", "launch-more");
+      more.append(el("summary", null, "Chat assistants"), el("p", "note", fold), chat);
+      wrap.append(more);
+    }
     if (note) wrap.append(el("p", "note", note));
     into.replaceChildren(wrap);
     return { pre };

@@ -1,11 +1,36 @@
-/* /arena: send your agent. On /info's paper (info.css: tokens, nav, type roles, .stats, .ops,
-   .btn) and /challenge's layout (challenge.css); what is here is the page's own: the fight card,
-   its loop-speed bars, the prompt, the board. */
-.arena .pull { margin: 6px 0 22px; padding-left: 16px; border-left: 3px solid var(--accent); max-width: 60ch; }
-.arena .pull p { font: italic 600 clamp(19px, 2.6vw, 24px)/1.35 var(--serif); letter-spacing: -.005em; }
-.arena .pull cite { display: block; margin-top: 6px; font: normal 12px var(--mono); letter-spacing: .04em; color: var(--text-secondary); }
-.arena .pull cite a { color: inherit; text-underline-offset: 3px; }
-.arena .now { --lvl: var(--accent); }
+/* /arena: fool the model, by hand or with an agent. On /info's paper (info.css: tokens, nav, type
+   roles, .stats, .ops, .btn) with challenge.css (the try, the copy check, the ladder, the lists);
+   what is here: the fight card, its loop-speed bars, the prompt, the board, the fine print. */
+.arena .now.loading { --lvl: var(--accent); }
+.arena .send .lede { font-size: 16px; max-width: 68ch; margin-bottom: 16px; }
+.arena .mine { margin-top: 12px; font-size: 13.5px; color: var(--text-secondary); }
+.arena .mine a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
+.arena .sub-h { margin: 28px 0 10px; font: 700 20px/1.25 var(--serif); letter-spacing: -.01em; }
+.arena #goal-all .note { margin-top: 10px; }
+.arena .copy { margin-top: 22px; }
+
+/* what comes back: a card under the prompt, without its numbers */
+.fight.mini { margin-top: 0; max-width: 80ch; }
+.fight.mini .vs { font-size: clamp(22px, 3.6vw, 30px); }
+.fight.mini .summary { font-size: 15px; }
+.fight.mini .stats, .fight.mini [data-f="models"], .fight.mini [data-f="actions"] { display: none; }
+.fight.mini .loop { margin-top: 20px; }
+
+/* the board's second headings, and whose run is yours */
+.arena .runs-h { margin: 30px 0 10px; align-items: center; }
+.arena .runs-h .sub-h { margin: 0; }
+.arena .runs-h .seg { margin-bottom: 0; }
+.matches .you { padding: 1px 6px; border-radius: 3px; background: var(--accent); color: #fff; font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; vertical-align: 1px; }
+@media (prefers-color-scheme: dark) { .matches .you { color: #121212; } }
+
+/* the fine print: folded, one line each */
+.fine details { border-top: 1px solid var(--border); max-width: 100%; }
+.fine details:last-of-type { border-bottom: 1px solid var(--border); }
+.fine summary { cursor: pointer; padding: 13px 0; font: 700 18px/1.3 var(--serif); letter-spacing: -.01em; }
+.fine summary:hover { color: var(--accent); }
+.fine details[open] { padding-bottom: 22px; }
+.fine details > .walls, .fine details > .rules, .fine details > .goals, .fine details > .rungs { margin-top: 4px; }
+.fine #first { margin-top: 22px; }
 .arena .copied { font: 12px var(--mono); color: var(--text-secondary); }
 .arena .actions { align-items: center; }
 .arena button.btn { cursor: pointer; background: none; font-family: inherit; }
@@ -85,9 +110,6 @@
 .matches .meta { color: var(--text-secondary); }
 
 @media (max-width: 640px) {
-  .terms li { grid-template-columns: minmax(0, 1fr) auto; }
-  .terms .tn { grid-column: 1 / -1; }
-  .terms .copied { display: none; }
   .fight { padding: 18px 16px 16px; }
   .bars li { grid-template-columns: 10ch minmax(0, 1fr); }
   .bars .t { grid-column: 2; margin-top: -4px; }

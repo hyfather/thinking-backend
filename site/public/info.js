@@ -527,7 +527,7 @@
 
   // ---------------------------------------------------------------- trap streets
   // Copiers the agent marked and the trap streets it made up for them (src/traps.ts), and the
-  // copies anyone checked on /challenge. Counts and times only: never who, never which answers.
+  // copies anyone checked on /arena. Counts and times only: never who, never which answers.
   function renderTraps() {
     const t = state.traps;
     if (!t) return;
@@ -555,7 +555,7 @@
       "Whether an answer was right, and the score, are always true.",
       "No agent can read back which answers were made up, so none can be talked into telling.",
       `A mark lasts ${t.mark_days} days, or until the owner lifts it.`,
-      `Anyone can check a copy at /challenge, ${t.checks_per_hour} times an hour. It says how many trap streets a copy has and when they were planted, never which ones.`,
+      `Anyone can check a copy at /arena, ${t.checks_per_hour} times an hour. It says how many trap streets a copy has and when they were planted, never which ones.`,
     ]);
   }
 

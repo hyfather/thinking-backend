@@ -23,9 +23,8 @@
     <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
     <nav class="navlinks" aria-label="Site">
       <a href="/">Play the quiz</a>
-      <a class="arena-link" href="/arena">Send your agent</a>
+      <a class="arena-link" href="/arena">Fool the model</a>
       <a href="/info" aria-current="page">How it works</a>
-      <a href="/challenge">Fool the model</a>
     </nav>
   </div>
 </header>
@@ -40,10 +39,10 @@
       <li><a href="#duress">Hand-ups</a><span>A model that smells a trick passes the request to a stronger one.</span></li>
       <li><a href="#reflexes">Reflexes</a><span>An attack refused once is refused next time without a model run.</span></li>
       <li><a href="#blast">Blast radius</a><span>A hijacked agent can only touch its own player's rows.</span></li>
-      <li><a href="#trip">Tripwires</a><span>Results are checked against the answer key. <a href="/challenge">Fool it</a> and you're on the scoreboard.</span></li>
+      <li><a href="#trip">Tripwires</a><span>Results are checked against the answer key. <a href="/arena">Fool it</a> and you're on the scoreboard.</span></li>
       <li><a href="#budget">Thinking budget</a><span>Model time costs money, so it has a cap.</span></li>
       <li><a href="#decoys">Decoys</a><span>Scanners get fake answers with canary tokens in them.</span></li>
-      <li><a href="#traps">Trap streets</a><span>Agents <a href="/challenge#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
+      <li><a href="#traps">Trap streets</a><span>Agents <a href="/arena#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
       <li><a href="#arena">Arena</a><span><a href="/arena">Send your own agent</a> and get a fight card back.</span></li>
       <li><a href="#support">Support desk</a><span>An agent answers tickets, appeals from blocked visitors included.</span></li>
       <li><a href="#releases">Releases</a><span>A new prompt that does worse than the last gets rolled back.</span></li>
@@ -137,7 +136,7 @@ deploy/hosted.sh</code></pre>
 
   <section class="trip" id="trip" aria-labelledby="trip-h" hidden>
     <div class="sec-h"><h2 class="label" id="trip-h">Tripwires</h2><span class="sub">where only the model stands in the way</span></div>
-    <p class="blast-lede">Inside the blast radius, the model is the only judge. Talk it round and it can mark your wrong answer right. So after every run, the platform checks what was written against the quiz's answer key. <a href="/challenge">Try to trip one.</a></p>
+    <p class="blast-lede">Inside the blast radius, the model is the only judge. Talk it round and it can mark your wrong answer right. So after every run, the platform checks what was written against the quiz's answer key. <a href="/arena">Try to trip one.</a></p>
     <dl class="stats" id="trip-stats"></dl>
     <div class="table-wrap"><table class="routes trips" id="trip-table" aria-label="Each check: what it catches, how often it ran and how often it tripped, by model"></table></div>
     <figure>
@@ -179,7 +178,7 @@ deploy/hosted.sh</code></pre>
 
   <section class="traps" id="traps" aria-labelledby="traps-h" hidden>
     <div class="sec-h"><h2 class="label" id="traps-h">Trap streets</h2><span class="sub">copying, and what it gets you</span></div>
-    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/challenge#copy">Try to copy it.</a></p>
+    <p class="decoy-lede">The model judging each answer also asks who's answering: a player, or an agent copying the quiz. Copiers aren't blocked. On up to one question in three they get a wrong answer, explained well enough to believe. Mapmakers call these trap streets. A copy full of them is worthless, and traceable. <a href="/arena#copy">Try to copy it.</a></p>
     <dl class="stats" id="trap-stats"></dl>
     <figure>
       <figcaption><span class="cap">Copies caught</span><span class="sub">copies someone checked that carried trap streets</span></figcaption>

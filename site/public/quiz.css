@@ -164,15 +164,10 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 }
 /* a small phone: the dot is the way to /info (its label says so), so the words make room */
 @media (max-width: 400px) { .alert-pill:not([hidden]) + a[href="/info"] { display: none; } }
-/* the challenge: short on a small phone, and in the player's menu once their name is in the nav */
-.fool-link .short { display: none; }
-@media (max-width: 480px) { .fool-link .long { display: none; } .fool-link .short { display: inline; } }
-@media (max-width: 700px) { .navlinks:has(> .account:not([hidden])) > .fool-link { display: none; } }
-/* the arena, the site's headline: in the accent, and in the nav for longer than the challenges; on a
-   phone, the menu leads there */
+/* the open challenge (/arena), the site's headline: in the accent, and it stays in the nav; short on a phone */
 .navlinks > a.arena-link { color: var(--accent); font-weight: 600; }
 .arena-link .short { display: none; }
-@media (max-width: 600px) { .arena-link .long { display: none; } .arena-link .short { display: inline; } .navlinks > .fool-link { display: none; } }
+@media (max-width: 600px) { .arena-link .long { display: none; } .arena-link .short { display: inline; } }
 .menu .menu-link + .menu-link { margin-top: 0; }
 .menu .menu-link { display: block; margin: 10px -14px 0; padding: 9px 14px 7px; border-top: 1px solid var(--line); font-size: 14px; color: var(--fg); text-decoration: none; }
 .menu .menu-link:hover { background: var(--shade); }

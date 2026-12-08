@@ -30,10 +30,8 @@
       <!-- the backend's alert level: how much model each request gets right now (site/public/alert.js) -->
       <a class="alert-pill" id="alert-pill" href="/info#alert" hidden><span class="adot" aria-hidden="true"></span><span id="alert-pill-text"></span></a>
       <a href="/info">How it works</a>
-      <!-- the arena (site/public/arena.html): point a coding agent at this backend, get a fight card; the site's headline, so it stays on a phone -->
-      <a class="arena-link" href="/arena" aria-label="Send your agent"><span class="long">Send your agent</span><span class="short">Arena</span></a>
-      <!-- the open challenge (site/public/challenge.html): fool the model, or copy the quiz; on a phone a player finds it in their menu -->
-      <a class="fool-link" href="/challenge" aria-label="Fool the model"><span class="long">Fool the model</span><span class="short">Fool it</span></a>
+      <!-- the open challenge (site/public/arena.html): fool the model by hand, or send an agent and get a fight card; the site's headline, so it stays on a phone -->
+      <a class="arena-link" href="/arena" aria-label="Fool the model"><span class="long">Fool the model</span><span class="short">Fool it</span></a>
       <!-- opens the inspector on the bottom edge (site/public/inspector.js): what the model is doing with each request -->
       <button type="button" class="activity-btn" id="activity-btn" aria-expanded="false">
         <span class="dot" aria-hidden="true"></span>
@@ -46,8 +44,7 @@
         <div class="menu" role="menu">
           <p class="menu-note">Signed in as <b id="who-full"></b></p>
           <p class="menu-note" id="who-score"></p>
-          <a role="menuitem" class="menu-link" href="/arena">Send your agent</a>
-          <a role="menuitem" class="menu-link" href="/challenge">Fool the model</a>
+          <a role="menuitem" class="menu-link" href="/arena">Fool the model</a>
           <button type="button" role="menuitem" id="pw-menu" hidden>Show my password</button>
           <p class="menu-note mono" id="pw-menu-text" hidden></p>
           <button type="button" role="menuitem" id="desk-open-menu">Write to support</button>
@@ -162,7 +159,7 @@
       <p class="muted small" id="board-empty" hidden>Nobody has answered yet. Be first.</p>
     </section>
 
-    <footer class="foot muted small"><button type="button" class="linkish" id="desk-open">Write to support</button> · <a href="/credits">Image credits</a> · <a href="/info">How this site works</a> · <a href="/arena">Send your agent</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own on Vercel + Modal</a></footer>
+    <footer class="foot muted small"><button type="button" class="linkish" id="desk-open">Write to support</button> · <a href="/credits">Image credits</a> · <a href="/info">How this site works</a> · <a href="/arena">Fool the model</a> · <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener">Run your own on Vercel + Modal</a></footer>
   </main>
 
   <!-- the support desk: an agent answers, with the platform's evidence about who wrote (site/public/desk.js) -->

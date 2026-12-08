@@ -180,7 +180,8 @@
   // Narrow (a phone, or a phone-sized window): one pane at a time, the list or a request.
   const compactQ = window.matchMedia("(max-width: 760px)");
   let drill = false; // narrow only: a request is open in place of the list
-  let minimized = typeof saved.min === "boolean" ? saved.min : compactQ.matches;
+  // A page that shows each answer itself (<body data-inspector="min">: /arena) starts with the bar.
+  let minimized = typeof saved.min === "boolean" ? saved.min : compactQ.matches || document.body.dataset.inspector === "min";
   let maximized = false;
   let height = Number(saved.h) > 0 ? Number(saved.h) : compactQ.matches ? Math.round(window.innerHeight * 0.66) : Math.max(340, Math.round(window.innerHeight * 0.4));
   const persist = () => {

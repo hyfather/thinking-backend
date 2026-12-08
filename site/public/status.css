@@ -217,7 +217,7 @@
   .rs.rs-live .rs-dot, .rs.rs-live .rs-dot::after, .rs-step, .rs-detail { animation: none; }
   .rs-seg, .rs-bar1 { transition: none; }
 }
-/* a narrow panel (a phone, /challenge's column): more of the row for the words */
+/* a narrow panel (a phone, /arena's column): more of the row for the words */
 @container (max-width: 560px) {
   .rs-row { grid-template-columns: 58% minmax(0, 1fr); }
   .rs-label { font-size: 9.5px; letter-spacing: .02em; }
