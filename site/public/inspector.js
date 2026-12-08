@@ -399,12 +399,10 @@
     minimized = false;
     layout();
   };
-  // Its switch in the site's menu (site/public/nav.js), and the menu's button, which pulses while
-  // a request is with the model so that shows with the menu shut.
+  // Its switch in the site's menu (site/public/nav.js).
   const navBtn = document.getElementById("activity-btn");
   const navLabel = document.getElementById("activity-label");
   const navBadge = document.getElementById("activity-badge");
-  const navMenu = document.getElementById("nav-trigger");
   navBtn?.addEventListener("click", () => setMin(!minimized));
   toggle.addEventListener("click", () => setMin(!minimized));
   minBtn.addEventListener("click", () => setMin(true));
@@ -610,10 +608,6 @@
       navBtn.classList.toggle("busy", busy.length > 0);
       if (navLabel) navLabel.textContent = busy.length ? "Thinking…" : "Inspector";
       if (navBadge) (navBadge.hidden = busy.length === 0), (navBadge.textContent = String(busy.length));
-    }
-    if (navMenu) {
-      navMenu.classList.toggle("busy", busy.length > 0);
-      navMenu.setAttribute("aria-label", busy.length ? `Menu: the model is working on ${busy.length} request${busy.length === 1 ? "" : "s"}` : "Menu");
     }
   }
 
