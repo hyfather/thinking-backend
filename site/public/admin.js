@@ -39,9 +39,22 @@
   // else (a proxy's or the host's own page) is about getting there, and the key may be fine.
   const keyRefused = (status, body) => (status === 401 || status === 403) && typeof body?.error === "string";
   // The gate says nothing until a key fails: then why, in a few words, under the field.
+  // Modal's router answers "no upstreams available" when no container of the app can take the
+  // request (stopped, crashed or still deploying): that is Modal speaking, not the backend, so the
+  // note carries Modal's logo.
+  const fromModal = (text) => /\bno upstreams? available\b/i.test(text ?? "");
   const gateNote = (text) => {
     $("gate").classList.remove("checking");
-    $("gate-note").textContent = text ?? "";
+    const note = $("gate-note");
+    note.textContent = "";
+    note.classList.toggle("from-modal", fromModal(text));
+    if (fromModal(text)) {
+      const logo = el("img", "ad-gate-logo");
+      logo.src = "/logos/modal.svg";
+      logo.alt = "Modal";
+      logo.title = "From Modal, which hosts the backend";
+      note.append(logo, el("span", null, text));
+    } else note.textContent = text ?? "";
     $("key").setAttribute("aria-invalid", String(!!text));
     if (text) $("key").select();
   };
