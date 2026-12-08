@@ -85,7 +85,7 @@
       <div class="sec-h"><h2 class="label" id="bench-h">Benchmark</h2><span class="sub" id="bench-sub"></span></div>
       <p class="bench-lede">How long one request takes to answer, start to finish, by the model that read it and the provider that served it to the loop.</p>
       <div class="tabs small bench-routes" role="radiogroup" aria-label="Kind of request" id="bench-routes"></div>
-      <div class="table-wrap"><table class="routes bench-t" id="bench-table" aria-label="Average response time by model and provider, fastest first"></table></div>
+      <div class="table-wrap"><table class="routes bench-t" id="bench-table" aria-label="Average response time by model and provider"></table></div>
       <p class="empty-note" id="bench-empty" hidden>No answered requests yet.</p>
       <p class="note" id="bench-note"></p>
     </div>
@@ -218,7 +218,7 @@ deploy/hosted.sh</code></pre>
         <div class="chart" id="c-lat"></div>
       </figure>
     </div>
-    <table class="routes" id="routes" aria-label="Agent latency by kind of request"></table>
+    <div class="table-wrap"><table class="routes" id="routes" aria-label="Agent latency by kind of request"></table></div>
   </section>
 
   <section aria-labelledby="run-h">
