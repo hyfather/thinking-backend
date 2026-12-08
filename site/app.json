@@ -25,6 +25,12 @@
       "hide": ["questions.answer", "questions.explanation", "questions.source"]
     },
     {
+      "match": "GET /api/name",
+      "priority": 3,
+      "sync_wait_ms": 30000,
+      "hide": ["questions.answer", "questions.explanation", "questions.source"]
+    },
+    {
       "match": "POST /api/register",
       "priority": 3,
       "sync_wait_ms": 30000,

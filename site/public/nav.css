@@ -63,7 +63,6 @@
 .nav-row { display: block; width: 100%; margin: 0; padding: 8px 10px; border: 0; border-radius: var(--radius-md); background: none; color: inherit; font: 500 14px var(--font-sans); text-align: left; cursor: pointer; }
 .nav-row:hover, .nav-row:focus-visible { background: color-mix(in oklch, var(--foreground) 6%, transparent); }
 .nav-row.nav-danger { color: var(--destructive); }
-.nav-pw { margin: 0 10px 6px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--secondary); font: 13px var(--font-mono); overflow-wrap: anywhere; }
 
 /* a phone: the panel spans the screen under the bar (the bar is its containing block: it is sticky
    and blurs what is behind it), the rows grow for a finger, and the button keeps its word */

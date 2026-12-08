@@ -115,6 +115,7 @@
   };
   const LETTER = "ABCD";
   const ROUTE = {
+    "GET /api/name": () => "Think up a name",
     "POST /api/register": (b) => "Sign up" + (typeof b?.username === "string" ? " as " + b.username : ""),
     "POST /api/login": (b) => "Log in" + (typeof b?.username === "string" ? " as " + b.username : ""),
     "POST /api/logout": () => "Log out",

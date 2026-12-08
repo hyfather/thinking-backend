@@ -173,6 +173,7 @@ describe("write grants on a running instance", { skip: !supported && "needs Node
     assert.deepEqual(g.routes.map((x: { route: string; writes: string | { table: string }[] }) => [x.route, typeof x.writes === "string" ? x.writes : x.writes.map((t) => t.table)]), [
       ["POST /api/quiz/answer", ["answers", "users"]],
       ["POST /api/login", "nothing"],
+      ["GET /api/name", "nothing"],
       ["POST /api/register", ["users"]],
       ["POST /api/logout", "nothing"],
       ["GET /api/me", "nothing"],

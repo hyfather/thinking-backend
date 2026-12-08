@@ -31,6 +31,7 @@
     // Lookups are a model's answers too (no code answers in its place), and should feel live:
     // no advisor either, so they share the answer route's warm processes.
     "GET /api/me": { "advisor_model": null },
+    "GET /api/name": { "advisor_model": null },
     "GET /api/quiz": { "advisor_model": null },
     "GET /api/quiz/review": { "advisor_model": null },
     "GET /api/leaderboard": { "advisor_model": null },
