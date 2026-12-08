@@ -108,68 +108,9 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .credits li { display: grid; grid-template-columns: 6ch minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
 .c-no { color: var(--accent); font-size: 12px; }
 
-/* top nav: quiet text links; the player is a name that opens a menu */
+/* top nav: the bar itself is site/public/nav.css; the quiz keeps it to the column's width */
 .quiz .topnav-inner { max-width: 680px; }
-.navlinks { display: flex; align-items: center; gap: 22px; margin-left: auto; font-size: 14px; }
-.navlinks > a { color: var(--muted); text-decoration: none; padding: 4px 0; }
-.navlinks > a:hover { color: var(--fg); }
-.quiz .activity-btn { background: none; border: 0; border-radius: 0; padding: 4px 0; gap: 7px; font-size: 14px; color: var(--muted); border-bottom: 1px solid transparent; }
-.quiz .activity-btn:hover { color: var(--fg); }
-.quiz .activity-btn[aria-expanded="true"] { color: var(--fg); border-bottom-color: var(--fg); }
-.quiz .activity-btn .dot { width: 6px; height: 6px; background: var(--line); }
-.quiz .activity-btn.busy .dot { background: var(--accent); }
-.quiz .badge { min-width: 0; height: auto; padding: 0; background: none; color: var(--accent); font: 600 12px var(--mono); }
-.account { position: relative; }
-.account summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 3px 0; color: var(--fg); font-weight: 600; max-width: 22ch; }
-.account summary::-webkit-details-marker { display: none; }
-.account summary #who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-2px) rotate(45deg); flex: none; }
-.account[open] summary::after { transform: translateY(1px) rotate(-135deg); }
-.avatar { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--fg); color: var(--bg); font: 600 12px var(--mono); flex: none; }
-.menu { position: absolute; right: 0; top: calc(100% + 10px); min-width: 210px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 12px 14px 8px; z-index: 40; }
-.menu-note { margin: 0 0 2px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.menu-note b { color: var(--fg); }
-.menu button { display: block; width: calc(100% + 28px); margin: 10px -14px 0; padding: 9px 14px 7px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 14px; color: var(--fg); }
-.menu button:hover { background: var(--shade); }
 .quiz .icon-btn { font-size: 16px; }
-@media (max-width: 520px) { .navlinks { gap: 14px; } .account summary #who { display: none; } }
-/* a small phone: the inspector's own bar is always on the bottom edge, so its nav button goes */
-@media (max-width: 400px) { .quiz .activity-btn { display: none; } }
-/* fingers: the menu's rows are easier to hit */
-@media (pointer: coarse) { .menu button, .menu .menu-link { padding-top: 12px; padding-bottom: 11px; } }
-
-/* the backend's alert level (site/public/alert.js) */
-.alert-pill { display: inline-flex; align-items: center; gap: 7px; font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-decoration: none; white-space: nowrap; }
-.navlinks > a.alert-pill { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; }
-.navlinks > a.alert-pill:hover { color: var(--fg); border-color: var(--fg); }
-.alert-pill .adot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
-.navlinks > a.alert-pill.elevated { color: var(--warn); border-color: currentColor; }
-.alert-pill.elevated .adot { background: var(--warn); animation: pulse 1.6s ease-in-out infinite; }
-.navlinks > a.alert-pill.attack { color: #fff; background: var(--bad); border-color: var(--bad); }
-.alert-pill.attack .adot { background: #fff; animation: pulse .8s ease-in-out infinite; }
-@media (prefers-color-scheme: dark) { .navlinks > a.alert-pill.attack { color: #121212; } .alert-pill.attack .adot { background: #121212; } }
-.quiz .brand, .navlinks > a { white-space: nowrap; }
-.quiz .brand { flex: none; }
-/* a phone: the dot alone (its colour, its pulse); the words are in its label and on /info */
-@media (max-width: 520px) {
-  #alert-pill-text { display: none; }
-  .navlinks > a.alert-pill { padding: 0; width: 22px; height: 22px; justify-content: center; }
-}
-/* a small phone: the dot is the way to /info (its label says so), so the words make room */
-@media (max-width: 400px) { .alert-pill:not([hidden]) + a[href="/info"] { display: none; } }
-/* the challenge: short on a small phone, and in the player's menu once their name is in the nav */
-.fool-link .short { display: none; }
-@media (max-width: 480px) { .fool-link .long { display: none; } .fool-link .short { display: inline; } }
-@media (max-width: 700px) { .navlinks:has(> .account:not([hidden])) > .fool-link { display: none; } }
-/* the arena, the site's headline: in the accent, and in the nav for longer than the challenges; on a
-   phone, the menu leads there */
-.navlinks > a.arena-link { color: var(--accent); font-weight: 600; }
-.arena-link .short { display: none; }
-@media (max-width: 600px) { .arena-link .long { display: none; } .arena-link .short { display: inline; } .navlinks > .fool-link { display: none; } }
-.menu .menu-link + .menu-link { margin-top: 0; }
-.menu .menu-link { display: block; margin: 10px -14px 0; padding: 9px 14px 7px; border-top: 1px solid var(--line); font-size: 14px; color: var(--fg); text-decoration: none; }
-.menu .menu-link:hover { background: var(--shade); }
-.menu .menu-link + button { margin-top: 0; }
 
 /* the support desk (site/public/desk.js) */
 .foot .linkish { color: var(--muted); font-size: inherit; }

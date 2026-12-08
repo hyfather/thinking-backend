@@ -38,11 +38,7 @@ button { font: inherit; cursor: pointer; }
 .navlink { margin-left: auto; color: var(--muted); text-decoration: none; font-size: 14px; padding: 5px 10px; border-radius: 8px; }
 .navlink:hover { background: var(--shade); color: var(--fg); }
 .navlink + .navlink { margin-left: 0; }
-.activity-btn { white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
-.activity-btn[aria-expanded="true"] { border-color: var(--accent); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
-.activity-btn.busy .dot { background: var(--agent); animation: pulse 1.2s ease-in-out infinite; }
-.activity-btn.fail .dot { background: var(--bad); }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--agent); color: oklch(1 0 0); font-size: 12px; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
 @keyframes pulse { 50% { opacity: .35; } }
 
