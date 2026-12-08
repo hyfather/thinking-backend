@@ -66,12 +66,10 @@
 /* quiz.js rewrites these rows' text, so their icons are drawn here, not in the markup */
 .nav-row { display: flex; align-items: center; gap: 21px; width: 100%; margin: 0; padding: 8px 10px 8px 17px; border: 0; border-radius: 10px; background: none; color: inherit; font: 500 14px var(--font-sans); text-align: left; cursor: pointer; transition: background .12s ease; }
 .nav-row::before { content: ""; flex: none; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--nav-row-ico) center / contain no-repeat; mask: var(--nav-row-ico) center / contain no-repeat; opacity: .8; }
-#pw-menu { --nav-row-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z'/%3E%3Ccircle cx='16.5' cy='7.5' r='1.5'/%3E%3C/svg%3E"); }
 #logout { --nav-row-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 17 5-5-5-5'/%3E%3Cpath d='M21 12H9'/%3E%3Cpath d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/%3E%3C/svg%3E"); }
 .nav-row:hover, .nav-row:focus-visible { background: color-mix(in oklch, var(--foreground) 5%, transparent); }
 .nav-row.nav-danger { color: var(--destructive); }
 .nav-row.nav-danger:hover, .nav-row.nav-danger:focus-visible { background: color-mix(in oklch, var(--destructive) 9%, transparent); }
-.nav-pw { margin: 2px 10px 6px 56px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--secondary); font: 13px var(--font-mono); overflow-wrap: anywhere; }
 
 /* a phone: the panel spans the screen under the bar (the bar is its containing block: it is sticky
    and blurs what is behind it), the rows grow for a finger, and the button keeps its word */

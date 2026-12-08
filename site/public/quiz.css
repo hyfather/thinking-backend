@@ -12,7 +12,7 @@ body.quiz {
 .linkbtn { background: none; border: 0; }
 .quiz .primary { background: var(--accent); color: var(--on-accent); border-radius: var(--radius-md); }
 
-.kicker, .q-round, .q-no, .tabs button, .board .rank, .board .pts, .c-no, .rounds dt { font-family: var(--mono); }
+.kicker, .q-round, .q-no, .board .rank, .board .pts, .c-no, .rounds dt { font-family: var(--mono); }
 .kicker { margin: 18px 0 10px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
 .title { font-family: var(--display); font-weight: 700; font-size: clamp(54px, 15vw, 104px); line-height: .92; letter-spacing: -.03em; margin: 0 0 18px; }
 .small-title { font-size: clamp(36px, 9vw, 56px); }
@@ -42,10 +42,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
   body.booting .page-loader, .pl-keys span, body.loading .topnav::after, body.loading #next { animation: none; }
 }
 
-/* register / log in */
-.tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
-.tabs button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 8px 0; margin-bottom: -1px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+/* signing up: a name in the box, thought up by the backend */
 .auth fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 14px; }
 .auth input { background: var(--card); }
 
@@ -115,13 +112,11 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .banner.blocked { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 18px; background: var(--bad-soft); border-color: var(--bad); }
 .menu button + button { margin-top: 0; }
 
-/* Registration without friction: a suggested name, a generated password (site/public/quiz.js) */
+/* Registration without friction: a name already in the box, a generated password (site/public/quiz.js) */
 .auth .field > label:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.with-btn { display: flex; gap: 8px; align-items: stretch; }
-.with-btn input { flex: 1; min-width: 0; }
-.ghost { flex: none; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--fg); padding: 0 12px; font: 12px var(--mono); letter-spacing: .04em; white-space: nowrap; }
-.ghost:hover { border-color: var(--fg); }
-.genpass p { margin: -4px 0 0; }
+.auth.naming input::placeholder { animation: naming 1.2s ease-in-out infinite; }
+@keyframes naming { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .auth.naming input::placeholder { animation: none; } }
 .welcome-back { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 .welcome-back p { margin: 0 0 10px; }
 .welcome-back .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }

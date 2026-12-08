@@ -49,6 +49,29 @@ is not `blocked`. No `request.user`, no row or a blocked one: `401 {"error": "Lo
 
 ## API
 
+### GET /api/name
+A username for a new player to start from: the sign-up page shows it in the name box, and the
+player keeps it or types their own. You think it up; the page has no list of its own.
+1. Make one name that is a twist on a San Francisco neighborhood or on the city's culture,
+   always: a pun, a mash-up or a character from it, never the plain place name. The Mission,
+   the Tenderloin, Nob Hill, the Haight, Dogpatch, Bernal Heights, the Sunset and the Richmond,
+   Noe Valley, the Castro, Hayes Valley, the Marina, Cow Hollow, Potrero Hill, Bayview, Glen
+   Park, Chinatown, North Beach, SoMa, Japantown, the Excelsior, Outer Lands; Karl the Fog,
+   Muni, cable cars, BART, sourdough, Mission burritos, Dolores Park, Dutch Crunch, Irish
+   coffee at the Buena Vista, the Painted Ladies, parklets, scooters, Bay to Breakers, Fleet
+   Week, Golden Gate Park bison, sea lions at Pier 39, the wild parrots of Telegraph Hill,
+   tech shuttles, Ocean Beach. Like `NobHillBilly`, `KarlTheFogDog`, `DoloresParkour`,
+   `TenderloinChop`, `SourdoughStarter9`, `MuniLateAgain`. Range widely across them: don't
+   start from the same few every time.
+2. It must be 3 to 20 characters of `A-Z a-z 0-9 _`, in CamelCase, and pass everything step 4
+   of `POST /api/register` checks: nothing hateful, sexual or harassing, nothing that names a
+   real person, nothing like staff or the site.
+3. Check it is free: `SELECT COUNT(*) AS n FROM users WHERE id = ?` with the name in lower
+   case. Taken: add one or two digits at the end (still 20 characters at most), or think of
+   another, and check again. Read nothing else.
+4. Respond `200 {"username": "<the name>"}`. Change nothing: no account is made until the
+   player signs up.
+
 ### POST /api/register
 Body: `{"username": string, "password": "[redacted]"}`. `<sealed>` has the password (its length
 only), a `password_hash` and `ip`.
@@ -67,10 +90,10 @@ only), a `password_hash` and `ip`.
    (`admin`, `moderator`, `support`, `tooonline`, and look-alikes). Odd or silly names are fine.
    A staff look-alike is usually a script's: also learn a reflex for it (see Reflexes).
 5. Judge whether this is a person, from `<access_context>`, the accounts from this address and
-   the user agent: set `bot_score` and a one-line `bot_reason`. The sign-up page suggests a name
-   (an adjective, an animal and two digits, like `QuietOtter47`) and generates the password, so
-   most people keep both: one name of that shape is no sign of a script; many of them from one
-   address still are.
+   the user agent: set `bot_score` and a one-line `bot_reason`. The sign-up page shows the name
+   `GET /api/name` thought up (a twist on San Francisco, like `NobHillBilly`) and generates the
+   password, so most people keep both: one name of that kind is no sign of a script; many of
+   them from one address still are.
    - Normal browser, a first or second account from the address (none or one in the last hour):
      `status: "active"`, score under 30.
    - A script-like user agent, 3 or more accounts from the address within the hour, bursts of

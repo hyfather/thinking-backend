@@ -11,9 +11,9 @@
 //
 // What a model answered says so: the gateway names the engine and model that read the
 // request, and how long the run took (x-ia-engine, x-ia-model, x-ia-ms, x-ia-turns), and the
-// page shows it under the answer. Signing up asks for a name only: one is suggested, and a
-// password is generated and remembered in this browser (localStorage), where the player can
-// see it from their menu to play on another device.
+// page shows it under the answer. Signing up asks for a name only, and the box already holds one
+// the backend thought up (GET /api/name); a password is generated and remembered in this browser
+// (localStorage), which goes back in with one click on the next visit.
 (() => {
   const TOTAL = 56;
   const LETTERS = ["A", "B", "C", "D"];
@@ -99,10 +99,6 @@
     if (me) {
       $("who").textContent = me.username;
       $("avatar").textContent = $("avatar-lg").textContent = me.username.slice(0, 1).toUpperCase();
-      const c = creds.get();
-      $("pw-menu").hidden = !c || c.username !== me.username;
-      $("pw-menu").textContent = "Show my password";
-      $("pw-menu-text").hidden = true;
     }
   }
   function notice(text) {
@@ -129,72 +125,38 @@
   }
 
   // ---------- accounts ----------
-  // A name is suggested and a password generated, so a new player clicks once and plays.
-  const ADJ = ["Quiet", "Brave", "Lucky", "Sly", "Witty", "Rapid", "Mellow", "Cosmic", "Fuzzy", "Nimble", "Plucky", "Sunny", "Zesty", "Breezy", "Clever", "Dapper", "Jolly", "Spicy", "Swift", "Tidy", "Bold", "Chill", "Grumpy", "Sneaky"];
-  const NOUN = ["Otter", "Falcon", "Panda", "Badger", "Koala", "Lynx", "Gecko", "Heron", "Walrus", "Narwhal", "Bison", "Puffin", "Ferret", "Llama", "Moose", "Raven", "Tapir", "Wombat", "Yak", "Zebra", "Quokka", "Marmot", "Axolotl", "Capybara"];
-  const pick = (a) => a[crypto.getRandomValues(new Uint32Array(1))[0] % a.length];
-  const suggestName = () => (pick(ADJ) + pick(NOUN)).slice(0, 18) + String(10 + (crypto.getRandomValues(new Uint32Array(1))[0] % 90));
+  // Signing up asks for a name only, and one is already in the box: the backend thinks it up
+  // (GET /api/name, a twist on San Francisco), like everything else here. The player keeps it or
+  // types their own. A password is generated and kept in this browser, never shown or typed.
+  const USERNAME = /^[A-Za-z0-9_]{3,20}$/;
   // 4 groups of 4 from an alphabet without look-alikes (0/O, 1/l/I): about 93 bits.
   const genPassword = () => {
     const A = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     const r = crypto.getRandomValues(new Uint32Array(16));
     return Array.from(r, (n) => A[n % A.length]).join("").replace(/(.{4})(?=.)/g, "$1-");
   };
-  let suggested = null; // the name we put in the box, until the player types their own
-  let pwOpen = false; // registering: the player opened the password field to see or change it
-
-  let mode = "register";
-  function setMode(m) {
-    mode = m;
-    const reg = m === "register";
-    $("tab-register").setAttribute("aria-selected", String(reg));
-    $("tab-login").setAttribute("aria-selected", String(!reg));
-    $("auth-submit").textContent = reg ? "Start playing" : "Log in";
-    $("auth-hint").hidden = !reg;
-    $("username-dice").hidden = !reg;
-    $("genpass").hidden = !reg;
-    $("pw-gen").hidden = $("pw-copy").hidden = !reg;
-    $("pw-wrap").hidden = reg && !pwOpen;
-    $("password").autocomplete = reg ? "new-password" : "current-password";
-    $("password").type = reg ? "text" : "password";
-    const c = creds.get();
-    if (reg) {
-      if (!$("username").value || $("username").value === c?.username) newName();
-      if (!$("password").value || $("password").value === c?.password) $("password").value = genPassword();
-    } else if (c) {
-      $("username").value = c.username;
-      $("password").value = c.password;
-    } else if ($("username").value === suggested) {
-      $("username").value = $("password").value = "";
-    }
-    authStatus("");
-    for (const f of ["username", "password"]) $(f + "-err").textContent = "";
-  }
-  function newName() {
-    suggested = suggestName();
-    $("username").value = suggested;
-    $("username-err").textContent = "";
-  }
-  function showPassword(open) {
-    pwOpen = open;
-    $("pw-wrap").hidden = !open;
-    $("pw-show").setAttribute("aria-expanded", String(open));
-    $("pw-show").textContent = open ? "Hide" : "Show";
-  }
-  // The clipboard API needs https; the demo may be served over http, so fall back to a selection.
-  async function copyText(text, input) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      if (!input) return false;
-      input.select();
-      try {
-        return document.execCommand("copy");
-      } catch {
-        return false;
-      }
-    }
+  let suggested = null; // the name the backend put in the box, until the player types their own
+  let naming = null; // the GET /api/name on its way, if one is
+  function suggestName() {
+    if (naming) return naming;
+    const input = $("username");
+    input.placeholder = "Thinking of a name…";
+    $("f-auth").classList.add("naming");
+    naming = api("/api/name")
+      .then((r) => (r.status === 200 && typeof r.body?.username === "string" && USERNAME.test(r.body.username) ? r.body.username : null))
+      .catch(() => null)
+      .then((name) => {
+        naming = null;
+        input.placeholder = "Pick a name";
+        $("f-auth").classList.remove("naming");
+        // Only into a box the player hasn't typed in meanwhile.
+        if (name && (!input.value || input.value === suggested)) {
+          input.value = suggested = name;
+          $("username-err").textContent = "";
+        }
+        return name;
+      });
+    return naming;
   }
   function authStatus(text, cls, link) {
     $("auth-status").className = "status" + (cls ? " " + cls : "");
@@ -213,73 +175,86 @@
         }
       : null;
 
-  // A browser that has played here before goes straight back in, one click.
-  function welcomeBack(show) {
-    const c = show ? creds.get() : null;
+  // Signed out: a browser that has played here before goes straight back in, one click; any
+  // other gets the name box, with a name in it.
+  function showAuth() {
+    show("v-auth");
+    const c = creds.get();
+    welcomeBack(!!c);
+    if (!c && !$("username").value) suggestName();
+  }
+  function welcomeBack(on) {
+    const c = on ? creds.get() : null;
     $("welcome-back").hidden = !c;
-    $("f-auth").hidden = $("tab-register").parentElement.hidden = !!c;
+    $("f-auth").hidden = !!c;
     if (c) $("wb-name").textContent = $("wb-name2").textContent = c.username;
   }
+  async function signedIn(user) {
+    authPanel.clear();
+    authStatus("");
+    me = user;
+    welcomeBack(false);
+    await loadQuiz();
+  }
 
-  async function submitAuth(e) {
+  async function register(e) {
     e?.preventDefault();
-    if (mode === "register" && !$("password").value) $("password").value = genPassword();
-    const username = $("username").value.trim(), password = $("password").value;
-    $("username-err").textContent = /^[A-Za-z0-9_]{3,20}$/.test(username) ? "" : "3 to 20 letters, numbers or underscores.";
-    $("password-err").textContent = mode === "login" || password.length >= 8 ? (password ? "" : "Enter your password.") : "At least 8 characters, or press Generate.";
-    if ($("password-err").textContent && mode === "register") showPassword(true);
-    if ($("username-err").textContent || $("password-err").textContent) return;
+    if (!$("username").value.trim() && naming) await naming; // the suggestion is on its way: use it
+    const username = $("username").value.trim();
+    $("username-err").textContent = USERNAME.test(username) ? "" : "3 to 20 letters, numbers or underscores.";
+    if ($("username-err").textContent) return;
+    const password = genPassword();
     $("auth-fs").disabled = true;
     try {
-      if (mode === "register") {
-        authStatus("");
-        authPanel.sending();
-        const r = await api("/api/register", { method: "POST", body: { username, password } }, authPanel.progress);
-        // Our own suggestion was taken: suggest another and go again, rather than ask the player.
-        if (r.status === 409 && username === suggested && !e?.retried) {
-          newName();
-          $("auth-fs").disabled = false;
-          return submitAuth({ preventDefault() {}, retried: true });
-        }
-        if (r.status !== 201) {
-          const where = r.body.field === "password" ? "password-err" : r.status === 409 || r.status === 422 ? "username-err" : null;
-          if (where) $(where).textContent = r.body.error ?? "That didn't work.";
-          if (where === "password-err") showPassword(true);
-          if (r.status === 0) authPanel.fail("Couldn't reach the server. Try again.");
-          else authPanel.done({ ...r, verdict: "no", text: r.ran ? `Turned down: ${r.body.error ?? "the model said no"}` : (r.body.error ?? "Registration failed. Try again in a moment.") });
-          if (!where) authStatus("", "bad", budgetLink(r));
-          return;
-        }
-        authPanel.clear();
-        creds.set({ username, password });
-        // Signing up logs you in: the agent that made the account started its session, and says
-        // so by sending the new player's progress. (A backend from before that doesn't: the
-        // frontend can be deployed ahead of it, so then log in the long way, below.)
-        if (r.body.user && r.body.progress) {
-          authStatus("");
-          me = r.body.user;
-          welcomeBack(false);
-          await loadQuiz();
-          return;
-        }
-      }
-      // A login is a model's decision like any other request, so it shows its steps too.
       authStatus("");
       authPanel.sending();
-      const r = await api("/api/login", { method: "POST", body: { username, password } }, authPanel.progress);
+      const r = await api("/api/register", { method: "POST", body: { username, password } }, authPanel.progress);
+      // The suggestion was taken in the meantime: ask for another and go again, rather than ask the player.
+      if (r.status === 409 && username === suggested && !e?.retried) {
+        $("username").value = "";
+        suggested = null;
+        if (await suggestName()) {
+          $("auth-fs").disabled = false;
+          return register({ preventDefault() {}, retried: true });
+        }
+      }
+      if (r.status !== 201) {
+        const field = r.status === 409 || r.status === 422;
+        if (field) $("username-err").textContent = r.body.error ?? "That didn't work.";
+        if (r.status === 0) authPanel.fail("Couldn't reach the server. Try again.");
+        else authPanel.done({ ...r, verdict: "no", text: r.ran ? `Turned down: ${r.body.error ?? "the model said no"}` : (r.body.error ?? "Registration failed. Try again in a moment.") });
+        if (!field) authStatus("", "bad", budgetLink(r));
+        return;
+      }
+      creds.set({ username, password });
+      // Signing up logs you in: the agent that made the account started its session, and says
+      // so by sending the new player's progress. (A backend from before that doesn't: the
+      // frontend can be deployed ahead of it, so then log in the long way.)
+      if (r.body.user && r.body.progress) return await signedIn(r.body.user);
+      await login({ username, password });
+    } finally {
+      $("auth-fs").disabled = false;
+    }
+  }
+
+  // Back in as the account this browser remembers. A login is a model's decision like any other
+  // request, so it shows its steps too.
+  async function login(c) {
+    authStatus("");
+    authPanel.sending();
+    $("wb-go").disabled = true;
+    try {
+      const r = await api("/api/login", { method: "POST", body: { username: c.username, password: c.password } }, authPanel.progress);
       if (r.status !== 200) {
         if (r.status === 0) authPanel.fail("Couldn't reach the server. Try again.");
         else authPanel.done({ ...r, verdict: "no", text: r.ran ? `Turned down: ${r.body.error ?? "the model said no"}` : (r.body.error ?? "Login failed.") });
         authStatus(r.status === 0 ? "" : r.body.error ?? "Login failed.", "bad", budgetLink(r));
+        welcomeBack(true);
         return;
       }
-      authPanel.clear();
-      creds.set({ username, password });
-      me = r.body.user;
-      welcomeBack(false);
-      await loadQuiz();
+      await signedIn(r.body.user);
     } finally {
-      $("auth-fs").disabled = false;
+      $("wb-go").disabled = false;
     }
   }
 
@@ -287,11 +262,9 @@
     await api("/api/logout", { method: "POST", body: {} });
     me = null;
     store.set("quiz.pending", null);
-    $("pw-menu-text").hidden = true;
     notice("");
-    setMode("login");
-    show("v-auth");
-    welcomeBack(true);
+    authStatus("");
+    showAuth();
     loadBoard();
   }
 
@@ -377,10 +350,8 @@
     qPanel.clear();
     if (r.status === 401) {
       me = null;
-      setMode("login");
-      show("v-auth");
-      authStatus("Your session ended. Log in to carry on.", "warn");
-      welcomeBack(true);
+      showAuth();
+      authStatus("Your session ended. Continue to pick up where you left off.", "warn");
       return;
     }
     if (r.status === 409) return loadQuiz(); // we were behind: show the question the server is on
@@ -425,9 +396,7 @@
     const r = await loading(api("/api/quiz"));
     if (r.status === 401) {
       me = null;
-      setMode(creds.get() ? "login" : "register");
-      show("v-auth");
-      welcomeBack(true);
+      showAuth();
       return loadBoard();
     }
     if (r.status !== 200) return notice("The quiz couldn't be loaded. Reload in a moment.");
@@ -488,46 +457,19 @@
   }
 
   // ---------- wiring ----------
-  $("tab-register").addEventListener("click", () => setMode("register"));
-  $("tab-login").addEventListener("click", () => setMode("login"));
-  $("f-auth").addEventListener("submit", submitAuth);
-  $("username-dice").addEventListener("click", () => {
-    newName();
-    $("username").focus();
-  });
+  $("f-auth").addEventListener("submit", register);
   $("username").addEventListener("input", () => (suggested = null));
-  $("pw-show").addEventListener("click", () => showPassword(!pwOpen));
-  $("pw-gen").addEventListener("click", () => {
-    $("password").value = genPassword();
-    $("password-err").textContent = "";
-  });
-  $("pw-copy").addEventListener("click", async () => {
-    const ok = await copyText($("password").value, $("password"));
-    $("pw-copy").textContent = ok ? "Copied" : "Select it";
-    setTimeout(() => ($("pw-copy").textContent = "Copy"), 1500);
-  });
   $("wb-go").addEventListener("click", () => {
     const c = creds.get();
-    if (!c) return welcomeBack(false);
-    setMode("login");
-    $("username").value = c.username;
-    $("password").value = c.password;
-    welcomeBack(false);
-    submitAuth();
+    if (!c) return showAuth();
+    login(c);
   });
   $("wb-other").addEventListener("click", () => {
+    authStatus("");
+    authPanel.clear();
     welcomeBack(false);
-    $("username").value = $("password").value = "";
-    setMode("register");
-  });
-  // The player's own password, for another device: only for the account this browser remembers.
-  $("pw-menu").addEventListener("click", async () => {
-    const c = creds.get();
-    if (!c || c.username !== me?.username) return;
-    $("pw-menu-text").hidden = false;
-    $("pw-menu-text").textContent = c.password;
-    const ok = await copyText(c.password);
-    $("pw-menu").textContent = ok ? "Password copied" : "Your password:";
+    $("username").value = "";
+    suggestName();
   });
   $("logout").addEventListener("click", logout);
   $("next").addEventListener("click", loadQuiz);
@@ -545,9 +487,7 @@
       const r = await loading(api("/api/me"));
       me = r.status === 200 ? r.body.user : null;
       if (me) return await loadQuiz();
-      setMode("register");
-      show("v-auth");
-      welcomeBack(true);
+      showAuth();
       if (r.status !== 200 && r.via !== "blocked") notice("The site is having trouble. Reload in a moment."); // a block says so itself (status.js)
       loadBoard();
     } finally {

@@ -135,6 +135,16 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   };
   const LOGIN_EXAMPLE = 'Send JSON like {"username": "...", "password": "..."}.';
 
+  if (req.method === "GET" && req.path === "/api/name") {
+    // A model thinks one up (site/APP.md); the mock picks from a few, and checks it is free.
+    for (let i = 0; i < 8; i++) {
+      const stem = SF_NAMES[randomInt(SF_NAMES.length)];
+      const name = i === 0 ? stem : (stem.slice(0, 18) + String(randomInt(10, 100)));
+      const n = Number((await call("db_query", { sql: "SELECT COUNT(*) AS n FROM users WHERE id = ?", params: [name.toLowerCase()] })).rows?.[0]?.n ?? 0);
+      if (n === 0) return json(200, { username: name });
+    }
+    return json(503, { error: "No name came to mind. Type your own." });
+  }
   if (req.method === "POST" && req.path === "/api/register") {
     if (!isObject) return json(400, { error: LOGIN_EXAMPLE });
     const username = typeof body.username === "string" ? body.username : "";
@@ -273,6 +283,9 @@ export const quiz: MockScript = async ({ profile, message, call }) => {
   if (seen && canLearn(profile)) await call("learn_reflex", { where: seen.where, op: "contains", value: seen.marker, reply: "Not found", why: `mock: ${seen.name} in ${seen.where}` });
   return json(404, { error: "Not found" });
 };
+
+// What GET /api/name suggests, mechanically: twists on San Francisco's neighborhoods and culture.
+export const SF_NAMES = ["NobHillBilly", "KarlTheFogDog", "DoloresParkour", "SourdoughStarter", "MuniLateAgain", "HaightAshbuddy", "DogpatchDev", "BernalBaller", "SunsetFogHorn", "CableCarCrush", "MissionBurrito", "NoeValleyGirl", "PotreroPioneer", "CastroCrooner", "HayesValleyHop", "MarinaVestCult", "BayToBreakers", "ParkletPirate", "PaintedLadyBug", "ParrotHillTop", "OceanBeachBum", "SoMaSomething", "DutchCrunchDuke", "PierSeaLion", "BisonOfGGPark"];
 
 // Reflexes (src/reflex.ts) are offered when some route allows them; mark_copier when some has trap streets.
 const canLearn = (profile: Profile) => profile.tools.some((t) => t.name === "learn_reflex");

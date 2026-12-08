@@ -12,14 +12,14 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/app.css?v=12">
-<link rel="stylesheet" href="/quiz.css?v=20">
+<link rel="stylesheet" href="/quiz.css?v=21">
 <link rel="stylesheet" href="/status.css?v=6">
 <link rel="stylesheet" href="/inspector.css?v=10">
-<link rel="stylesheet" href="/nav.css?v=4">
+<link rel="stylesheet" href="/nav.css?v=5">
 <script src="/status.js?v=12" defer></script>
-<script src="/inspector.js?v=10" defer></script>
+<script src="/inspector.js?v=11" defer></script>
 <script src="/nav.js?v=3" defer></script>
-<script src="/quiz.js?v=14" defer></script>
+<script src="/quiz.js?v=15" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="quiz">
@@ -70,8 +70,6 @@
         <div class="nav-sec" id="account" hidden>
           <p class="nav-label">Signed in</p>
           <div class="nav-who"><span class="nav-avatar lg" id="avatar-lg" aria-hidden="true"></span><span><b id="who"></b><span class="nav-d" id="who-score"></span></span></div>
-          <button type="button" class="nav-row" id="pw-menu" data-keep hidden>Show my password</button>
-          <p class="nav-pw" id="pw-menu-text" hidden></p>
           <button type="button" class="nav-row nav-danger" id="logout">Log out</button>
         </div>
         </div>
@@ -100,10 +98,6 @@
       <h1 class="title">Too<br>Online<span class="brand-dot">.</span></h1>
       <p class="deck">Silicon Valley trivia. Five rounds, four choices each, one try per question. A Claude agent judges every answer. Looking it up is spiritually disqualifying.</p>
 
-      <div class="tabs" role="tablist" aria-label="Account">
-        <button type="button" role="tab" id="tab-register" aria-selected="true" aria-controls="f-auth">New player</button>
-        <button type="button" role="tab" id="tab-login" aria-selected="false" aria-controls="f-auth">Log in</button>
-      </div>
       <!-- a browser that has played here before: one click back in (site/public/quiz.js, remembered) -->
       <div class="welcome-back" id="welcome-back" hidden>
         <p>Welcome back, <b id="wb-name"></b>.</p>
@@ -112,38 +106,22 @@
           <button type="button" class="linkish" id="wb-other">Someone else</button>
         </div>
       </div>
+      <!-- a new player: a name the backend thought up (GET /api/name) is already in the box; keep
+           it or type another. The password is generated and kept in this browser. -->
       <form id="f-auth" class="auth" novalidate>
         <fieldset id="auth-fs">
           <div class="field">
             <label for="username">Username</label>
-            <span class="with-btn">
-              <input id="username" name="username" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" required aria-describedby="username-err">
-              <button type="button" class="ghost" id="username-dice" title="Suggest another name" aria-label="Suggest another name">New name</button>
-            </span>
+            <input id="username" name="username" autocomplete="username" maxlength="20" autocapitalize="none" spellcheck="false" required aria-describedby="username-err" placeholder="Thinking of a name…">
             <span class="err" id="username-err"></span>
           </div>
-          <!-- registering: no password to think up. One is generated and kept in this browser;
-               the player can see it, copy it, or set their own. -->
-          <div class="genpass" id="genpass">
-            <p class="muted small">Password generated and kept in this browser.
-              <button type="button" class="linkish" id="pw-show" aria-expanded="false" aria-controls="pw-wrap">Show</button></p>
-          </div>
-          <div class="field" id="pw-wrap">
-            <label for="password">Password</label>
-            <span class="with-btn">
-              <input id="password" name="password" type="password" autocomplete="new-password" maxlength="200" required aria-describedby="password-err">
-              <button type="button" class="ghost" id="pw-gen" title="Generate a strong password">Generate</button>
-              <button type="button" class="ghost" id="pw-copy" title="Copy the password">Copy</button>
-            </span>
-            <span class="err" id="password-err"></span>
-          </div>
           <div class="actions">
-            <button type="submit" class="primary" id="auth-submit">Start playing</button>
+            <button type="submit" class="primary" id="auth-submit">Continue</button>
             <span class="hint" id="auth-hint">Your name shows on the leaderboard.</span>
           </div>
         </fieldset>
-        <div class="status" id="auth-status" role="status" aria-live="polite"></div>
       </form>
+      <div class="status" id="auth-status" role="status" aria-live="polite"></div>
     </section>
 
     <!-- playing -->

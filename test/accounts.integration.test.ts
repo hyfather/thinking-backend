@@ -112,6 +112,28 @@ describe("accounts on a running instance: every endpoint is an agent run", { ski
     assert.ok(act.every((x) => x.job), "each with the run that answered it");
   });
 
+  it("a new player's name is the agent's too: a twist on San Francisco, free, and nothing written", async () => {
+    const { SF_NAMES } = await import("../src/engine/mock.ts");
+    const v: Who = { ip: "198.51.100.30" };
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n;
+    const users = () => Number(store.select("SELECT COUNT(*) AS n FROM users", [], 1, true).rows[0].n);
+    const had = users();
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i++) {
+      const r = await send("GET", "/api/name", v);
+      assert.deepEqual([r.status, r.via, Object.keys(r.json)], [200, "agent", ["username"]]);
+      assert.match(r.json.username, /^[A-Za-z0-9_]{3,20}$/);
+      assert.ok(SF_NAMES.some((n: string) => r.json.username.startsWith(n.slice(0, 18))), r.json.username);
+      seen.add(r.json.username);
+    }
+    assert.equal(users(), had, "suggesting a name makes no account");
+    assert.ok((db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n > before, "each one a run");
+    // A suggestion someone has since taken is never suggested again as it is.
+    const taken = [...seen][0];
+    assert.equal((await send("POST", "/api/register", { ip: "198.51.100.31" }, { username: taken, password: PASSWORD })).status, 201);
+    for (let i = 0; i < 6; i++) assert.notEqual((await send("GET", "/api/name", v)).json.username.toLowerCase(), taken.toLowerCase());
+  });
+
   it("the agent checks what a request must be: nothing was validated on the way to it", async () => {
     const v: Who = { ip: "198.51.100.20" };
     const tries: [string, string, unknown, string | undefined, number][] = [

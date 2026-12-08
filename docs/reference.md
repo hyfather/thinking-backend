@@ -265,7 +265,7 @@ that an agent answers from `site/APP.md`:
 |---|---|---|
 | `POST /api/register` | the agent | one `users` row, the columns its grant names; the password hashed and sealed |
 | `POST /api/login` | the agent | a session only for the account whose password this request proved |
-| `POST /api/logout`, `GET /api/me` | the agent | writes nothing |
+| `POST /api/logout`, `GET /api/me`, `GET /api/name` | the agent | writes nothing |
 | `GET /api/quiz`, `GET /api/leaderboard` | the agent | the answer key reads as NULL on these routes |
 | `GET /api/quiz/review` | the agent | reads what each answer showed its player, never the key |
 | `POST /api/quiz/answer` | the agent | as before: grants, tripwires, trap streets |
@@ -609,12 +609,14 @@ public in this repository. Image attributions are served at `/credits`.
   this visitor's, newest first, with the address still hidden.
 - On later requests the gateway verifies the cookie and gives the agent `request.user`. Whether
   that player may still play (the row exists, isn't blocked) is the agent's to check.
-- Signing up asks for nothing to think up. The page suggests a name (`QuietOtter47`) and
-  generates a password (16 characters, about 93 bits), keeps both in the browser's
-  `localStorage`, and offers one click back in on the next visit ("Continue as …"). The player
-  can open the password field to see, copy or change it, and finds it again under their name in
-  the menu to play on another device. The server side is unchanged: it is a password like any
-  other, never seen by the model.
+- Signing up asks for nothing to think up. The name box already holds a name a model thought up
+  (`GET /api/name`, always a twist on a San Francisco neighborhood or the city's culture, like
+  `NobHillBilly`, checked to be free); the player keeps it or types their own and presses
+  Continue. There is no list of names in the page and no button for another: the backend's
+  suggestion is the only one. The page generates a password (16 characters, about 93 bits),
+  keeps it with the name in the browser's `localStorage`, and offers one click back in on the
+  next visit ("Continue as …"). There is no login form: the remembered account is the way back
+  in. The server side is unchanged: it is a password like any other, never seen by the model.
 
 ### Saying who answered
 

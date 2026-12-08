@@ -70,6 +70,7 @@ THE API: JSON over HTTP, the same one the quiz pages use
 
 Every one of these is read and answered by a model: there is no other code behind them.
 
+GET  /api/name          a suggested username, thought up for you
 POST /api/register      {"username": "...", "password": "..."}
                         3-20 letters, digits or _; a password of 8 or more characters;
                         sets a session cookie: send it back
