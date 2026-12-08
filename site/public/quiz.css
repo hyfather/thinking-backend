@@ -1,27 +1,20 @@
-/* "Too Online" quiz. Base pieces (nav, fields, buttons) come from
-   app.css; this file sets the packet's look: cream paper, one blue, serif questions,
-   monospace labels. */
+/* "Too Online" quiz. Base pieces (nav, fields, buttons) and the colours come from
+   app.css and theme.css (the Vercel theme); this file sets the packet's layout:
+   big tight-set headings, monospace labels. */
 body.quiz {
-  --bg:#f3efe8; --fg:#141414; --muted:#6d6a63; --line:#d9d4c9; --card:#fbf9f5; --shade:rgba(20,20,20,.06);
-  --accent:#2447f9; --accent-soft:#e3e8ff; --ok:#1f7a4a; --ok-soft:#e1f0e7; --bad:#b3261e; --bad-soft:#f8e3e1;
-  --mono: ui-monospace, "IBM Plex Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --mono: var(--font-mono);
+  --display: var(--font-sans);
 }
-@media (prefers-color-scheme: dark) {
-  body.quiz { --bg:#121212; --fg:#f0ece4; --muted:#9c978d; --line:#2e2c28; --card:#1a1a19; --shade:rgba(255,255,255,.07);
-    --accent:#8497ff; --accent-soft:#1c2352; --ok:#6cc08b; --ok-soft:#16301f; --bad:#f2867e; --bad-soft:#3a1c1a; }
-}
-.quiz .brand { font-family: var(--serif); font-size: 19px; letter-spacing: -.01em; gap: 0; }
+.quiz .brand { font-family: var(--display); font-size: 19px; letter-spacing: -.01em; gap: 0; }
 .brand-dot { color: var(--accent); }
 .quiz .who { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
 .quiz .who + .navlink, .quiz .navlink + .navlink { margin-left: 0; }
 .linkbtn { background: none; border: 0; }
-.quiz .primary { background: var(--accent); border-radius: 6px; }
-@media (prefers-color-scheme: dark) { .quiz .primary { color: #0b0b0b; } }
+.quiz .primary { background: var(--accent); color: var(--on-accent); border-radius: var(--radius-md); }
 
 .kicker, .q-round, .q-no, .tabs button, .board .rank, .board .pts, .c-no, .rounds dt { font-family: var(--mono); }
 .kicker { margin: 18px 0 10px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
-.title { font-family: var(--serif); font-weight: 700; font-size: clamp(54px, 15vw, 104px); line-height: .92; letter-spacing: -.03em; margin: 0 0 18px; }
+.title { font-family: var(--display); font-weight: 700; font-size: clamp(54px, 15vw, 104px); line-height: .92; letter-spacing: -.03em; margin: 0 0 18px; }
 .small-title { font-size: clamp(36px, 9vw, 56px); }
 .deck { font-size: 17px; line-height: 1.5; margin: 0 0 26px; max-width: 34em; }
 
@@ -63,7 +56,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .q-meta { display: flex; justify-content: space-between; gap: 12px; margin: 20px 0 8px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
 .q-round { color: var(--accent); font-weight: 600; }
 .q-no { color: var(--muted); white-space: nowrap; }
-.q-text { font-family: var(--serif); font-weight: 700; font-size: clamp(22px, 5.2vw, 29px); line-height: 1.22; letter-spacing: -.01em; margin: 0 0 20px; outline: none; }
+.q-text { font-family: var(--display); font-weight: 700; font-size: clamp(22px, 5.2vw, 29px); line-height: 1.22; letter-spacing: -.01em; margin: 0 0 20px; outline: none; }
 .choices { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .choice { display: grid; grid-template-columns: 34px minmax(0, 1fr) max-content; gap: 14px; align-items: center; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 10px; padding: 8px 10px; color: var(--fg); font-size: 16px; }
 .choice .key { display: grid; place-items: center; width: 34px; height: 34px; border: 1.5px solid var(--fg); border-radius: 50%; font: 600 13px var(--mono); }
@@ -95,7 +88,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .review summary { cursor: pointer; font: 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 8px 0; }
 .review ol { list-style: none; margin: 8px 0 0; padding: 0; }
 .review li { padding: 12px 0; border-top: 1px solid var(--line); font-size: 15px; }
-.review .rq { font-family: var(--serif); font-weight: 700; margin: 2px 0 4px; }
+.review .rq { font-family: var(--display); font-weight: 700; margin: 2px 0 4px; }
 .review .ra { color: var(--muted); font-size: 14px; margin: 0; }
 .review .rn { font: 12px var(--mono); color: var(--muted); }
 .review .rn.ok { color: var(--ok); } .review .rn.no { color: var(--bad); }
@@ -133,7 +126,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .account summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-2px) rotate(45deg); flex: none; }
 .account[open] summary::after { transform: translateY(1px) rotate(-135deg); }
 .avatar { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--fg); color: var(--bg); font: 600 12px var(--mono); flex: none; }
-.menu { position: absolute; right: 0; top: calc(100% + 10px); min-width: 210px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.12); padding: 12px 14px 8px; z-index: 40; }
+.menu { position: absolute; right: 0; top: calc(100% + 10px); min-width: 210px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 12px 14px 8px; z-index: 40; }
 .menu-note { margin: 0 0 2px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .menu-note b { color: var(--fg); }
 .menu button { display: block; width: calc(100% + 28px); margin: 10px -14px 0; padding: 9px 14px 7px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 14px; color: var(--fg); }
@@ -186,7 +179,7 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 .desk { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); box-shadow: 0 24px 60px rgba(0,0,0,.25); }
 .desk::backdrop { background: rgba(10,10,10,.45); }
 .desk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.desk-head h2 { font-family: var(--serif); font-size: 24px; line-height: 1.15; letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
+.desk-head h2 { font-family: var(--display); font-size: 24px; line-height: 1.15; letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
 .desk-lede { margin: 6px 0 16px; font-size: 14px; color: var(--muted); }
 .desk textarea { background: var(--bg); }
 .desk .field > span:first-child { gap: 12px; }

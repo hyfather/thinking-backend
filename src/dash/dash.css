@@ -1,24 +1,24 @@
+/* The operator dashboard. Surfaces and type come from the site's theme
+   (/theme.css, the Vercel theme); this maps the dashboard's names onto it. */
 .viz-root {
-  color-scheme: light;
-  --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
-  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac;
-  --deemph: #a3a3a3;
-  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --good-text: #006c10;
+  --page: var(--background); --surface-1: var(--card); --text-primary: var(--foreground); --text-secondary: var(--muted-foreground);
+  --grid: var(--border); --axis: color-mix(in oklch, var(--foreground) 24%, var(--background));
+  --wash: color-mix(in oklch, var(--foreground) 4%, transparent);
+  /* --border is the theme's own */
+  --series-1: var(--chart-2); --series-2: #f47230; --series-3: #00b894; --series-4: var(--chart-1); --series-5: #ee7fac;
+  --deemph: var(--chart-3);
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: var(--destructive); --good-text: #006c10;
 }
 @media (prefers-color-scheme: dark) {
   .viz-root {
-    color-scheme: dark;
-    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
-    --deemph: #5c5c5c; --good-text: #53c556;
+    --series-2: #e76624; --series-3: #00a888; --series-5: #e24d8b;
+    --good-text: #53c556;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { margin: 0; background: var(--page); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow-x: clip; -webkit-tap-highlight-color: transparent;
+body { margin: 0; background: var(--page); color: var(--text-primary); font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); overflow-x: clip; -webkit-tap-highlight-color: transparent;
   /* the side margins keep clear of an iPhone's notch in landscape (viewport-fit=cover) */
   --gl: max(24px, env(safe-area-inset-left, 0px)); --gr: max(24px, env(safe-area-inset-right, 0px)); }
 h1, h2 { margin: 0; font-weight: 600; }
@@ -69,7 +69,7 @@ main.loading .chart, main.loading .tiles { opacity: .55; transition: opacity .2s
 .tbl th { text-align: left; color: var(--text-secondary); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--grid); position: sticky; top: 0; background: var(--surface-1); }
 .tbl td { padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
 .tbl .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tbl code, .kv code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.tbl code, .kv code { font: 12px var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); overflow-wrap: anywhere; }
 .tbl td.wrap { overflow-wrap: anywhere; max-width: 520px; }
 .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .status i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--deemph); }
