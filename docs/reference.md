@@ -647,6 +647,16 @@ the right.
 - **Numbers**: where the time went as a bar, and the run's size: model, responses, tool calls,
   turns, tokens, cost, whether the agent was warm, and what the model was told about this
   browser's recent traffic.
+- **Retry with**: one of this browser's own requests, sent again on another of the models the
+  site runs (every slot's, every model a slot takes turns over, a route's own: `GET
+  /_ia/info/models`). The new run comes in beside the first and opens, marked "asked for
+  Opus", to compare. It goes out as `?_ia_model=<id>`, which the gateway takes off before the
+  app sees the request: it runs fresh (no cache, no compiled handler, joining no one else's run),
+  takes no model's turn, and its answer is cached nowhere. A model the site doesn't run is
+  refused (400), and so is the owner's admin route. While the site is on alert a visitor's
+  request runs on the alert models and can't ask for a smaller one (409); the owner's key can.
+  A request that carried a password can't be sent again from the log, which never kept it; a
+  write is written again.
 
 On these pages the panel under an answer no longer repeats the run: it is one line while the
 request is out, disappears once it is answered, and stays only for a refusal or a failure,
@@ -935,9 +945,11 @@ changes. It is answered by the gateway; reading needs no judgement.
 
 ### Several models in a slot, and the benchmark
 
-A slot can hold up to six models instead of one. They take turns: each request in that slot
-goes to the next one in the list (round robin, kept by the worker), so every model gets its
-share of the same traffic. On `/admin` each slot is a list: add a model to it, take one out,
+A slot can hold up to six models instead of one. They take turns, fairly (round robin, kept
+by the worker): each route keeps its own turn, so every model gets its share of every route,
+even when traffic comes in a cycle (a question, its answer, the board) that one turn for the
+whole slot would line up with; the model given the fewest of a route's requests goes next; and
+the turn starts at a random place, so a restart or a change of models doesn't favour the first. On `/admin` each slot is a list: add a model to it, take one out,
 Apply. In words, "add gemini 3 flash to the calm rotation" works too; `set_models` takes a list
 for a slot, and a list replaces what the slot runs. Every model in it is tried before it goes
 live, like a single pick. The first in the list stands for the slot wherever one model is

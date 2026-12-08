@@ -248,7 +248,8 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   const level = (job.level ?? "calm") as "calm" | "elevated" | "attack";
   const prior = parsePrior(job.handup);
   // The model the job runs on at its level (a handed-up job's level is the stronger model's).
-  const levelModel = job.kind === "http" && !route?.admin ? levelSettings(o.app, route, level).model : o.app.ops_model;
+  // A request that asked for a model (the inspector's retry) runs on it.
+  const levelModel = job.kind === "http" && !route?.admin ? (job.pin ?? levelSettings(o.app, route, level).model) : o.app.ops_model;
   // With the mock engine the model named is the one a real run would get, said as a stand-in.
   const name = (m: string) => (o.engine === "mock" ? `${modelName(m)} (mock)` : modelName(m));
 
@@ -266,7 +267,7 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
         sinceAttempt = 0;
         lastTool = null;
         committed = false;
-        const who = name(s.model ?? (prior && !handedUp ? prior.from.model : levelModel));
+        const who = name(s.model ?? s.on ?? (prior && !handedUp ? prior.from.model : levelModel));
         const text = s.model ? `${name(s.model)} picked it up, reading it from scratch` : s.n > 1 ? `Started again (attempt ${s.n})` : `A ${who} agent picked it up`;
         steps.push({ at_ms: at(s.at), stage: s.n > 1 && !s.model ? "retry" : "start", text });
         break;
@@ -307,7 +308,7 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   }
 
   // Who has the request now: the model a handed-up attempt names, or the one for the job's level.
-  const runningModel = lastAttempt?.model ?? levelModel;
+  const runningModel = lastAttempt?.model ?? lastAttempt?.on ?? levelModel;
   let stage: Stage;
   let title: string;
   if (job.state === "queued") {
@@ -337,7 +338,7 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   const attempts = o.trace.filter((s): s is Extract<TraceStep, { kind: "attempt" }> => s.kind === "attempt");
   const modelAt = (rel: number) => {
     let m: string | null = null;
-    for (const a of attempts) if (a.at - t0 <= rel + 1) m = a.model ?? m;
+    for (const a of attempts) if (a.at - t0 <= rel + 1) m = a.model ?? a.on ?? m;
     return m ?? (prior ? prior.from.model : levelModel);
   };
   const raw = runSpans({ created_at: t0, started_at: job.started_at ?? (attempts.length ? attempts[0].at : null), finished_at: job.state === "done" || job.state === "failed" ? job.finished_at : null }, o.trace, now);

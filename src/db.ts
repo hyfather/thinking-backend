@@ -507,6 +507,9 @@ function migrate(db: DB): void {
   // loopHost): the benchmark on /info groups runs by them. Null on runs from before.
   addColumn(db, "jobs", "provider", "TEXT");
   addColumn(db, "jobs", "host", "TEXT");
+  // The model a request asked to run on (the inspector's "retry with another model"): one of the
+  // models the site runs (src/admin.ts modelChoices), in place of whose turn it was. Null otherwise.
+  addColumn(db, "jobs", "pin", "TEXT");
   // The model an arena run's agent said it runs on (src/arena.ts agentModel), and its words.
   addColumn(db, "arena", "model", "TEXT NOT NULL DEFAULT ''");
   addColumn(db, "arena", "model_said", "TEXT NOT NULL DEFAULT ''");

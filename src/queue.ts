@@ -20,6 +20,7 @@ export interface EnqueueInput {
   sealed?: unknown; // values the agent may store but not read (src/auth.ts); kept out of `request`
   level?: string; // the alert level it runs at (src/threat.ts); calm when absent
   addr?: string; // the address it came from, as the thinking budget counts it (src/budget.ts addrKey)
+  pin?: string | null; // run on this model, not whose turn it is (src/admin.ts modelChoices)
 }
 
 // Joins the identical job already in flight (or the original of a retried idempotent write)
@@ -44,8 +45,8 @@ export function enqueue<R>(db: DB, input: EnqueueInput, admit?: () => R | null):
     if (no !== null) return { refused: no };
     const id = newId();
     db.prepare(
-      `INSERT INTO jobs (id, kind, state, priority, client, route, coalesce_key, idem_key, request, created_at, sealed, level, addr)
-       VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO jobs (id, kind, state, priority, client, route, coalesce_key, idem_key, request, created_at, sealed, level, addr, pin)
+       VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       input.kind,
@@ -59,6 +60,7 @@ export function enqueue<R>(db: DB, input: EnqueueInput, admit?: () => R | null):
       input.sealed ? JSON.stringify(input.sealed) : null,
       input.level ?? "calm",
       input.addr ?? "",
+      input.pin ?? null,
     );
     return { id, reused: false };
   });
@@ -145,8 +147,9 @@ export function requeue(db: DB, id: string, reason: string, maxAttempts: number)
 // stronger model at `level`, carrying who handed it up and why. The run that handed it up isn't
 // an attempt that failed, so it doesn't use up one: the stronger model gets the same retries as
 // any request. Once per job (a handed-up request can't be handed up again), so this can't loop.
+// A request handed up runs on the stronger level's models: a model it was asked to run on doesn't follow it.
 export function handUpJob(db: DB, id: string, level: string, handup: unknown): void {
-  db.prepare("UPDATE jobs SET state = 'queued', worker = NULL, lease_until = NULL, error = NULL, level = ?, handup = ?, attempts = MAX(0, attempts - 1) WHERE id = ?").run(level, JSON.stringify(handup), id);
+  db.prepare("UPDATE jobs SET state = 'queued', worker = NULL, lease_until = NULL, error = NULL, level = ?, handup = ?, pin = NULL, attempts = MAX(0, attempts - 1) WHERE id = ?").run(level, JSON.stringify(handup), id);
 }
 
 // Jobs whose worker died mid-run (lease expired) go back in the queue.

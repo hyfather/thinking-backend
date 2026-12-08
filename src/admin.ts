@@ -162,6 +162,24 @@ export function applyPicks(base: AppConfig, picks: Picks): AppConfig {
   return app;
 }
 
+// Every model the site runs, as it runs (the release's settings with the owner's picks on top):
+// each slot's, every model a slot takes turns over, and a route's own. The inspector offers these
+// to run a request again on (the gateway's ?_ia_model=), and nothing else: a visitor can't send a
+// request to a model the owner didn't put to work. In the order the slots come, each once.
+export function modelChoices(app: AppConfig): { model: string; slots: string[] }[] {
+  const out = new Map<string, Set<string>>();
+  const add = (m: string | null | undefined, slot: string) => {
+    if (m && MODEL_ID.test(m)) (out.get(m) ?? out.set(m, new Set()).get(m)!).add(slot);
+  };
+  const levelModel = (l: "elevated" | "attack") => app.levels?.[l]?.model ?? app.model;
+  for (const s of SLOTS) {
+    const head = s === "default" ? app.model : s === "ops" ? app.ops_model : levelModel(s);
+    for (const m of app.rotation?.[s] ?? [head]) add(m, s);
+  }
+  for (const r of app.routes) if (!r.admin && r.model) add(r.model, r.match);
+  return [...out].map(([model, slots]) => ({ model, slots: [...slots] }));
+}
+
 // What a slot runs in the file: a level the file doesn't set up runs the calm model.
 export function fileModel(base: AppConfig, slot: Slot): string {
   if (slot === "ops") return base.ops_model;

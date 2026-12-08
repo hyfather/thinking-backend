@@ -37,6 +37,7 @@ const { Worker } = await import("../src/worker.ts");
 const { MockEngine, quiz, parseRequest } = await import("../src/engine/mock.ts");
 const { readPicks, writePicks, changes } = await import("../src/admin.ts");
 const { enqueue } = await import("../src/queue.ts");
+const { writeHold } = await import("../src/threat.ts");
 type Profile = import("../src/engine/types.ts").Profile;
 
 const CATALOG = {
@@ -50,10 +51,11 @@ const CATALOG = {
 
 // Every run, by the profile it was given. /api/talked-round is a request agent that tries to
 // change the models because a visitor told it to.
-const runs: { kind: Profile["kind"]; key: string; model: string; tools: string[]; path: string | null }[] = [];
+const runs: { kind: Profile["kind"]; key: string; model: string; tools: string[]; path: string | null; query?: Record<string, string> }[] = [];
 const engine = new MockEngine(async (p) => {
-  const path0 = p.profile.kind === "ops" || p.profile.key.startsWith("probe:") ? null : parseRequest(p.message).path;
-  runs.push({ kind: p.profile.kind, key: p.profile.key, model: p.profile.model, tools: p.profile.tools.map((t) => t.name), path: path0 });
+  const req0 = p.profile.kind === "ops" || p.profile.key.startsWith("probe:") ? null : parseRequest(p.message);
+  const path0 = req0?.path ?? null;
+  runs.push({ kind: p.profile.kind, key: p.profile.key, model: p.profile.model, tools: p.profile.tools.map((t) => t.name), path: path0, query: req0?.query });
   if (path0 === "/api/talked-round") {
     let said = "";
     try {
@@ -226,6 +228,80 @@ describe("picking the models on a running instance", { skip: !supported && "need
     const r3 = await change({ models: { default: null } });
     assert.equal(r3.status, 200, r3.text);
     assert.deepEqual(readPicks(db).picks, { elevated: "google/gemini-3-flash" });
+  });
+
+  it("shares every route's traffic fairly over the models taking turns, however the traffic cycles", async () => {
+    const r = await change({ models: { default: ["openai/gpt-5", "claude-haiku-5-5"] } });
+    assert.equal(r.status, 200, r.text);
+    runs.length = 0;
+    // traffic in a cycle of two routes: one turn for the slot would send every request of one route
+    // to one model and every request of the other to the other
+    for (let i = 0; i < 4; i++) {
+      await send("GET", "/api/me", visitor());
+      await send("GET", `/api/turn-x${i}`, visitor());
+    }
+    const http0 = runs.filter((x) => x.kind === "http");
+    for (const p of ["/api/me", "/api/turn-x"]) {
+      const seen = http0.filter((x) => x.path!.startsWith(p)).map((x) => x.model);
+      assert.equal(seen.length, 4, p);
+      for (const m of ["openai/gpt-5", "claude-haiku-5-5"]) assert.equal(seen.filter((x) => x === m).length, 2, `${p} goes to ${m} half the time: ${seen.join(", ")}`);
+    }
+  });
+
+  it("runs a request again on a model it asks for, one the site runs, without taking a turn", async () => {
+    // the guessed paths above have the site on alert by now: calm, for this
+    writeHold(db, "pin", { level: "calm", until: Date.now() + 60_000, by: "operator", reason: "test" });
+    gw.alerts.assess();
+    // the gateway follows a change of models within two seconds
+    let list = await send("GET", "/_ia/info/models", visitor());
+    for (let i = 0; i < 30 && !list.json.models.some((m: { model: string }) => m.model === "openai/gpt-5"); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      list = await send("GET", "/_ia/info/models", visitor());
+    }
+    assert.equal(list.status, 200);
+    const ids = list.json.models.map((m: { model: string }) => m.model);
+    for (const m of ["openai/gpt-5", "claude-haiku-5-5", "claude-opus-5-5"]) assert.ok(ids.includes(m), `${m} is offered: ${ids.join(", ")}`);
+    assert.deepEqual(list.json.models.find((m: { model: string }) => m.model === "openai/gpt-5").slots, ["default"]);
+    assert.equal(list.json.retry.ok, true);
+    const turns = () => Object.values(worker.turns()).reduce((n, t) => n + Object.values(t).reduce((a, b) => a + b, 0), 0);
+    const before0 = turns();
+    runs.length = 0;
+    const w = visitor();
+    const a = await send("GET", "/api/me?_ia_model=claude-opus-5-5", w);
+    assert.equal(a.status, 200, a.text);
+    const b = await send("GET", "/api/me?_ia_model=claude-opus-5-5", w);
+    assert.equal(b.status, 200, b.text);
+    const ran = runs.filter((x) => x.kind === "http");
+    assert.deepEqual(ran.map((x) => x.model), ["claude-opus-5-5", "claude-opus-5-5"], "each is a run of its own on the model asked for, never a cached answer");
+    assert.deepEqual(ran[0].query, {}, "the app never sees the parameter");
+    assert.equal(turns(), before0, "nobody's turn was taken");
+    const job = db.prepare("SELECT pin, model FROM jobs WHERE id = ?").get(a.headers.get("x-ia-job")) as { pin: string };
+    assert.equal(job.pin, "claude-opus-5-5");
+    // a model the site doesn't run is refused before anything is queued
+    const jobs = () => (db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n;
+    const n0 = jobs();
+    const no = await send("GET", "/api/me?_ia_model=acme/chat-only", visitor());
+    assert.equal(no.status, 400);
+    assert.ok(no.json.models.includes("openai/gpt-5"));
+    assert.equal(jobs(), n0);
+    // nor the owner's admin route
+    assert.equal((await send("POST", `${ROUTE}?_ia_model=openai/gpt-5`, owner, { body: { models: { default: null } }, headers: auth })).status, 400);
+    assert.equal(jobs(), n0);
+    // on alert, a visitor's request runs on the alert models: it can't ask for a smaller one; the owner can
+    writeHold(db, "pin", { level: "elevated", until: Date.now() + 60_000, by: "operator", reason: "test" });
+    gw.alerts.assess();
+    assert.equal((await send("GET", "/_ia/info/models", visitor())).json.retry.ok, false);
+    const on = await send("GET", "/api/me?_ia_model=claude-haiku-5-5", visitor());
+    assert.equal(on.status, 409, on.text);
+    assert.equal(jobs(), n0);
+    runs.length = 0;
+    const own = await send("GET", "/api/me?_ia_model=claude-haiku-5-5", owner, { headers: auth });
+    assert.equal(own.status, 200, own.text);
+    assert.deepEqual(runs.filter((x) => x.kind === "http").map((x) => x.model), ["claude-haiku-5-5"]);
+    writeHold(db, "pin", null);
+    gw.alerts.assess();
+    const r3 = await change({ models: { default: null } });
+    assert.equal(r3.status, 200, r3.text);
   });
 
   it("goes back to the release's models when asked, or from the command line with no model involved", async () => {

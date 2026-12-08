@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { adminContext, type AdminRun, applyPicks, picksVersion, type Picks, type ProbeResult, probeProfile, readPicks, slotViews, writePicks } from "./admin.ts";
+import { adminContext, type AdminRun, applyPicks, modelChoices, picksVersion, type Picks, type ProbeResult, probeProfile, readPicks, slotViews, writePicks } from "./admin.ts";
 import { type Catalog, sharedCatalog } from "./aigateway.ts";
 import { hashPassword, openSecret, type SealedMap, sessionSecretOf } from "./auth.ts";
 import { expireBans } from "./bans.ts";
@@ -59,6 +59,30 @@ export function sanitizeResponse(out: unknown): HttpResponse {
   };
 }
 
+// One slot's turn on one route (Worker.nextInTurn): how many requests each model was given, and
+// where the turn goes on from.
+export interface Turn {
+  given: Map<string, number>;
+  next: number;
+}
+
+// The next model of `models` for this turn: the one given the fewest so far, the first of those
+// from where the turn left off. Every model gets one before any gets a second, in list order from
+// a random start. `rand` for tests.
+export function takeTurn(turns: Map<string, Turn>, key: string, models: string[], rand: () => number = Math.random): string {
+  let t = turns.get(key);
+  if (!t) turns.set(key, (t = { given: new Map(), next: Math.floor(rand() * models.length) % models.length }));
+  let best = -1;
+  for (let k = 0; k < models.length; k++) {
+    const i = (t.next + k) % models.length;
+    if (best < 0 || (t.given.get(models[i]) ?? 0) < (t.given.get(models[best]) ?? 0)) best = i;
+  }
+  const m = models[best];
+  t.given.set(m, (t.given.get(m) ?? 0) + 1);
+  t.next = (best + 1) % models.length;
+  return m;
+}
+
 export class Worker {
   readonly id = `worker-${process.pid}-${randomBytes(3).toString("hex")}`;
   private db: DB;
@@ -78,7 +102,7 @@ export class Worker {
   private loopDone: Promise<void> | null = null;
   private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, handed_up: 0, auth_failed_at: 0, billing_failed_at: 0 };
   private spared = new Map<string, Profile>(); // profiles that have warm spares now
-  private turn = new Map<string, number>(); // round robin over a slot's models (rotation): the next one's index
+  private turn = new Map<string, Turn>(); // fair round robin over a slot's models (rotation), one per slot and route
   private alertCache: { at: number; v: Assessment } = { at: 0, v: calmAssessment(0) };
   private ops = { lastAt: Date.now(), lastLevel: "calm" as Level }; // the last scheduled ops check
   // Releases (src/releases.ts): the one on disk, the one this process runs, and one that
@@ -202,13 +226,24 @@ export class Worker {
   }
 
   // Whose turn it is in a slot that takes turns: the next model in its list, or undefined (the
-  // slot's one model). Called once per job that runs.
+  // slot's one model). Called once per job that runs. Fair, which a single turn per slot wasn't:
+  //   - each route keeps its own turn, so every model gets its share of every route. One turn for
+  //     the whole slot lines up with traffic that comes in a cycle (the quiz: a question, its
+  //     answer, the board), and then one model reads every question and another every answer;
+  //   - the model given the fewest of this route's requests goes next, so the counts stay level
+  //     whatever else happens (a request run on a model asked for doesn't take a turn);
+  //   - the turn starts at a random place in the list, so a restart or a change of models doesn't
+  //     hand the first model one more each time.
   private nextInTurn(kind: "http" | "ops", route: RouteConfig | null, level: Level = "calm"): string | undefined {
     const r = this.rotationFor(kind, route, level);
     if (!r) return undefined;
-    const i = this.turn.get(r.slot) ?? 0;
-    this.turn.set(r.slot, (i + 1) % r.models.length);
-    return r.models[i % r.models.length];
+    return takeTurn(this.turn, `${r.slot} ${kind === "ops" ? "ops" : (route?.match ?? "*")}`, r.models);
+  }
+
+  // How many requests each model of a slot that takes turns has been given since the models
+  // last changed, by slot and route (tests).
+  turns(): Record<string, Record<string, number>> {
+    return Object.fromEntries([...this.turn].map(([k, t]) => [k, Object.fromEntries(t.given)]));
   }
 
   // The settings a job runs with. A request's alert level (src/threat.ts) swaps in that
@@ -433,7 +468,10 @@ export class Worker {
       if (trapRoute(route)) trapRun = { copying: !!access?.copying, trap_street: access?.copying?.trap_street === true, item: itemOf(route, req) };
       // What the route doesn't need to read, it reads as NULL (site/app.json "hide").
       tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id, { trapStreet: trapRun?.trap_street === true }), this.checks, route?.hide ?? null);
-      profile = this.profileFor("http", route, level, this.nextInTurn("http", route, level));
+      // A request asked to run on one of the site's models (the inspector's retry; the gateway
+      // checked it is one) runs on it, without taking anyone's turn. Never the owner's admin route.
+      const pin = job.pin && modelChoices(this.app).some((c) => c.model === job.pin) ? job.pin : null;
+      profile = this.profileFor("http", route, level, pin ?? this.nextInTurn("http", route, level));
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
       } catch {
@@ -471,7 +509,7 @@ export class Worker {
     // The stronger model's first go at a handed-up request is marked with its name, and waited in
     // line since the request went back in the queue, not since it arrived.
     const upNow = !!duress?.prior && !trace.steps.some((s) => s.kind === "attempt" && s.model);
-    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - (upNow ? duress!.prior!.up_at : job.created_at)), ...(upNow ? { model: profile.model } : {}) });
+    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - (upNow ? duress!.prior!.up_at : job.created_at)), ...(upNow ? { model: profile.model } : {}), on: profile.model });
     // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
     // the owner sees its steps, size or cost.
     if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
@@ -575,7 +613,8 @@ export class Worker {
       // Nor does an answer from a release that stopped being live while this run was going (a
       // rollback): the cache would hand it out under the release that replaced it.
       // Nor one to a request a model suspected was a trick (src/duress.ts).
-      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && access?.decoy_allowed !== true && !trapRun?.copying && !duress?.prior && (!job.release || liveRelease(this.db)?.release === job.release)) {
+      // Nor one from a model the request asked for (the inspector's retry): a comparison, for the one who asked.
+      if (req && (req.method === "GET" || req.method === "HEAD") && response.cache === "public" && !job.pin && access?.decoy_allowed !== true && !trapRun?.copying && !duress?.prior && (!job.release || liveRelease(this.db)?.release === job.release)) {
         const floor = route?.shared ? knobs.cache_floor_s : 0;
         const ttl = Math.max(response.cache_ttl_s ?? 0, floor);
         cachePut(this.db, cacheKey(req.method, req.path, req.query), response, ttl, route?.stale_ok ? {} : tx.deps);
@@ -658,8 +697,8 @@ export class Worker {
   // 400: kept in the platform's database, and in force for the next job this worker claims.
   private async admin(job: JobRow, req: NormalizedRequest, byOwner: boolean, abort: AbortController, timer: NodeJS.Timeout, t0: number): Promise<void> {
     const trace = new Trace(this.db, job.id, job.trace);
-    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at) });
     const profile = this.profileFor("admin", null);
+    trace.add({ kind: "attempt", n: job.attempts, queued_ms: Math.max(0, (job.started_at ?? t0) - job.created_at), on: profile.model });
     let stats: RunStats | null = null;
     let started = false;
     let runCtx: ToolContext | null = null; // the run's context, for what the engine noted on it (ctx.billing)

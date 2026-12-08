@@ -12,6 +12,9 @@
 //   - Earlier: what this browser sent before this page loaded, from the same log. The site's owner
 //     can switch to every visitor's requests.
 //
+// A request of this browser's own can be sent again on another of the site's models (the list is
+// GET /_ia/info/models): the new run comes in beside the first, to compare who answered how.
+//
 // It can be filtered and searched, resized by its top edge, maximized, and minimized to a one-line
 // bar that still says what the backend is doing; it remembers how it was left. Until the reader
 // has opened or closed it, it is that bar on a page with nothing to show, and opens with the
@@ -241,6 +244,8 @@
       who: it.mine === false ? `${(it.client ?? "").slice(0, 6) || "someone"} · ${it.ua ? it.ua.slice(0, 40) : "no user agent"}` : null,
       method: it.method,
       path: it.path,
+      query: it.query ?? null,
+      pin: j?.pin ?? null,
       body: parse(it.body) ?? it.body ?? undefined,
       at: it.at,
       state,
@@ -691,7 +696,8 @@
       if (r.live) enter(b, "req:" + r.key);
       const dot = liveDot_();
       const main = el("span", "insp-main");
-      main.append(el("span", "insp-t1", titleOf(r)), el("span", "insp-t2", r.who ? `${r.method} ${r.path} · ${r.who}` : `${r.method} ${r.path}`));
+      const asked = r.pin ? ` · asked for ${nick(r.pin)}` : "";
+      main.append(el("span", "insp-t1", titleOf(r)), el("span", "insp-t2", r.who ? `${r.method} ${r.path}${asked} · ${r.who}` : `${r.method} ${r.path}${asked}`));
       const right = el("span", "insp-right");
       right.append(el("span", "insp-out", outcome(r)), el("span", "insp-took", r.live || r.state !== "pending" ? dur(elapsed(r)) : ""));
       b.append(dot, main, right, strip(r));
@@ -886,6 +892,71 @@
     return box;
   }
 
+  // ---------- running a request again on another model ----------
+  // The models the site runs (GET /_ia/info/models), read when a request is first opened and
+  // again after a minute: { models: [{ model, slots, provider }], retry: { ok, why } }.
+  let choices = null, choicesAt = 0, choosing = false;
+  async function loadChoices() {
+    if (choosing || Date.now() - choicesAt < 60_000) return;
+    choosing = true;
+    const v = await get("/_ia/info/models");
+    choosing = false;
+    choicesAt = Date.now();
+    if (v && Array.isArray(v.models)) (choices = v), render();
+  }
+  const SLOT = { default: "calm", elevated: "elevated", attack: "attack", ops: "ops" };
+  // Why this request can't be sent again as it was, or null when it can.
+  function cantRetry(r) {
+    if (r.state === "pending") return "still going";
+    if (!r.mine) return "someone else's request";
+    if (!r.method || !r.path) return "not kept";
+    const b = r.body;
+    if (b !== undefined && b !== null && typeof b !== "object") return "its body wasn't JSON";
+    if (b && JSON.stringify(b).includes('"[redacted]"')) return "it carried a password, which isn't kept";
+    return null;
+  }
+  // The request as this page sent it: path and query, and its body.
+  function retryOf(r) {
+    let path = r.path;
+    if (r.query && typeof r.query === "object" && !path.includes("?")) {
+      const q = new URLSearchParams(r.query).toString();
+      if (q) path += "?" + q;
+    }
+    const opts = { method: r.method };
+    if (r.body !== undefined && r.body !== null && r.method !== "GET" && r.method !== "HEAD") opts.body = r.body;
+    return { path, opts };
+  }
+  let retryFrom = null; // the entry being sent again, until its copy has started
+  function retry(r, model) {
+    const { path, opts } = retryOf(r);
+    retryFrom = r;
+    void S.api(path, { ...opts, model });
+  }
+  function retryRow(r) {
+    if (!S.api || r.state === "pending") return null;
+    void loadChoices();
+    if (!choices?.models?.length) return null;
+    const why = cantRetry(r);
+    const off = why ?? (choices.retry?.ok === false ? choices.retry.why : null);
+    const row = el("div", "insp-retry");
+    row.append(el("span", "insp-retry-l", "Retry with"));
+    const answered = r.run?.model ?? r.ran?.model ?? null;
+    const picks = el("span", "insp-retry-m");
+    picks.setAttribute("role", "group");
+    picks.setAttribute("aria-label", "Send this request again, on this model");
+    for (const c of choices.models) {
+      const same = c.model === answered;
+      const b = btn("insp-chip insp-retry-b" + (same ? " insp-retry-same" : ""), nick(c.model) ?? c.model, `${c.model} · ${c.slots.map((s) => SLOT[s] ?? s).join(", ")}${same ? " · answered this one" : ""}`);
+      b.disabled = !!off;
+      b.addEventListener("click", () => retry(r, c.model));
+      picks.append(b);
+    }
+    row.append(picks);
+    const note = off ? `Can't send it again: ${off}.` : r.method !== "GET" && r.method !== "HEAD" ? "Sends it again: what it writes is written again." : null;
+    if (note) row.append(el("span", "insp-retry-n", note));
+    return row;
+  }
+
   function paintDetail(r) {
     detail.replaceChildren();
     if (!r) return;
@@ -897,12 +968,15 @@
     const chip = (text, cls = "") => text && chipsEl.append(el("span", "insp-fact " + cls, text));
     chip(r.state === "pending" ? "pending" : r.status ? `HTTP ${r.status}` : "no answer", "insp-f-status");
     chip(ranModel(r) ? modelOf(r) : VIA[r.via]?.[0], ranModel(r) ? "insp-f-model" : "");
+    if (r.pin) chip(`asked for ${nick(r.pin)}`, "insp-f-pin");
     const t = timeOf(r);
     if (t.calls) chip(`${t.calls} tool call${t.calls === 1 ? "" : "s"}`);
     if (r.run?.cost_usd != null && r.state !== "pending") chip(usd(r.run.cost_usd));
     chip(clockTime(r.at), "insp-f-quiet");
     head.append(dot, titles, chipsEl, el("span", "insp-clock insp-big", dur(elapsed(r))));
     detail.append(head, el("p", "insp-say", headline(r)));
+    const again = retryRow(r);
+    if (again) detail.append(again);
 
     const tabs = el("div", "insp-tabs");
     tabs.setAttribute("role", "tablist");
@@ -1007,8 +1081,14 @@
   S.watch((type, d) => {
     if (type === "start") {
       wake();
-      live.push({ key: "l" + ++seq, id: d.id, live: true, mine: true, method: d.method, path: d.path, body: d.body, at: d.at, state: "pending", progress: null, run: null, trace: null });
+      const from = d.pin ? retryFrom : null;
+      retryFrom = null;
+      live.push({ key: "l" + ++seq, id: d.id, live: true, mine: true, method: d.method, path: d.path, body: d.body, at: d.at, state: "pending", progress: null, run: null, trace: null, pin: d.pin ?? null, retryOf: from?.key ?? null });
       while (live.length > MAX_LIVE) live.shift();
+      // A request sent again from here: open the new run in its place, from the start.
+      if (from) {
+        (selected = "l" + seq), (filter = "all"), (query = search.value = ""), (tab = "timeline");
+      }
       // A new request takes the view unless the reader picked one that is still going on.
       const cur = live.find((r) => r.key === selected);
       if (!cur || cur.state !== "pending") selected = scope === "mine" && !query && filter === "all" ? null : selected;
