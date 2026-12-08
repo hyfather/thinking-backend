@@ -4,7 +4,7 @@
 //   - The button opens a panel of ordinary links. It closes on a click outside, on Escape (back
 //     to the button), when focus leaves it, and when a row is used. The arrow keys, Home and End
 //     move between its rows.
-//   - The page you are on is marked, in the panel and on the headline button (which then hides).
+//   - The page you are on is marked in the panel.
 //   - The inspector's row (site/public/inspector.js drives its switch and count) goes if this
 //     page has no inspector; the menu button shows a pulse while a request is with the model.
 (() => {

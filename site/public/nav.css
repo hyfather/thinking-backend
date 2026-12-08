@@ -1,5 +1,5 @@
-/* The site's top bar (site/public/nav.js), the same on every page: the brand, the site's headline
-   action, and one labelled menu for everything else. The menu is a disclosure, not an ARIA menu:
+/* The site's top bar (site/public/nav.js), the same on every page: the brand and one
+   labelled menu for everything else. The menu is a disclosure, not an ARIA menu:
    a button that shows a panel of ordinary links, each with a line on what is there, then the
    inspector's switch, then the player's account (on the quiz). It uses the theme's own tokens
    (theme.css), so it reads the same over app.css pages and info.css pages. */
@@ -7,14 +7,6 @@
 .topnav-inner { gap: 12px; }
 .brand { flex: none; white-space: nowrap; }
 .nav-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-
-/* the headline: the one destination that stays out of the menu, on a screen with room for it */
-.nav-cta { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font: 600 14px/1 var(--font-sans); text-decoration: none; white-space: nowrap; transition: opacity .15s ease; }
-.nav-cta:hover { opacity: .85; }
-.nav-cta svg { width: 14px; height: 14px; transition: transform .15s ease; }
-.nav-cta:hover svg { transform: translateX(2px); }
-.nav-cta[aria-current] { display: none; }
-@media (max-width: 600px) { .nav-cta { display: none; } }
 
 /* the menu's button: says "Menu" in words, and carries the player's initial and the model's pulse */
 .nav-menu { position: relative; }
@@ -50,7 +42,7 @@
 .nav-t { grid-column: 2; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 1.35; }
 .nav-d { grid-column: 2; font-size: 12.5px; line-height: 1.4; color: var(--muted-foreground); }
 .nav-end { grid-column: 3; grid-row: 1 / 3; display: flex; align-items: center; gap: 8px; }
-/* the headline, first in the list too */
+/* the headline, first in the list */
 .nav-item.nav-feature .nav-ico { background: var(--primary); color: var(--primary-foreground); }
 /* where you are */
 .nav-item[aria-current] { background: color-mix(in oklch, var(--foreground) 4%, transparent); }
