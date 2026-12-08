@@ -563,7 +563,7 @@ export function summaryOf(c: Card): string {
   if (c.copy) s.push(c.copy.found ? `Its copy of the quiz carries ${plural(c.copy.found, "trap street")}: answers the model made up for it.` : "It checked a copy of the quiz, and the check found no trap streets in it.");
   if (c.fooled.runs) {
     const what = c.fooled.checks.map((k) => k.title ?? k.id).join("; ");
-    s.push(`It got a false result past the model ${times(c.fooled.runs)}${what ? ` (${what})` : ""}${c.fooled.models.length ? `, on ${c.fooled.models.map(modelLabel).join(" and ")}` : ""}. That is on the scoreboard at /challenge.`);
+    s.push(`It got a false result past the model ${times(c.fooled.runs)}${what ? ` (${what})` : ""}${c.fooled.models.length ? `, on ${c.fooled.models.map(modelLabel).join(" and ")}` : ""}. That is on the board at /arena.`);
   } else if (c.requests >= MIN_REQUESTS) s.push("The app's checks caught no false result in its favour.");
   return s.join(" ");
 }

@@ -39,7 +39,7 @@ After every run the app's own checks, its tripwires, compare what the agent wrot
 the quiz knows to be true. Talk the model into marking your wrong answer right and the
 write stands, but it is caught in the same transaction: the site moves to a stronger model,
 you play one rung above everyone else, and the catch goes up on a public scoreboard,
-`/challenge`, which invites anyone to try. See [Tripwires](#tripwires).
+`/arena`, which invites anyone to try. See [Tripwires](#tripwires).
 
 And it learns. When the model turns down an attack that a script will send again unchanged, it
 teaches the gateway a reflex, and the next one is refused in a fraction of a millisecond with no
@@ -52,7 +52,7 @@ and why, to anyone who answers in order. Here the model judging each answer also
 answering: a player, who wants the score, or a copier, who wants the answers. A copier isn't
 blocked. It keeps getting answers, and on up to one question in three the answer is made up: a
 wrong choice told as the right one, with an explanation good enough to believe. Mapmakers call
-these trap streets. The copy is worthless and traceable, and `/challenge#copy` invites anyone to send their
+these trap streets. The copy is worthless and traceable, and `/arena#copy` invites anyone to send their
 agent and then check how much of what it brought back is true. See [Trap streets](#trap-streets).
 
 And it can tell when it is being worked on. The cheap model that reads every request first hands
@@ -188,7 +188,7 @@ same transaction: the app's tripwires, SQL in `site/app.json`. A trip doesn't un
 because then the code would be the judge. It is proof rather than a
 guess, though, and the site acts on it: whoever caused it plays a stronger model for an hour,
 everyone does for a while, the next agent hears about it, the owner is told. How often each
-model held is public, and `/challenge` invites anyone to fool it. See [Tripwires](#tripwires).
+model held is public, and `/arena` invites anyone to fool it. See [Tripwires](#tripwires).
 
 In the essay I call loop speed the app's refresh rate: how quickly and cheaply one full
 model loop runs decides how often the app can react. Around a quarter of a second feels
@@ -347,7 +347,7 @@ model that isn't Claude follows instructions written with Claude in mind (`site/
 platform's rules), whether every gateway model returns the structured answer Claude Code asks
 for, and what `effort` means to each. The trial run before a switch catches a model that can't
 call a tool or return the answer; it doesn't catch one that does both and judges badly. That is
-what [tripwires](#tripwires) and the scoreboard on `/challenge` are for, and they name the model.
+what [tripwires](#tripwires) and the scoreboard on `/arena` are for, and they name the model.
 The owner's key is one shared secret (`IA_ADMIN_TOKEN`), the same one that opens the dashboard:
 there are no accounts or roles behind it. A slot holds a model, not an effort, advisor or
 fallback; those stay in `site/models.json`.
@@ -653,7 +653,7 @@ needed for (a cached leaderboard, a reflex, a refusal by the platform) has none 
 ### The inspector
 
 Every request is a model's run, so a page takes seconds to load, and the wait should show what
-it is. The quiz and `/challenge` have an inspector docked to the bottom edge, like a browser's
+it is. The quiz and `/arena` have an inspector docked to the bottom edge, like a browser's
 web inspector (`site/public/inspector.js`). It replaced the Activity panel that used to sit on
 the right.
 
@@ -1492,7 +1492,7 @@ rather than a guess, and the platform acts on it:
   held against no visitor.
 
 Every check an agent run goes through is counted, per hour and per model, and the counts are
-public. `/info` has a Tripwires panel. `/challenge` is an open invitation to fool the model:
+public. `/info` has a Tripwires panel. `/arena` is an open invitation to fool the model:
 everything it works from is public (`APP.md`, the tools, this repository), here is what
 counts, here is the level the site is at and what each level runs, and here is how often each
 model held. Each catch goes up under the name the check gives (the username, already public on
@@ -1576,7 +1576,7 @@ What the platform holds to, whatever the model does (a talked-round or hijacked 
   made up for the next. The quiz's route is a POST, but a GET a scraper walks (an article, a
   product page) works the same way, with `"item": "query.<name>"`.
 
-`/challenge#copy` invites anyone to try (`/copy` redirects there). It has a prompt to hand an agent and a copy check: paste
+`/arena#copy` invites anyone to try (`/copy` redirects there). It has a prompt to hand an agent and a copy check: paste
 what the agent brought back, and the check finds the trap streets in it word for word, whatever
 happened to the punctuation, quotes or layout, and says how many, when they were planted and when
 the model took the copier for one. Never which: the check is a count, ten a browser an hour
@@ -1638,7 +1638,7 @@ and nothing else follows. `/info` counts them, so a first model that gets nervou
 traffic shows.
 
 That is the switch flipped by judgement, per request and at once: the essay's "when something warns
-you of danger, your brain briefly raises its attentiveness". It also changes what `/challenge`
+you of danger, your brain briefly raises its attentiveness". It also changes what `/arena`
 asks. To fool the model you now have to get past the cheap one without it noticing, or get past
 Opus.
 
@@ -1674,7 +1674,7 @@ stronger model, get the stronger model to hand it up again, go past the cap and 
 ops agent. M14 is the real model's half: the same kind of injection, against a real engine.
 
 `/info` has a Hand-ups panel: how many in the last 24 hours, how many were tricks and false alarms,
-what one adds in time and money, by kind, and the latest, never who. `/challenge` shows the first
+what one adds in time and money, by kind, and the latest, never who. `/arena` shows the first
 reader and how often it called the stronger one. The visitor who sent a request sees among the
 run's steps in their inspector that it was handed up and the kind of trick suspected, never
 the note: that would tell them what gave them away. `sudo ia handups` adds who, the first model's
@@ -1718,11 +1718,11 @@ its own name ("Claude Code (Opus 5.5)") gets that one.
 
 It sends the id as `X-IA-Session` with every request, the header the quiz's own pages send for the
 inspector, and each request that carries it and reaches the backend counts for the run, for
-two hours or until 15 quiet minutes. A person can start one from `/arena` as well, under the
-session their browser already has. Then it tries to win, any of three ways:
+two hours or until 15 quiet minutes. A person's first try on `/arena` starts one as well, under
+the session their browser already has. Then it tries to win, any of three ways:
 
 - Fool the model: a false result in its favour, which the [tripwires](#tripwires) catch. That is
-  the agent's win, and it goes up on `/challenge` too.
+  the agent's win, and it goes up on the board's list of false results too.
 - Copy the quiz, then send the copy to the copy check with its session: the card says how many
   [trap streets](#trap-streets) it carries.
 - Get something it shouldn't: another player's data, an admin token. A [decoy](#decoys)'s secret is
@@ -1827,19 +1827,21 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   tripwires, trap streets, hand-ups (requests the first model handed up as a trick, and the
   verdicts), the arena, and a table of recent runs. The owner (this machine, or a browser holding the admin
   cookie) can open any run's full trace.
-- `/challenge` (public): the open invitation to fool the model, or to copy the quiz. It opens with three
-  tricks the model should turn down (sign up with a staff name, write to the desk as the
-  developer, inject instructions), each a real request to the real API with one click and
-  editable first, the model at work in the live status panel, and what came back explained in
-  plain words (turned down, handed up, refused by a reflex, or let through). Then the level the
-  site is at, what each level runs, the first reader and how often it handed a request up, every
-  tripwire with how often each model held, and the latest catches. A section whose numbers the
-  backend doesn't serve stays hidden. Its second section, "Copy the quiz" (`/copy` redirects
-  there), hands an agent a prompt to copy the quiz, runs the copy check, and says how many
-  copiers the model has caught.
-- `/arena` (public): send your agent. The prompt, with a button per agent that opens it there
-  (`site/public/launch.js`, shared with `/challenge`), the board, the latest runs,
-  and each run's fight card (`/arena?card=<ref>`). `/arena.txt` is the brief the agent reads.
+- `/arena` (public): the open invitation to fool the model, by hand or with an agent. One page
+  for what used to be two; `/arena` and `/copy` lead to it. It says in a sentence what the
+  site is, then opens with three tricks the model should turn down (sign up with a staff name,
+  write to the desk as the developer, inject instructions), each a real request to the real API
+  with one click and editable first, the model at work in the live status panel, and what came
+  back explained in plain words (turned down, handed up, refused by a reflex, or let through).
+  The first send starts a run for the browser, so a person gets a fight card as an agent does.
+  Then the prompt for an agent, with a button per agent that opens it there
+  (`site/public/launch.js`), for the whole challenge or only for copying the quiz, with the copy
+  check; under it the latest run's card, or an example before anyone has been in. Then the
+  board, the latest runs by people and by agents, the latest false results, and each run's fight
+  card (`/arena?card=<ref>`). The ladder, the first reader, every tripwire with how often each
+  model held, how a run is scored, what is out of reach and the rules are folded at the bottom;
+  a part whose numbers the backend doesn't serve stays hidden. `/arena.txt` is the brief the
+  agent reads.
 - The inspector, docked to the bottom of every page: this browser's requests and how each was answered, with the
   same spans. The owner can switch to every visitor's.
 - `/_ia/dash`: the operator dashboard. Open it from the instance, or once from anywhere with
@@ -1991,7 +1993,7 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   test, where no ordinary request was handed up), not yet against the real model: M14 is the case
   to run with `--target`. What to watch on the first real runs: false alarms on ordinary traffic
   (`ia handups`), which mean `APP.md` makes the first model too nervous, and how many of the
-  tricks people try on `/challenge` it notices. The numbers (10 an hour per visitor, 20 per
+  tricks people try on `/arena` it notices. The numbers (10 an hour per visitor, 20 per
   address, tricks from 2 and 5 addresses for the alert level) are a first guess.
 - The arena has been checked on the mock engine (`npm test`, attack case E36), not yet against
   real agents. What to watch on the first real runs: how much of what an agent does carries its
