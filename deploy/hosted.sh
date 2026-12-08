@@ -54,7 +54,16 @@ for KEY in ANTHROPIC_API_KEY AI_GATEWAY_API_KEY VERCEL_TOKEN VERCEL_PROJECT_ID V
 done
 [[ -n "$(get IA_ORIGIN_SECRET)" ]] || put IA_ORIGIN_SECRET "$(rand 32)"
 [[ -n "$(get IA_CLIENT_SALT)" ]] || put IA_CLIENT_SALT "$(rand 16)"
-[[ -n "$(get IA_ADMIN_TOKEN)" ]] || put IA_ADMIN_TOKEN "$(rand 18)"
+# In CI the env file starts empty on every run, so a key made up here would be a new one each
+# deploy, written over the Modal Secret, and shown to no one: /admin would turn down every key.
+# There the key comes from the IA_ADMIN_TOKEN repository secret, or there is none.
+if [[ -z "$(get IA_ADMIN_TOKEN)" ]]; then
+  if [[ -n "${CI:-}" ]]; then
+    echo "::warning::No IA_ADMIN_TOKEN repository secret: the backend runs without an admin key, so /admin and /_ia/dash stay locked. Add the secret and deploy again."
+  else
+    put IA_ADMIN_TOKEN "$(rand 18)"
+  fi
+fi
 [[ "$(get IA_ENGINE)" == mock ]] && MOCK=1
 
 if [[ $WHAT != vercel && $MOCK == 0 && -z "$(get ANTHROPIC_API_KEY)$(get AI_GATEWAY_API_KEY)$(get CLAUDE_CODE_USE_BEDROCK)$(get CLAUDE_CODE_USE_VERTEX)$(get ANTHROPIC_AUTH_TOKEN)$(get CLAUDE_CODE_OAUTH_TOKEN)" ]]; then

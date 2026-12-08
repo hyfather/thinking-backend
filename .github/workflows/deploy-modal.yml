@@ -11,7 +11,9 @@
 #   ANTHROPIC_API_KEY                    required: Claude reads every request that needs the model.
 #                                        Without it the deploy stops, unless you run it with
 #                                        "mock" ticked (a scripted stand-in answers instead)
-#   IA_ADMIN_TOKEN                       optional: opens /_ia/dash?token=<this>
+#   IA_ADMIN_TOKEN                       optional: the key /admin asks for; also opens /_ia/dash?token=<this>.
+#                                        Set it here, not on Vercel or in the Modal Secret: each
+#                                        deploy rewrites the Modal Secret from these secrets
 #   VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_ORG_ID, IA_PUBLIC_HOST
 #                                        optional, once the Vercel project exists: exact cache
 #                                        purges and IP bans (deploy/README.md)

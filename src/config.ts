@@ -21,6 +21,15 @@ const num = (name: string, def: number) => {
   if (!Number.isFinite(n)) throw new Error(`${name} must be a number, got ${v}`);
   return n;
 };
+// A key as it was pasted, in an env file, a secrets form or the /admin page: the whitespace and
+// line ends around it, and quotes around it ("abc" or 'abc', kept literally by Modal's and
+// GitHub's secrets), aren't part of it. Used on both sides, so the same key always matches.
+export function cleanKey(v: string | null | undefined): string {
+  let k = String(v ?? "").trim();
+  const q = /^(["'])(.*)\1$/s.exec(k);
+  if (q) k = q[2].trim();
+  return k;
+}
 const str = (name: string, def: string) => (env[name] === undefined || env[name] === "" ? def : env[name]!);
 const bool = (name: string, def: boolean) => {
   const v = env[name];
@@ -85,7 +94,7 @@ export const config = {
   obsUdpPort: num("IA_OBS_UDP_PORT", 5514), // nginx sends one JSON access-log line per request here (syslog over UDP); 0 = off
   nginxStatusUrl: str("IA_NGINX_STATUS_URL", "http://127.0.0.1:8089/nginx_status"),
   // Lets /_ia/dash be opened from outside the machine: visit /_ia/dash?token=<this> once.
-  adminToken: env.IA_ADMIN_TOKEN || "",
+  adminToken: cleanKey(env.IA_ADMIN_TOKEN),
   // Signs login cookies (src/auth.ts). Unset: derived from IA_CLIENT_SALT, which setup.sh makes random.
   sessionSecret: env.IA_SESSION_SECRET || "",
 
