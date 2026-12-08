@@ -933,6 +933,29 @@ What the platform guarantees, whatever the model reading that request does (`src
 `GET /_ia/admin/models` (same key) is what the page reads: the slots, the catalog, the last ten
 changes. It is answered by the gateway; reading needs no judgement.
 
+### Several models in a slot, and the benchmark
+
+A slot can hold up to six models instead of one. They take turns: each request in that slot
+goes to the next one in the list (round robin, kept by the worker), so every model gets its
+share of the same traffic. On `/admin` each slot is a list: add a model to it, take one out,
+Apply. In words, "add gemini 3 flash to the calm rotation" works too; `set_models` takes a list
+for a slot, and a list replaces what the slot runs. Every model in it is tried before it goes
+live, like a single pick. The first in the list stands for the slot wherever one model is
+meant (hand-ups, the alert level's settings, `ia models`), and a level the release doesn't set
+up runs the calm slot's turns. While models take turns, each keeps its own warm processes, the
+spares shared out among them, so none of them is timed on cold starts.
+
+What that is for is the benchmark at the top of [`/info`](#observe): the average time to answer
+a request, start to finish (queue included), for each model and the provider that served it to
+the loop (the Anthropic API, Amazon Bedrock, Google Vertex AI or the Vercel AI Gateway), fastest
+first, over the job rows' retention (`IA_RETAIN_DAYS`). It reads `GET /_ia/info/bench`, which
+also breaks the numbers down by route, since a lookup and a login are not the same work. Each
+run records its provider and where the loop ran (`provider` and `host` on the job row): Modal,
+EC2 and a few other hosts are recognised from their environment or the machine's DMI tables,
+and `IA_LOOP_HOST` names it when that guess is wrong. Only answered requests are timed; failures
+are counted beside them. A model with fewer than five answered requests is listed, but not
+ranked.
+
 ## Decoys
 
 The essay says the model "reads the access logs, sees one client probing for a pattern, and

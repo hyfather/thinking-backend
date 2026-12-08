@@ -195,8 +195,35 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .ops .when { color: var(--text-secondary); font: 11.5px var(--mono); white-space: nowrap; }
 .foot { margin: 56px 0 72px; padding-top: 16px; border-top: 1px solid var(--border); max-width: none; }
 
+/* the benchmark: one row per model and provider, fastest first. The bar is the average; the
+   thin line over it runs from p50 to p90. One hue: rank is read from the order and the numbers. */
+.bench { margin: 32px 0 36px; padding-bottom: 28px; border-bottom: 1px solid var(--border); max-width: none; }
+.bench .sec-h { margin-bottom: 8px; }
+.bench-lede { font-size: 14.5px; color: var(--text-secondary); max-width: 68ch; }
+.bench-routes { margin-top: 16px; flex-wrap: wrap; row-gap: 8px; }
+.bench-t { margin-top: 14px; }
+.bench-t td.rank { width: 1.5em; color: var(--text-secondary); font: 12px var(--mono); }
+.bench-t td.model { font-weight: 500; white-space: nowrap; }
+.bench-t td.model .m, .bench-t td.prov .m { display: block; font: 11.5px var(--mono); font-weight: 400; color: var(--text-secondary); }
+.bench-t td.prov { white-space: nowrap; }
+.bench-t td.avg { font-weight: 600; }
+.bench-t td.vs { color: var(--text-secondary); }
+.bench-t td.bar { width: 30%; padding-right: 0; } .bench-t th.bar { padding-right: 0; }
+.bench-t tr.best td.vs { color: var(--good); }
+.bench-t tr.few td { color: var(--text-secondary); }
+.bench-t tr.few td.avg { font-weight: 400; }
+.bbar { position: relative; height: 14px; }
+.bbar .avg { position: absolute; left: 0; top: 3px; height: 8px; border-radius: 0 4px 4px 0; background: var(--series-1); }
+.bench-t tr.few .bbar .avg { opacity: .4; }
+.bbar .spread { position: absolute; top: 6px; height: 2px; background: var(--text-primary); opacity: .45; border-radius: 1px; }
+.bbar .spread::before, .bbar .spread::after { content: ""; position: absolute; top: -3px; width: 2px; height: 8px; background: inherit; border-radius: 1px; }
+.bbar .spread::before { left: 0; } .bbar .spread::after { right: 0; }
+
 @media (max-width: 720px) {
   .wrap { --gutter: 16px; }
+  .bench-t .opt, .bench-t .host, .bench-t td.bar, .bench-t th.bar { display: none; }
+  .bench-t td.prov, .bench-t td.model { white-space: normal; }
+  .bench-t td, .bench-t th { padding-right: 10px; }
   .figures { grid-template-columns: 1fr 1fr; gap: 18px 24px; }
   .facts { grid-column: 1 / -1; justify-content: start; }
   .ranges { overflow-x: auto; } .range-note { display: none; }

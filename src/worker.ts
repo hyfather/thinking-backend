@@ -16,7 +16,7 @@ import { grantProblems, guardFor, mayWrite, recordRefusals, writesFor } from "./
 import { log } from "./log.ts";
 import { metrics } from "./metrics.ts";
 import { adminSystemPrompt, adminUserMessage, httpSystemPrompt, httpUserMessage, RESPONSE_SCHEMA, OPS_SCHEMA, opsSystemPrompt, opsUserMessage, responseSchema } from "./prompt.ts";
-import { claim, complete, enqueue, errorResponse, fail, handUpJob, prune, recoverExpired, recoverOrphans, renewLeases, requeue } from "./queue.ts";
+import { claim, complete, enqueue, errorResponse, fail, handUpJob, prune, recoverExpired, recoverOrphans, renewLeases, requeue, setLoopHost } from "./queue.ts";
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
 import { AppStore, type Txn } from "./store.ts";
@@ -78,6 +78,7 @@ export class Worker {
   private loopDone: Promise<void> | null = null;
   private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, handed_up: 0, auth_failed_at: 0 };
   private spared = new Map<string, Profile>(); // profiles that have warm spares now
+  private turn = new Map<string, number>(); // round robin over a slot's models (rotation): the next one's index
   private alertCache: { at: number; v: Assessment } = { at: 0, v: calmAssessment(0) };
   private ops = { lastAt: Date.now(), lastLevel: "calm" as Level }; // the last scheduled ops check
   // Releases (src/releases.ts): the one on disk, the one this process runs, and one that
@@ -95,6 +96,7 @@ export class Worker {
     this.store = store;
     this.cfg = cfg;
     this.engine = engine;
+    setLoopHost(cfg.loopHost);
     this.catalog = sharedCatalog(cfg);
     this.noteDisk();
     this.loadConfig();
@@ -179,13 +181,41 @@ export class Worker {
     this.app = applyPicks(this.base, stored.picks);
     this.profiles.clear();
     this.spared.clear();
+    this.turn.clear();
     for (const s of slotViews(this.base, stored.picks, this.cfg)) if (s.problem) log.error("models.unreachable", { slot: s.slot, model: s.model, problem: s.problem });
   }
 
+  // The models a job of this kind could run on, in turn order: one, unless the owner gave its
+  // slot several on /admin (app.rotation). A route that names its own model keeps it. A level
+  // the release doesn't set up runs the calm model, and so takes turns over the calm slot's.
+  rotationFor(kind: "http" | "ops" | "admin", route: RouteConfig | null, level: Level = "calm"): { slot: string; models: string[] } | null {
+    if (kind === "admin") return null;
+    const rot = this.app.rotation;
+    if (!rot) return null;
+    const head = kind === "ops" ? this.app.ops_model : levelSettings(this.app, route, level).model;
+    const slot = kind === "ops" ? "ops" : level === "calm" ? "default" : level;
+    for (const s of [slot, ...(slot === "elevated" || slot === "attack" ? ["default"] : [])] as const) {
+      const list = rot[s as keyof typeof rot];
+      if (list && list.length > 1 && list[0] === head) return { slot: s, models: list };
+    }
+    return null;
+  }
+
+  // Whose turn it is in a slot that takes turns: the next model in its list, or undefined (the
+  // slot's one model). Called once per job that runs.
+  private nextInTurn(kind: "http" | "ops", route: RouteConfig | null, level: Level = "calm"): string | undefined {
+    const r = this.rotationFor(kind, route, level);
+    if (!r) return undefined;
+    const i = this.turn.get(r.slot) ?? 0;
+    this.turn.set(r.slot, (i + 1) % r.models.length);
+    return r.models[i % r.models.length];
+  }
+
   // The settings a job runs with. A request's alert level (src/threat.ts) swaps in that
-  // level's models from site/models.json; the ops agent keeps its own.
-  profileFor(kind: "http" | "ops" | "admin", route: RouteConfig | null, level: Level = "calm"): Profile {
-    const m =
+  // level's models from site/models.json; the ops agent keeps its own. `model`: one of the
+  // slot's models taking turns (rotationFor), in place of its first.
+  profileFor(kind: "http" | "ops" | "admin", route: RouteConfig | null, level: Level = "calm", model?: string): Profile {
+    const chosen =
       kind === "admin"
         ? // The owner's request to change the models runs on the release's own ops model, never on
           // a pick: a pick that turned out not to work can still be replaced (src/admin.ts).
@@ -193,7 +223,9 @@ export class Worker {
         : kind === "ops"
         ? { model: this.app.ops_model, effort: this.app.ops_effort, advisor_model: this.app.ops_advisor_model ?? null, fallback_model: this.app.ops_fallback_model ?? null }
         : levelSettings(this.app, route, level);
-    const { model, effort } = m;
+    const m = model && model !== chosen.model ? { ...chosen, model, fallback_model: chosen.fallback_model === model ? null : chosen.fallback_model } : chosen;
+    const { effort } = m;
+    model = m.model;
     const advisorModel = m.advisor_model;
     const fallbackModel = m.fallback_model;
     // Process-level turn cap is app-wide; a route's lower max_turns is enforced
@@ -325,8 +357,14 @@ export class Worker {
       const level = this.alertNow().level;
       const want = new Map<string, { p: Profile; n: number }>();
       const keep = (p: Profile, n: number) => want.set(p.key, { p, n: Math.max(n, want.get(p.key)?.n ?? 0) });
-      keep(this.profileFor("http", null, level), spares);
-      for (const r of this.app.routes) if (r.spares) keep(this.profileFor("http", r, level), r.spares);
+      // A slot whose models take turns keeps warm processes for each of them, the spares shared
+      // out: a model that always started cold would look slower than it is on the benchmark.
+      const keepAll = (r: RouteConfig | null, n: number) => {
+        const models = this.rotationFor("http", r, level)?.models ?? [undefined];
+        for (const m of models) keep(this.profileFor("http", r, level, m), Math.ceil(n / models.length));
+      };
+      keepAll(null, spares);
+      for (const r of this.app.routes) if (r.spares) keepAll(r, r.spares);
       for (const [key, p] of this.spared) if (!want.has(key)) this.engine.setSpares(p, 0);
       for (const { p, n } of want.values()) this.engine.setSpares(p, n);
       if (want.size !== this.spared.size || [...want.keys()].some((k) => !this.spared.has(k))) this.spared = new Map([...want].map(([k, v]) => [k, v.p]));
@@ -395,7 +433,7 @@ export class Worker {
       if (trapRoute(route)) trapRun = { copying: !!access?.copying, trap_street: access?.copying?.trap_street === true, item: itemOf(route, req) };
       // What the route doesn't need to read, it reads as NULL (site/app.json "hide").
       tx = this.store.txn(false, false, guardFor(this.app, route, req.user?.id, { trapStreet: trapRun?.trap_street === true }), this.checks, route?.hide ?? null);
-      profile = this.profileFor("http", route, level);
+      profile = this.profileFor("http", route, level, this.nextInTurn("http", route, level));
       try {
         sealed = job.sealed ? (JSON.parse(job.sealed) as SealedMap) : undefined;
       } catch {
@@ -421,7 +459,7 @@ export class Worker {
       }
       message = httpUserMessage(req, access, sealed, writes === "*" ? undefined : (writes ?? "nothing"), duress ? handUpBlock(duress) : undefined);
     } else {
-      profile = this.profileFor("ops", null);
+      profile = this.profileFor("ops", null, "calm", this.nextInTurn("ops", null));
       let trigger = "schedule";
       try {
         trigger = String(JSON.parse(job.request).trigger ?? "schedule");

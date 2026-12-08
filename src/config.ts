@@ -14,6 +14,29 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const PLATFORM_DIR = path.resolve(here, "..");
 
 const env = process.env;
+
+// Where this process runs, from what each host leaves in the environment or the machine's DMI
+// tables: no network call.
+function loopHost(): string {
+  if (env.MODAL_TASK_ID || env.MODAL_ENVIRONMENT || env.MODAL_IMAGE_ID) return "modal";
+  if (env.VERCEL || env.VERCEL_ENV) return "vercel";
+  if (env.FLY_APP_NAME) return "fly";
+  if (env.RAILWAY_ENVIRONMENT) return "railway";
+  if (env.K_SERVICE) return "cloud-run";
+  const dmi = ["sys_vendor", "product_name", "board_vendor"]
+    .map((f) => {
+      try {
+        return readFileSync(`/sys/class/dmi/id/${f}`, "utf8");
+      } catch {
+        return "";
+      }
+    })
+    .join(" ");
+  if (/amazon ec2/i.test(dmi)) return "ec2";
+  if (/google compute engine/i.test(dmi)) return "gce";
+  if (/microsoft corporation/i.test(dmi) && /virtual machine/i.test(dmi)) return "azure";
+  return "self-hosted";
+}
 const num = (name: string, def: number) => {
   const v = env[name];
   if (v === undefined || v === "") return def;
@@ -128,6 +151,9 @@ export const config = {
   aiGatewayUrl: str("IA_AI_GATEWAY_URL", "https://ai-gateway.vercel.sh").replace(/\/+$/, ""),
   aiGatewayClaudeUrl: str("IA_AI_GATEWAY_CLAUDE_URL", `${str("IA_AI_GATEWAY_URL", "https://ai-gateway.vercel.sh").replace(/\/+$/, "")}/claude-code`),
   // Credentials that reach Claude without the gateway: plain Claude ids then go straight there.
+  // Where the loop itself runs (loopHost above): modal, ec2, ... For the benchmark
+  // on /info; IA_LOOP_HOST names it when the guess is wrong.
+  loopHost: env.IA_LOOP_HOST || loopHost(),
   directCredentials: !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.CLAUDE_CODE_OAUTH_TOKEN || env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX),
 
   // integrations
@@ -215,6 +241,10 @@ export interface AppConfig {
   tripwires?: TripwireConfig[];
   // From site/models.json: what changes when the site is on alert (src/threat.ts).
   levels?: Partial<Record<"elevated" | "attack", LevelBlock>>;
+  // Set only by the owner's picks on /admin (src/admin.ts applyPicks): a slot with several
+  // models, in turn order. The worker sends that slot's requests to each in turn; the slot's own
+  // model (app.model, levels[l].model, ops_model) is the first of them.
+  rotation?: Partial<Record<"default" | "elevated" | "attack" | "ops", string[]>>;
   // From site/models.json: how much model time defending the app is worth (src/budget.ts).
   // null/absent = no caps; spend is still recorded and shown.
   budget?: BudgetConfig | null;
@@ -548,6 +578,8 @@ export function effectiveModels(app: AppConfig) {
         return [l, { ...row(m.model, m.effort, m.advisor_model, m.fallback_model), ...(l !== "calm" && app.levels?.[l]?.ops_every_s ? { ops_every_s: app.levels[l]!.ops_every_s } : {}) }];
       }),
     ) as Record<(typeof LEVELS)[number], ReturnType<typeof row> & { ops_every_s?: number }>,
+    // Slots whose models take turns (the owner's picks on /admin), in turn order.
+    ...(app.rotation ? { rotation: app.rotation } : {}),
     // (an admin route isn't among them: it runs on the release's ops model, src/admin.ts)
     routes: Object.fromEntries(
       app.routes.filter((r) => !r.admin).map((r) => [

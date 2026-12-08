@@ -206,6 +206,28 @@ describe("picking the models on a running instance", { skip: !supported && "need
     }
   });
 
+  it("a slot given several models takes turns over them, one request each, and takes them out again", async () => {
+    const r = await change({ models: { default: ["openai/gpt-5", "google/gemini-3-flash", "claude-haiku-5-5"] } });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(readPicks(db).picks.default, ["openai/gpt-5", "google/gemini-3-flash", "claude-haiku-5-5"]);
+    assert.deepEqual(runs.filter((x) => x.key.startsWith("probe:")).map((x) => x.model).sort(), ["claude-haiku-5-5", "google/gemini-3-flash"], "only the models new to the site are tried");
+    const d = await slot("default");
+    assert.deepEqual(d.models.map((m: { model: string; via: string }) => [m.model, m.via]), [["openai/gpt-5", "vercel-ai-gateway"], ["google/gemini-3-flash", "vercel-ai-gateway"], ["claude-haiku-5-5", "anthropic"]]);
+    runs.length = 0;
+    // a visitor each: one sending six guessed paths would be read a level up, by that slot's model
+    for (let i = 0; i < 6; i++) await send("GET", `/api/turn-${i}`, visitor());
+    const seen = runs.filter((x) => x.kind === "http").map((x) => x.model);
+    assert.equal(seen.length, 6);
+    for (const m of ["openai/gpt-5", "google/gemini-3-flash", "claude-haiku-5-5"]) assert.equal(seen.filter((x) => x === m).length, 2, `${m} gets its turn: ${seen.join(", ")}`);
+    // taking one out is a list of the rest
+    const r2 = await change({ models: { default: ["claude-haiku-5-5", "openai/gpt-5"] } });
+    assert.equal(r2.status, 200, r2.text);
+    assert.deepEqual(r2.json.changed.default.to, ["claude-haiku-5-5", "openai/gpt-5"]);
+    const r3 = await change({ models: { default: null } });
+    assert.equal(r3.status, 200, r3.text);
+    assert.deepEqual(readPicks(db).picks, { elevated: "google/gemini-3-flash" });
+  });
+
   it("goes back to the release's models when asked, or from the command line with no model involved", async () => {
     const r = await change({ instruction: "reset everything to the defaults" });
     assert.equal(r.status, 200, r.text);

@@ -83,4 +83,7 @@ export interface RunStats {
   cache_read_tokens: number;
   // Every model the run used (main, advisor, fallback, helpers) with its share.
   model_usage?: Record<string, { cost_usd: number; input_tokens: number; output_tokens: number }>;
+  // Who served the model to the loop (src/aigateway.ts modelProvider): anthropic, bedrock,
+  // vertex, vercel (the AI Gateway) or mock. For the benchmark on /info.
+  provider?: string;
 }

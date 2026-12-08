@@ -64,6 +64,17 @@ export function routeModel(cfg: GatewayConfig, model: string): Via {
   return id ? { via: "gateway", model: id } : { via: "direct", model };
 }
 
+// Who serves a model to the loop: the AI Gateway ("vercel"), or straight to Claude through
+// Bedrock, Vertex or Anthropic's own API, as the process's credentials say. For the benchmark on
+// /info (each run records it), never for routing.
+export function modelProvider(cfg: GatewayConfig, model: string, env: Record<string, string | undefined> = process.env): string {
+  const to = routeModel(cfg, model);
+  if (to.via === "gateway") return "vercel";
+  if (/^(1|true)$/i.test(env.CLAUDE_CODE_USE_BEDROCK ?? "")) return "bedrock";
+  if (/^(1|true)$/i.test(env.CLAUDE_CODE_USE_VERTEX ?? "")) return "vertex";
+  return "anthropic";
+}
+
 // Whether the model answering is one of Anthropic's: only those have Claude Code's advisor tool.
 export const isClaude = (model: string): boolean => /^(anthropic\/)?claude-/.test(model) || /anthropic\.claude/.test(model);
 

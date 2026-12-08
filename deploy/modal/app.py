@@ -49,6 +49,7 @@ image = (
             "IA_DATA_DIR": "/var/lib/thinking-backend",  # the container's own disk
             "IA_SNAPSHOT_DIR": SNAPSHOTS,  # the Volume
             "IA_EDGE_PROVIDER": "vercel",
+            "IA_LOOP_HOST": "modal",  # where the loop runs, for the benchmark on /info
             # Modal gives a container about 30 s to exit: 15 s for running agent jobs
             # (the rest are re-queued), the remainder for the final snapshot.
             "IA_STOP_GRACE_MS": "15000",
