@@ -51,6 +51,11 @@
 .now .adot { width: 10px; height: 10px; border-radius: 50%; background: var(--lvl, var(--deemph)); flex: none; }
 .now.lv-elevated .adot { animation: pulse 1.6s ease-in-out infinite; }
 .now.lv-attack .adot { animation: pulse .8s ease-in-out infinite; }
+/* before the first numbers come back (arena.js, copy.js): the dot breathes and a light passes through the words */
+.now.loading .adot { animation: pulse 1.4s ease-in-out infinite; }
+.now.loading #now-text { color: transparent; background: linear-gradient(90deg, var(--text-secondary) 35%, var(--text-primary) 50%, var(--text-secondary) 65%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; animation: now-shine 2.2s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes now-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .now.loading .adot, .now.loading #now-text { animation: none; } }
 
 /* the ladder: one column per alert level, the current one marked */
 .rungs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--border); }

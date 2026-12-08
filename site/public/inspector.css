@@ -38,6 +38,7 @@
 @keyframes insp-ripple { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--i-live) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
 @keyframes insp-flow { from { background-position: 200% 0; } to { background-position: 0 0; } }
 @keyframes insp-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+@keyframes insp-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @keyframes insp-swap { from { opacity: 0; transform: translateY(40%); } to { opacity: 1; transform: none; } }
 .insp-in { animation: insp-in .34s cubic-bezier(.2, .8, .2, 1) both; }
 .insp-io.insp-in { animation: insp-unfold .26s cubic-bezier(.2, .8, .2, 1) both; }
@@ -51,7 +52,7 @@
 .insp-sweep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; background: linear-gradient(90deg, transparent, var(--i-live), transparent); animation: insp-sweep 1.9s cubic-bezier(.45, 0, .55, 1) infinite; }
 .insp-busy .insp-sweep { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .insp, .insp *, .insp *::after { animation: none !important; transition: none !important; }
+  .insp, .insp *, .insp *::before, .insp *::after { animation: none !important; transition: none !important; }
 }
 .insp button { font: inherit; color: inherit; cursor: pointer; }
 .insp :focus-visible { outline: 2px solid var(--i-live); outline-offset: -2px; }
@@ -71,6 +72,14 @@
 .insp-live-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp-busy .insp-live { color: var(--i-fg); }
 .insp-busy .insp-bar { background: linear-gradient(90deg, color-mix(in srgb, var(--i-live) 9%, transparent), transparent 60%); }
+/* minimized while a model works: the bar is all there is, so a soft light drifts across it and
+   through the word "Inspector", at the same slow pace as the line on its top edge */
+.insp-min .insp-bar { position: relative; overflow: hidden; }
+.insp-min .insp-bar::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s ease;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--i-live) 13%, transparent) 50%, transparent 70%) no-repeat; background-size: 60% 100%; }
+.insp-min.insp-busy .insp-bar::before { opacity: 1; animation: insp-drift 2.8s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes insp-drift { from { background-position: -120% 0; } to { background-position: 220% 0; } }
+.insp-min.insp-busy .insp-name { color: transparent; background: linear-gradient(90deg, var(--i-fg) 35%, var(--i-live) 50%, var(--i-fg) 65%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; animation: insp-shine 2.8s cubic-bezier(.45, 0, .55, 1) infinite; }
 .insp-clock { flex: none; font-family: var(--i-mono); font-size: 12px; color: var(--i-muted); font-variant-numeric: tabular-nums; }
 .insp-sum { flex: none; color: var(--i-muted); font-size: 12px; padding: 0 4px; white-space: nowrap; }
 .insp-icon { flex: none; width: 26px; height: 26px; display: grid; place-items: center; background: none; border: 0; border-radius: 6px; color: var(--i-muted); font-size: 14px; line-height: 1; }

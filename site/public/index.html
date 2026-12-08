@@ -11,12 +11,12 @@
 <meta property="og:description" content="56 illustrated questions, five rounds, judged by an AI agent. How online are you?">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css?v=9">
-<link rel="stylesheet" href="/quiz.css?v=13">
+<link rel="stylesheet" href="/quiz.css?v=14">
 <link rel="stylesheet" href="/status.css?v=5">
-<link rel="stylesheet" href="/inspector.css?v=3">
+<link rel="stylesheet" href="/inspector.css?v=4">
 <script src="/status.js?v=9" defer></script>
 <script src="/inspector.js?v=3" defer></script>
-<script src="/quiz.js?v=10" defer></script>
+<script src="/quiz.js?v=11" defer></script>
 <script src="/desk.js?v=3" defer></script>
 <script src="/alert.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
@@ -64,6 +64,12 @@
 <div class="layout">
   <main id="main">
     <noscript><p class="banner">This quiz needs JavaScript.</p></noscript>
+    <!-- while the page's first request is with the model and no view is up yet (quiz.js: body.booting) -->
+    <div class="page-loader" id="page-loader" role="status" aria-live="polite">
+      <span class="pl-keys" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span></span>
+      <span class="pl-kicker">Loading the quiz</span>
+      <span class="pl-sub">Every request here is read by a model, so the first one takes a moment.</span>
+    </div>
     <p class="banner" id="notice" hidden></p>
     <!-- the backend is turning this browser away; the support desk is the one door left (site/public/desk.js) -->
     <div class="banner blocked" id="blocked" role="alert" hidden>
