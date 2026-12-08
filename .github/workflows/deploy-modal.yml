@@ -1,5 +1,6 @@
 # The "Deploy to Modal" button: runs deploy/hosted.sh modal from your fork.
-# It also runs on every push to main (each merged pull request), so the backend follows main.
+# It also runs on every push to main (each merged pull request) that changes something the
+# backend is built from (the paths below), so the backend follows main. Docs-only merges skip it.
 # A push to a copy that has no Modal secrets yet skips the deploy instead of failing.
 #
 # Repository secrets (Settings → Secrets and variables → Actions):
@@ -24,6 +25,17 @@ name: Deploy to Modal
 on:
   push:
     branches: [main]
+    # What the Modal image and the deploy read: deploy/modal/app.py adds src/, site/ (all of it,
+    # site/APP.md and site/public included) and the package files; hosted.sh does the rest.
+    paths:
+      - src/**
+      - site/**
+      - package.json
+      - package-lock.json
+      - deploy/modal/**
+      - deploy/hosted.sh
+      - deploy/hosted.env.example
+      - .github/workflows/deploy-modal.yml
   workflow_dispatch:
     inputs:
       mock:
