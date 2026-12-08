@@ -26,14 +26,20 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--page); color: var(--text-primary); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* clip, not hidden: nothing can push the page sideways on a phone, and sticky still works */
+body { margin: 0; background: var(--page); color: var(--text-primary); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; overflow-x: clip; -webkit-tap-highlight-color: transparent; }
+/* iOS zooms into a field whose text is under 16px; on a touch screen, none is */
+@media (pointer: coarse) { input, textarea, select { font-size: 16px !important; } }
 .skip { position: absolute; left: -999px; top: 8px; background: var(--page); padding: 6px 10px; z-index: 50; }
 .skip:focus { left: 8px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button { font: inherit; cursor: pointer; color: inherit; }
 h1, h2, h3, p, dl, dd, ol, ul, figure { margin: 0; padding: 0; }
 ol, ul { list-style: none; }
-.wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+/* the side margins keep clear of an iPhone's notch and rounded corners in landscape
+   (the pages ask for the whole screen: viewport-fit=cover) */
+.wrap { --gutter: 24px; max-width: 1040px; margin: 0 auto; padding: 0 max(var(--gutter), env(safe-area-inset-right, 0px)) 0 max(var(--gutter), env(safe-area-inset-left, 0px)); }
 
 .topnav { border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--page) 90%, transparent); backdrop-filter: blur(8px); }
 .topnav-inner { display: flex; justify-content: space-between; align-items: center; height: 52px; }
@@ -210,7 +216,7 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .foot { margin: 56px 0 72px; padding-top: 16px; border-top: 1px solid var(--border); max-width: none; }
 
 @media (max-width: 720px) {
-  .wrap { padding: 0 16px; }
+  .wrap { --gutter: 16px; }
   .figures { grid-template-columns: 1fr 1fr; gap: 18px 24px; }
   .facts { grid-column: 1 / -1; justify-content: start; }
   .ranges { overflow-x: auto; } .range-note { display: none; }
@@ -285,6 +291,8 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
   .ladder { grid-template-columns: 1fr; }
   .ladder li + li { padding-left: 0; }
   .routes.signals .meter { display: none; }
+  .routes.signals td:first-child { white-space: normal; }
+  .routes.signals th, .routes.signals td { padding-right: 8px; }
 }
 .lvl-tag { margin-left: 8px; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--lvl); }
 
@@ -317,8 +325,7 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .grants .own { margin-left: 6px; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--good); }
 .grants .what { display: block; margin-top: 2px; color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
 .hidden-cols { margin: 14px 0 26px; font-size: 14px; line-height: 1.9; max-width: 70ch; }
-.hidden-cols code { white-space: nowrap; }
-.hidden-cols code + code { margin-left: 6px; }
+.hidden-cols code { white-space: nowrap; display: inline-block; line-height: 1.5; margin: 0 6px 6px 0; }
 @media (max-width: 560px) {
   .grants td.route { white-space: normal; }
   .grants th, .grants td { padding-right: 10px; }

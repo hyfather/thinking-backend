@@ -16,6 +16,9 @@
 // bar that still says what the backend is doing; it remembers how it was left. Other scripts reach
 // it as window.IA.inspector: { open(job) }.
 //
+// On a phone it is a bottom sheet: the bar can be swiped up and down, the list of requests fills
+// the sheet, and picking one pushes its detail in its place, with a way back and to its neighbours.
+//
 // The page's Content-Security-Policy allows no inline styles: sizes are set through the CSSOM.
 (() => {
   const S = window.IAStatus;
@@ -174,9 +177,12 @@
       return {};
     }
   })();
-  let minimized = typeof saved.min === "boolean" ? saved.min : window.innerWidth < 760;
+  // Narrow (a phone, or a phone-sized window): one pane at a time, the list or a request.
+  const compactQ = window.matchMedia("(max-width: 760px)");
+  let drill = false; // narrow only: a request is open in place of the list
+  let minimized = typeof saved.min === "boolean" ? saved.min : compactQ.matches;
   let maximized = false;
-  let height = Number(saved.h) > 0 ? Number(saved.h) : window.innerWidth < 760 ? Math.round(window.innerHeight * 0.62) : 340;
+  let height = Number(saved.h) > 0 ? Number(saved.h) : compactQ.matches ? Math.round(window.innerHeight * 0.66) : Math.max(340, Math.round(window.innerHeight * 0.4));
   const persist = () => {
     try {
       localStorage.setItem("ia.inspector.v1", JSON.stringify({ min: minimized, h: height }));
@@ -275,7 +281,7 @@
   const liveClock = el("span", "insp-clock");
   liveBtn.append(liveDot, liveText, liveClock);
   const sum = el("span", "insp-sum");
-  const maxBtn = btn("insp-icon", "⤢", "Fill the window");
+  const maxBtn = btn("insp-icon insp-maxbtn", "⤢", "Fill the window");
   maxBtn.setAttribute("aria-label", "Fill the window");
   const minBtn = btn("insp-icon", "–", "Minimize (Esc)");
   minBtn.setAttribute("aria-label", "Minimize the inspector");
@@ -286,7 +292,7 @@
   const tools = el("div", "insp-tools");
   const search = el("input", "insp-search");
   search.type = "search";
-  search.placeholder = "Filter: a path, a status, a tool…";
+  search.placeholder = "Filter: path, status, tool…";
   search.setAttribute("aria-label", "Filter requests");
   const chips = el("div", "insp-chips");
   chips.setAttribute("role", "radiogroup");
@@ -332,19 +338,35 @@
   const clearBtn = btn("insp-more", "Clear");
   foot.append(moreBtn, clearBtn);
   side.append(tools, list, foot);
+  // Narrow only: the line over an open request, back to the list and on to its neighbours.
+  const crumb = el("div", "insp-crumb");
+  const backBtn = btn("insp-back", null, "Back to the requests");
+  backBtn.append(el("span", "insp-back-c", "‹"), el("span", null, "Requests"));
+  const crumbPos = el("span", "insp-pos");
+  const prevBtn = btn("insp-icon insp-step", "‹", "The newer request");
+  prevBtn.setAttribute("aria-label", "The newer request");
+  const nextBtn = btn("insp-icon insp-step", "›", "The older request");
+  nextBtn.setAttribute("aria-label", "The older request");
+  crumb.append(backBtn, crumbPos, prevBtn, nextBtn);
   const detail = el("div", "insp-detail");
-  body.append(side, detail);
+  const pane = el("div", "insp-pane");
+  pane.append(crumb, detail);
+  body.append(side, pane);
   root.append(sweep, grip, bar, body);
 
   let closing = null;
+  // The bar's height comes from the stylesheet (taller where fingers point); the safe area under
+  // it (an iPhone's home indicator) is added on top, so nothing sits beneath the indicator.
+  const barH = () => (bar.offsetHeight || BAR_H - 1) + 1; // and the panel's top border
   function layout() {
     const max = Math.max(MIN_H, window.innerHeight - 64);
     height = Math.min(Math.max(height, MIN_H), max);
-    const h = minimized ? BAR_H : maximized ? max : height;
+    const h = minimized ? barH() : maximized ? max : height;
     root.classList.toggle("insp-min", minimized);
     root.classList.toggle("insp-max", maximized && !minimized);
-    root.style.height = h + "px";
-    document.body.style.paddingBottom = h + "px";
+    root.classList.toggle("insp-drill", drill);
+    root.style.setProperty("--insp-h", h + "px");
+    document.body.style.paddingBottom = `calc(${h}px + env(safe-area-inset-bottom, 0px))`;
     toggle.setAttribute("aria-expanded", String(!minimized));
     toggle.title = minimized ? "Open the inspector" : "Minimize the inspector";
     // Closing: what is inside fades as the panel comes down, then goes. Opening: it rises in.
@@ -380,9 +402,42 @@
   });
   liveBtn.addEventListener("click", () => {
     const busy = live.findLast((r) => r.state === "pending");
-    if (busy) (selected = busy.key), (filter = "all"), (query = search.value = "");
+    if (busy) (selected = busy.key), (filter = "all"), (query = search.value = ""), setDrill(true);
     if (minimized) setMin(false);
     else render();
+  });
+  // Narrow: into a request, and back out to the list. The list keeps its place.
+  const setDrill = (v) => {
+    if (!compactQ.matches) v = false;
+    if (v === drill) return;
+    drill = v;
+    root.classList.toggle("insp-drill", drill);
+    const into = drill ? pane : side;
+    into.classList.remove("insp-push", "insp-pop");
+    void into.offsetWidth;
+    into.classList.add(drill ? "insp-push" : "insp-pop");
+    if (drill) detail.scrollTop = 0;
+    render();
+  };
+  backBtn.addEventListener("click", () => {
+    setDrill(false);
+    requestAnimationFrame(() => list.querySelector(".insp-sel")?.focus({ preventScroll: false }));
+  });
+  const step = (by) => {
+    const all = shown();
+    const i = all.findIndex((r) => r.key === current(all)?.key);
+    const r = all[i + by];
+    if (!r) return;
+    selected = r.key;
+    detail.scrollTop = 0;
+    render();
+  };
+  prevBtn.addEventListener("click", () => step(-1));
+  nextBtn.addEventListener("click", () => step(1));
+  compactQ.addEventListener("change", () => {
+    if (!compactQ.matches) drill = false;
+    layout();
+    render();
   });
   search.addEventListener("input", () => {
     query = search.value.trim();
@@ -402,6 +457,7 @@
     if (e.key === "Escape" && !minimized) {
       if (document.activeElement === search && search.value) return; // Esc clears the box first
       e.preventDefault();
+      if (drill) return void backBtn.click(); // narrow: out of the request first
       setMin(true);
       toggle.focus();
     }
@@ -440,6 +496,62 @@
     grip.addEventListener("pointermove", move);
     grip.addEventListener("pointerup", up);
     grip.addEventListener("pointercancel", up);
+  });
+  // Swipe the bar, on a touch screen: up to open it or make it taller, down to make it shorter
+  // or put it away. A tap still works the buttons on it; only a drag past a few pixels resizes.
+  let swallow = 0; // until when a click on the bar is the end of a drag, not a tap
+  bar.addEventListener("click", (c) => performance.now() < swallow && (c.stopPropagation(), c.preventDefault()), { capture: true });
+  bar.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.button > 0) return;
+    const startY = e.clientY, startX = e.clientX;
+    const wasMin = minimized;
+    const keep = height; // the open height to go back to if this ends minimized
+    const startH = wasMin ? barH() : maximized ? window.innerHeight - 64 : height;
+    let dragging = false, lastY = startY, lastT = e.timeStamp, v = 0;
+    const move = (m) => {
+      const dy = startY - m.clientY;
+      if (!dragging) {
+        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(m.clientX - startX)) return;
+        dragging = true;
+        maximized = false;
+        root.classList.add("insp-drag"); // the sheet follows the finger, not an easing
+        if (wasMin) (minimized = false), (body.hidden = false), root.classList.remove("insp-min"), render();
+        try {
+          bar.setPointerCapture(m.pointerId);
+        } catch {
+          /* the pointer is gone already */
+        }
+      }
+      if (m.timeStamp > lastT) v = (lastY - m.clientY) / (m.timeStamp - lastT);
+      lastY = m.clientY;
+      lastT = m.timeStamp;
+      height = startH + dy;
+      root.style.setProperty("--insp-h", Math.max(barH(), Math.min(window.innerHeight - 40, height)) + "px");
+    };
+    const up = () => {
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", up);
+      bar.removeEventListener("pointercancel", up);
+      if (!dragging) return;
+      swallow = performance.now() + 450;
+      root.classList.remove("insp-drag");
+      // Where a flick was headed counts, not only where the finger let go.
+      const to = height + Math.max(-1.5, Math.min(1.5, v)) * 160;
+      if (to < MIN_H * 0.8) {
+        height = wasMin ? keep : Math.max(keep, MIN_H);
+        minimized = false; // so setMin animates it down from where the finger left it
+        return setMin(true);
+      }
+      if (to > window.innerHeight - 110) (maximized = true), (height = keep);
+      else height = to;
+      minimized = false;
+      persist();
+      layout();
+      render();
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", up);
+    bar.addEventListener("pointercancel", up);
   });
   window.addEventListener("resize", layout);
 
@@ -525,7 +637,8 @@
       b.append(dot, main, right, strip(r));
       b.addEventListener("click", () => {
         selected = r.key;
-        render();
+        if (compactQ.matches) setDrill(true);
+        else render();
       });
       li.append(b);
       nodes.push(li);
@@ -716,7 +829,7 @@
   function paintDetail(r) {
     detail.replaceChildren();
     if (!r) {
-      detail.append(el("p", "insp-none insp-hello", "Every request this page makes (who is logged in, the next question, an answer) goes to a model. Pick one on the left to see what the model did with it, step by step."));
+      detail.append(el("p", "insp-none insp-hello", "Every request this page makes (who is logged in, the next question, an answer) goes to a model. Pick one to see what the model did with it, step by step."));
       return;
     }
     const head = el("div", `insp-head insp-${tone(r)}`);
@@ -773,6 +886,12 @@
     const hadFocus = list.contains(document.activeElement) && document.activeElement !== list;
     paintList(all, cur);
     paintDetail(cur);
+    if (compactQ.matches) {
+      const i = cur ? all.findIndex((r) => r.key === cur.key) : -1;
+      crumbPos.textContent = i >= 0 ? `${i + 1} of ${all.length}` : "";
+      prevBtn.disabled = i <= 0;
+      nextBtn.disabled = i < 0 || i >= all.length - 1;
+    }
     detail.scrollTop = top;
     list.scrollTop = ltop;
     if (hadFocus) list.querySelector(".insp-sel")?.focus({ preventScroll: true });
@@ -855,7 +974,7 @@
   // Open on a run (the "full trace" link under an answer), or just open.
   function openOn(job) {
     const r = job ? entries().find((x) => x.job === job) : null;
-    if (r) (selected = r.key), (filter = "all"), (query = search.value = ""), (tab = "timeline");
+    if (r) (selected = r.key), (filter = "all"), (query = search.value = ""), (tab = "timeline"), setDrill(true);
     if (minimized) setMin(false);
     else render();
     root.querySelector(".insp-sel")?.scrollIntoView({ block: "nearest" });

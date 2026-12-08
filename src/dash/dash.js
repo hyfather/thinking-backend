@@ -402,6 +402,7 @@
   async function setRange(r) {
     state.range = r;
     for (const b of $("ranges").querySelectorAll("button")) b.setAttribute("aria-checked", String(Number(b.dataset.range) === r));
+    $("ranges").querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }); // on a phone the row scrolls
     clearInterval(state.timer);
     try {
       await loadSeries();
@@ -416,7 +417,10 @@
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
   let rz;
-  addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(render, 150))));
+  // Only a change of width redraws: on a phone, the browser's bars coming and going as the page
+  // scrolls change the height, and the charts shouldn't be rebuilt for that.
+  let rzW = innerWidth;
+  addEventListener("resize", () => innerWidth !== rzW && ((rzW = innerWidth), clearTimeout(rz), (rz = setTimeout(render, 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render());
 
   setRange(300);

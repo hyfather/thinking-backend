@@ -1611,7 +1611,10 @@
   $("wf-next").addEventListener("click", () => (state.runIx++, renderPhases()));
   $("ops-more").addEventListener("click", () => ((state.opsAll = !state.opsAll), renderOverview()));
   let rz;
-  addEventListener("resize", () => (clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
+  // Only a change of width redraws: on a phone, the browser's bars coming and going as the page
+  // scrolls change the height, and the charts shouldn't be rebuilt for that.
+  let rzW = innerWidth;
+  addEventListener("resize", () => innerWidth !== rzW && ((rzW = innerWidth), clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
   document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadSupport(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena()));
 
