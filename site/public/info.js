@@ -21,6 +21,7 @@
   const ROUTE_LABEL = {
     "POST /api/quiz/answer": "Judge an answer",
     "POST /api/register": "Create an account",
+    "POST /api/login": "Log in",
     "GET /api/quiz": "Next question",
     "GET /api/leaderboard": "Leaderboard",
     "GET /api/me": "Session check",
@@ -75,7 +76,56 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { bench: null, benchRoute: null, duress: null, reflexes: null, arena: null, budget: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { bench: null, benchRoute: null, benchSort: { key: "avg", dir: "asc" }, routeSort: { key: "n", dir: "desc" }, duress: null, reflexes: null, arena: null, budget: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, seen: new Set(), firstFeed: true, open: new Set() };
+
+  // ---- sortable tables ----
+  // A column is { key, label, cls, get, dir }: `get` reads the value a row sorts by (leave it
+  // out and the column does not sort), `dir` is the direction its first click sorts in.
+  // The sort lives in `state`, so it survives the table being drawn again on live data.
+  // Rows with no value go last, whichever way the column runs.
+  const sorter = (cols, sort) => {
+    const c = cols.find((x) => x.key === sort.key && x.get) ?? cols.find((x) => x.get);
+    const sign = sort.dir === "asc" ? 1 : -1;
+    return (x, y) => {
+      const a = c.get(x), b = c.get(y);
+      if (a == null || b == null) return (a == null) - (b == null);
+      return (typeof a === "string" ? a.localeCompare(b) : a - b) * sign;
+    };
+  };
+  function sortHead(table, cols, sort, redraw) {
+    const tr = el("tr");
+    for (const c of cols) {
+      const th = el("th", c.cls || null);
+      th.scope = "col";
+      if (!c.get) th.textContent = c.label;
+      else {
+        const active = sort.key === c.key;
+        const next = active ? (sort.dir === "asc" ? "desc" : "asc") : c.dir ?? "desc";
+        const b = el("button", "sort", c.label);
+        b.type = "button";
+        b.dataset.k = c.key;
+        b.title = `Sort by ${c.label.toLowerCase()}, ${c.text ? (next === "asc" ? "A to Z" : "Z to A") : (next === "asc" ? "lowest" : "highest") + " first"}`;
+        const arr = el("span", "arr", active ? (sort.dir === "asc" ? "↑" : "↓") : "↕");
+        arr.setAttribute("aria-hidden", "true");
+        b.append(arr);
+        if (active) th.setAttribute("aria-sort", sort.dir === "asc" ? "ascending" : "descending");
+        b.addEventListener("click", () => {
+          sort.key = c.key;
+          sort.dir = next;
+          redraw();
+          table.querySelector(`button.sort[data-k="${c.key}"]`)?.focus();
+        });
+        th.append(b);
+      }
+      tr.append(th);
+    }
+    const thead = el("thead");
+    thead.append(tr);
+    return thead;
+  }
+  // the sort button with the keyboard's focus, to hand it back after a redraw
+  const sortFocus = (table) => (table.contains(document.activeElement) ? document.activeElement.dataset?.k : null);
+  const refocus = (table, k) => k && table.querySelector(`button.sort[data-k="${k}"]`)?.focus();
 
   // A section's fine print: one short line per rule, folded away under "The rules".
   const rules = (id, items) => {
@@ -500,22 +550,35 @@
     tabs.hidden = b.routes.length < 2;
 
     const rows = b.groups.filter((g) => g.route === state.benchRoute && (g.n || g.failed));
+    // the rank is always by average; the order shown is whichever column the reader picked
     const ranked = rows.filter((g) => g.n >= MIN_RUNS).sort((x, y) => x.avg - y.avg);
-    const few = rows.filter((g) => g.n < MIN_RUNS).sort((x, y) => y.n - x.n || (x.avg ?? 1e12) - (y.avg ?? 1e12));
+    const rank = new Map(ranked.map((g, i) => [g, i]));
+    const few = rows.filter((g) => g.n < MIN_RUNS);
     const hosts = new Set(rows.map((g) => g.host));
     const manyHosts = hosts.size > 1;
     const runs = rows.reduce((a, g) => a + g.n, 0);
     $("bench-sub").textContent = `last ${days} day${days === 1 ? "" : "s"} · ${compact(runs)} answered` + (manyHosts ? "" : ` · loop on ${hostName([...hosts][0] ?? b.host).replace(/^Self-hosted$/, "a self-hosted machine")}`);
 
     const table = $("bench-table");
+    const focused = sortFocus(table);
     table.textContent = "";
     $("bench-empty").hidden = rows.length > 0;
     if (!rows.length) return ($("bench-note").textContent = "");
-    const head = el("tr");
-    const cols = [["#", ""], ["Model", ""], ["Provider", ""], ...(manyHosts ? [["Loop on", "host"]] : []), ["Runs", "num opt"], ["Avg", "num"], ["p50", "num opt"], ["p90", "num opt"], ["vs fastest", "num"], ["Avg, and p50 to p90", "bar"]];
-    for (const [h, cls] of cols) head.append(el("th", cls, h));
-    const thead = el("thead");
-    thead.append(head);
+    const cols = [
+      { key: "rank", label: "#" },
+      { key: "model", label: "Model", get: (g) => benchModel(g.model)[0], dir: "asc", text: true },
+      { key: "provider", label: "Provider", get: (g) => PROVIDER[g.provider] ?? g.provider, dir: "asc", text: true },
+      ...(manyHosts ? [{ key: "host", label: "Loop on", cls: "host", get: (g) => hostName(g.host), dir: "asc", text: true }] : []),
+      { key: "n", label: "Runs", cls: "num opt", get: (g) => g.n },
+      { key: "avg", label: "Avg", cls: "num", get: (g) => g.avg, dir: "asc" },
+      { key: "p50", label: "p50", cls: "num opt", get: (g) => g.p50, dir: "asc" },
+      { key: "p90", label: "p90", cls: "num opt", get: (g) => g.p90, dir: "asc" },
+      { key: "vs", label: "vs fastest", cls: "num" },
+      { key: "bar", label: "Avg, and p50 to p90", cls: "bar" },
+    ];
+    const sort = state.benchSort;
+    if (!cols.some((c) => c.key === sort.key && c.get)) Object.assign(sort, { key: "avg", dir: "asc" });
+    const thead = sortHead(table, cols, sort, renderBench);
     const tbody = el("tbody");
     const max = Math.max(...rows.map((g) => g.p90 ?? 0), 1);
     const best = ranked[0]?.avg ?? null;
@@ -549,9 +612,11 @@
       tr.append(...cells);
       return tr;
     };
-    ranked.forEach((g, i) => tbody.append(row(g, i)));
-    few.forEach((g) => tbody.append(row(g, -1)));
+    const cmp = sorter(cols, sort);
+    [...ranked].sort(cmp).forEach((g) => tbody.append(row(g, rank.get(g))));
+    few.sort(cmp).forEach((g) => tbody.append(row(g, -1)));
     table.append(thead, tbody);
+    refocus(table, focused);
     const note = [];
     note.push("Time from the request reaching the backend to its answer, waiting in the queue included.");
     if (rows.length > 1) note.push("Models the owner lines up in one slot take turns, one request each, so they are measured on the same traffic.");
@@ -613,17 +678,26 @@
       empty: "No runs in " + RANGE_NAME[state.range],
     });
 
+    // by kind of request: busiest first until a column is picked
     const t = $("routes");
+    const focused = sortFocus(t);
     t.textContent = "";
     const routes = a.routes.filter((r) => r.route !== "ops");
     if (!routes.length) return;
-    const head = el("tr");
-    for (const [h, cls] of [["Request", ""], ["Runs", "num"], ["p50", "num"], ["p90", "num"], ["p50 to p90", "range"]]) head.append(el("th", cls, h));
-    const thead = el("thead");
-    thead.append(head);
+    const all = routes.reduce((s, r) => s + r.n, 0);
+    const cols = [
+      { key: "route", label: "Request", get: (r) => label(r.route), dir: "asc", text: true },
+      { key: "n", label: "Runs", cls: "num", get: (r) => r.n },
+      { key: "failed", label: "Failed", cls: "num opt", get: (r) => r.failed },
+      { key: "p50", label: "p50", cls: "num", get: (r) => r.p50 },
+      { key: "p90", label: "p90", cls: "num", get: (r) => r.p90 },
+      { key: "cost", label: "Cost / run", cls: "num opt", get: (r) => (r.n ? r.cost / r.n : null) },
+      { key: "range", label: "p50 to p90", cls: "range" },
+    ];
+    const thead = sortHead(t, cols, state.routeSort, renderAgent);
     const tbody = el("tbody");
     const max = Math.max(...routes.map((r) => r.p90 ?? 0), 1);
-    for (const r of routes) {
+    for (const r of [...routes].sort(sorter(cols, state.routeSort))) {
       const tr = el("tr");
       const bar = el("div", "rng");
       const p90 = el("i", "p90"), p50 = el("i", "p50");
@@ -633,10 +707,18 @@
       bar.title = `${label(r.route)}: p50 ${secs(r.p50)}, p90 ${secs(r.p90)}`;
       const cell = el("td", "range");
       cell.append(bar);
-      tr.append(el("td", null, label(r.route)), el("td", "num", compact(r.n)), el("td", "num", secs(r.p50)), el("td", "num", secs(r.p90)), cell);
+      const name = el("th", "name", label(r.route));
+      name.scope = "row";
+      if (label(r.route) !== r.route) name.title = r.route;
+      const runs = el("td", "num", compact(r.n));
+      runs.append(el("span", "share", pct(all ? r.n / all : 0)));
+      const failed = el("td", "num opt" + (r.failed ? " bad" : " nil"), r.failed ? compact(r.failed) : "–");
+      if (r.failed) failed.title = `${pct(r.failed / r.n)} of its runs`;
+      tr.append(name, runs, failed, el("td", "num", secs(r.p50)), el("td", "num", secs(r.p90)), el("td", "num opt", r.n ? usd(r.cost / r.n) : "–"), cell);
       tbody.append(tr);
     }
     t.append(thead, tbody);
+    refocus(t, focused);
   }
 
   // ---------------------------------------------------------------- inside a run

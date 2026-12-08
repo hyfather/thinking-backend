@@ -128,7 +128,18 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
 .routes td { padding: 9px 16px 9px 0; border-bottom: 1px solid var(--grid); vertical-align: middle; }
 .routes .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .routes td.range { width: 38%; padding-right: 0; } .routes th.range { padding-right: 0; }
-.routes tr:hover td { background: var(--wash); }
+.routes tbody tr:hover > * { background: var(--wash); }
+.routes tbody th.name { font: inherit; font-weight: 500; letter-spacing: 0; text-transform: none; color: inherit; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--grid); }
+.routes .share { display: inline-block; min-width: 4.5ch; margin-left: 8px; color: var(--text-secondary); font-size: 12px; }
+.routes td.nil { color: var(--deemph); } .routes td.bad { color: var(--critical); }
+/* a column that sorts: its heading is a button; the arrow shows on the sorted one, and on hover */
+.routes th .sort { display: inline-flex; align-items: baseline; gap: 4px; border: 0; background: none; padding: 0; margin: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
+.routes th.num .sort { flex-direction: row-reverse; }
+.routes th .sort .arr { font-size: 11px; letter-spacing: 0; opacity: 0; transition: opacity .12s; }
+.routes th .sort:hover, .routes th[aria-sort] .sort { color: var(--text-primary); }
+.routes th .sort:hover .arr, .routes th .sort:focus-visible .arr { opacity: .5; }
+.routes th[aria-sort] .sort .arr { opacity: 1; }
+.routes th .sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
 .rng { position: relative; height: 8px; }
 .rng i { position: absolute; left: 0; top: 0; height: 8px; border-radius: 0 4px 4px 0; }
 .rng .p90 { background: var(--series-1-soft); } .rng .p50 { background: var(--series-1); }
@@ -233,7 +244,7 @@ figcaption .now { margin-left: auto; font-size: 15px; font-weight: 600; font-var
   .figures { grid-template-columns: 1fr 1fr; gap: 18px 24px; }
   .facts { grid-column: 1 / -1; justify-content: start; }
   .ranges { overflow-x: auto; } .range-note { display: none; }
-  .routes td.range, .routes th.range { display: none; }
+  .routes td.range, .routes th.range, .routes .opt, .routes .share { display: none; }
   .runs th:nth-child(6), .runs td:nth-child(6), .runs th:nth-child(7), .runs td:nth-child(7), .runs th:nth-child(8), .runs td:nth-child(8) { display: none; }
 }
 
