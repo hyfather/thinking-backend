@@ -301,7 +301,7 @@
     $("reveal").hidden = true;
     qStatus("");
     qPanel.clear();
-    document.title = `Q${pad(q.id)} · Too Online`;
+    document.title = `Q${pad(q.id)} · Too Online · HTTPR`;
     if (q.id < TOTAL) new Image().src = `/quiz/q${pad(q.id + 1)}.jpg`; // warm the next picture
   }
 
@@ -416,7 +416,7 @@
   // ---------- finished ----------
   async function showDone(progress) {
     current = null;
-    document.title = "Too Online · Silicon Valley Trivia";
+    document.title = "HTTPR · Too Online, Silicon Valley Trivia";
     show("v-done");
     const score = progress?.score ?? 0;
     $("final-score").textContent = String(score);

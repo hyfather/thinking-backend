@@ -519,7 +519,7 @@
     const url = `${origin}/arena?card=${c.ref}`;
     f("share-x").href = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(shareText(c)) + "&url=" + encodeURIComponent(url);
     f("copy").onclick = () => copyText(url, f("summary"), (ok) => flash(f("copied"), ok ? "Link copied." : url));
-    if (o.title) document.title = `${c.agent}${c.agent_model ? ` (${c.agent_model})` : ""} vs. the backend · Too Online`;
+    if (o.title) document.title = `${c.agent}${c.agent_model ? ` (${c.agent_model})` : ""} vs. the backend · HTTPR`;
   }
 
   // one run's card, at the top of the page: /arena?card=<ref>
