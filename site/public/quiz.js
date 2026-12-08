@@ -95,11 +95,7 @@
   function show(view) {
     if ($("page-loader")) booted();
     for (const v of ["v-auth", "v-play", "v-done"]) $(v).hidden = v !== view;
-    $("account").hidden = $("avatar").hidden = !me;
-    if (me) {
-      $("who").textContent = me.username;
-      $("avatar").textContent = $("avatar-lg").textContent = me.username.slice(0, 1).toUpperCase();
-    }
+    window.IANav?.setMe(me); // the menu's "Signed in", on every page (nav.js)
   }
   function notice(text) {
     $("notice").hidden = !text;
@@ -276,7 +272,7 @@
     if (!p) return;
     $("bar-fill").style.width = (p.answered / TOTAL) * 100 + "%";
     $("progress-text").textContent = `${p.answered} of ${TOTAL} answered · ${p.score} right`;
-    $("who-score").textContent = `${p.score} right of ${p.answered} answered`;
+    if (me) window.IANav?.setMe(me, p);
   }
   function qStatus(text, cls, link) {
     $("q-status").className = "status" + (cls ? " " + cls : "");
@@ -471,7 +467,7 @@
     $("username").value = "";
     suggestName();
   });
-  $("logout").addEventListener("click", logout);
+  if (window.IANav) window.IANav.onLogout = logout; // the menu's "Log out" (nav.js)
   $("next").addEventListener("click", loadQuiz);
   document.addEventListener("keydown", (e) => {
     if ($("v-play").hidden || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName ?? "")) return;

@@ -22,15 +22,17 @@
 .nav-avatar { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--foreground); color: var(--background); font: 600 12px var(--font-mono); flex: none; }
 
 /* the panel */
-.nav-panel { position: absolute; right: 0; top: calc(100% + 10px); width: 360px; max-height: calc(100dvh - 76px); overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 48px -16px hsl(0 0% 0% / .24), 0 4px 12px -4px hsl(0 0% 0% / .08); z-index: 40; transform-origin: top right; }
+.nav-panel { position: absolute; right: 0; top: calc(100% + 10px); width: 360px; max-height: calc(100dvh - 76px); overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 24px 48px -16px hsl(0 0% 0% / .24), 0 4px 12px -4px hsl(0 0% 0% / .08); z-index: 40; transform-origin: top right; font: 400 14px/1.4 var(--font-sans); letter-spacing: normal; text-align: left; }
+/* the page under it sets its own type (15px on some pages, 16px on others): the panel sets its own */
+.nav-panel p { margin: 0; }
 .nav-panel.nav-in { animation: nav-in .18s cubic-bezier(.2, .8, .2, 1); }
 @keyframes nav-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
 .nav-sec + .nav-sec { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
-.nav-label { margin: 0; padding: 8px 10px 6px; font: 500 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted-foreground); }
+.nav-label { margin: 0; padding: 8px 10px 6px; font: 500 10.5px/1.4 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted-foreground); }
 
 /* a row: an icon, a name, a line on what is there, and at the end an arrow (a link) or a switch */
 .nav-item { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 12px; row-gap: 1px; align-items: center; width: 100%; margin: 0; padding: 8px 10px 8px 8px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; transition: background .12s ease; }
-.nav-item:hover, .nav-item:focus-visible { background: color-mix(in oklch, var(--foreground) 5%, transparent); }
+.nav-item:hover, .nav-item:focus-visible { background: color-mix(in oklch, var(--foreground) 4%, transparent); }
 .nav-item:focus-visible { outline-offset: -2px; }
 .nav-ico { grid-row: 1 / 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--card); color: var(--foreground); border: 1px solid var(--border); box-shadow: var(--shadow-2xs); transition: transform .15s ease; }
 .nav-ico svg { width: 18px; height: 18px; }
@@ -41,10 +43,10 @@
 .nav-go { color: var(--muted-foreground); opacity: 0; transform: translateX(-4px); transition: opacity .12s ease, transform .12s ease; }
 .nav-go svg { width: 16px; height: 16px; }
 .nav-item:hover .nav-go, .nav-item:focus-visible .nav-go { opacity: 1; transform: none; }
-/* the headline, first in the list */
-.nav-item.nav-feature .nav-ico { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
-/* where you are: the row is tinted and has no arrow (aria-current tells a screen reader) */
-.nav-item[aria-current] { background: color-mix(in oklch, var(--foreground) 5%, transparent); cursor: default; }
+/* where you are: its own background and a filled icon, unlike a hovered row, and no arrow
+   (aria-current tells a screen reader) */
+.nav-item[aria-current], .nav-item[aria-current]:hover { background: var(--secondary); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent); cursor: default; }
+.nav-item[aria-current] .nav-ico { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); transform: none; }
 .nav-item[aria-current] .nav-go { display: none; }
 
 /* the inspector: a switch that says whether its panel is up, and how many requests are out */
@@ -57,14 +59,14 @@
 .nav-insp.busy .nav-ico svg { animation: nav-blink 1.2s ease-in-out infinite; }
 @keyframes nav-blink { 50% { opacity: .35; } }
 
-/* the player (the quiz): who, how they're doing, and the account's actions */
+/* the player, on every page (nav.js): who, how they're doing, and logging out */
 .nav-who { display: flex; align-items: center; gap: 12px; margin: 0 0 4px; padding: 8px 10px 8px 8px; border-radius: 10px; background: color-mix(in oklch, var(--foreground) 4%, transparent); }
-.nav-who b { display: block; font-size: 14px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-who b { display: block; font-size: 14px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-who span:last-child { min-width: 0; }
 .nav-who .nav-d { display: block; }
 .nav-avatar.lg { width: 36px; height: 36px; font-size: 14px; }
-/* quiz.js rewrites these rows' text, so their icons are drawn here, not in the markup */
-.nav-row { display: flex; align-items: center; gap: 21px; width: 100%; margin: 0; padding: 8px 10px 8px 17px; border: 0; border-radius: 10px; background: none; color: inherit; font: 500 14px var(--font-sans); text-align: left; cursor: pointer; transition: background .12s ease; }
+/* a plain action row; its icon is drawn here, so the markup stays a word */
+.nav-row { display: flex; align-items: center; gap: 21px; width: 100%; margin: 0; padding: 8px 10px 8px 17px; border: 0; border-radius: 10px; background: none; color: inherit; font: 500 14px/1.4 var(--font-sans); text-align: left; cursor: pointer; transition: background .12s ease; }
 .nav-row::before { content: ""; flex: none; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--nav-row-ico) center / contain no-repeat; mask: var(--nav-row-ico) center / contain no-repeat; opacity: .8; }
 #logout { --nav-row-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 17 5-5-5-5'/%3E%3Cpath d='M21 12H9'/%3E%3Cpath d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/%3E%3C/svg%3E"); }
 .nav-row:hover, .nav-row:focus-visible { background: color-mix(in oklch, var(--foreground) 5%, transparent); }

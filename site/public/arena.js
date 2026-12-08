@@ -793,6 +793,7 @@
         renderTraps();
       } else if (what === "me") {
         state.me = await getJSON("/api/me");
+        window.IANav?.setMe(state.me?.user ?? null, state.me?.progress); // the menu's "Signed in" (nav.js)
         renderFame();
       }
     } catch {
