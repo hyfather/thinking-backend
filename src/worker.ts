@@ -5,7 +5,7 @@ import { hashPassword, openSecret, type SealedMap, sessionSecretOf } from "./aut
 import { expireBans } from "./bans.ts";
 import { budgetForOps, estimateUsd, readBudget, recordSpend } from "./budget.ts";
 import { cacheKey, cachePut } from "./cache.ts";
-import { type AppConfig, type Config, config, effectiveModels, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
+import { type AppConfig, type Config, config, effectiveModels, levelSettings, loadApp, rotationOf, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, knobDefaults, type Knobs, noteEdgeRoute, openDb } from "./db.ts";
 import { decoysOn, finishDecoy, wantsDecoy } from "./decoy.ts";
 import { decideHandUp, type DuressRun, duressForOps, duressOn, handUpBlock, handUpGate, noteHandedUp, parsePrior, type Prior, verdictOf } from "./duress.ts";
@@ -214,15 +214,8 @@ export class Worker {
   // the release doesn't set up runs the calm model, and so takes turns over the calm slot's.
   rotationFor(kind: "http" | "ops" | "admin", route: RouteConfig | null, level: Level = "calm"): { slot: string; models: string[] } | null {
     if (kind === "admin") return null;
-    const rot = this.app.rotation;
-    if (!rot) return null;
     const head = kind === "ops" ? this.app.ops_model : levelSettings(this.app, route, level).model;
-    const slot = kind === "ops" ? "ops" : level === "calm" ? "default" : level;
-    for (const s of [slot, ...(slot === "elevated" || slot === "attack" ? ["default"] : [])] as const) {
-      const list = rot[s as keyof typeof rot];
-      if (list && list.length > 1 && list[0] === head) return { slot: s, models: list };
-    }
-    return null;
+    return rotationOf(this.app, head, kind === "ops" ? "ops" : level === "calm" ? "default" : level);
   }
 
   // Whose turn it is in a slot that takes turns: the next model in its list, or undefined (the

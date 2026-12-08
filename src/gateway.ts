@@ -9,7 +9,7 @@ import { modelProvider, sharedCatalog } from "./aigateway.ts";
 import { clearSessionCookie, passwordIn, readSession, redactBody, type SealedMap, sealSecret, sessionCookie, sessionSecretOf } from "./auth.ts";
 import { addrKey, BudgetMonitor, type Verdict } from "./budget.ts";
 import { cacheGet, cacheInvalidateAll, cacheKey, cachePut } from "./cache.ts";
-import { type AppConfig, type Config, config, levelSettings, loadApp, matchRoute, type RouteConfig } from "./config.ts";
+import { type AppConfig, type Config, config, levelSettings, loadApp, rotationOf, matchRoute, type RouteConfig } from "./config.ts";
 import { type DB, event, getKnobs, heartbeat, type Knobs, knobDefaults, noteEdgeRoute, openDb } from "./db.ts";
 import { browserCrossSite, CanaryIndex, type CanaryHit, decoyAllowed, decoySummary, findCanary, requestParts, robotsTraps, tripCanary } from "./decoy.ts";
 import { duressSummary } from "./duress.ts";
@@ -793,7 +793,9 @@ export function createGateway({ db, store, cfg, app: initialApp, serveStatic = f
       held_until: hold?.until ?? null,
       ladder: LEVELS.map((l) => {
         const m = levelSettings(app, null, l);
-        return { level: l, model: m.model, label: modelLabel(m.model), effort: m.effort, advisor_model: m.advisor_model, ops_every_s: opsEvery(l, cfg.opsIntervalS, app.levels) };
+        // models: every model the level's requests take turns over (round robin), first to last
+        const models = rotationOf(app, m.model, l === "calm" ? "default" : l)?.models ?? [m.model];
+        return { level: l, model: m.model, models, label: modelLabel(m.model), effort: m.effort, advisor_model: m.advisor_model, ops_every_s: opsEvery(l, cfg.opsIntervalS, app.levels) };
       }),
       runs_1h: runs,
       changes,

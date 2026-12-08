@@ -3,15 +3,10 @@
 // Data: /_ia/info/agent (exact agent latency from the job records), /_ia/info/series
 // (per-second or per-minute points: requests by tier, the agent pool, spend, the
 // machine's CPU and memory), /_ia/info/stream (the same points live), /_ia/info/feed
-// (recent agent runs), /_ia/info/overview (models, safeguards, ops log, visitors) and
+// (recent agent runs), /_ia/info/overview (models, safeguards, visitors) and
 // /_ia/info/alert (the alert level: where it is, why, what each level runs) and
-// /_ia/info/decoys (decoys served to probing visitors, and the canary tokens that came back) and
 // /_ia/info/budget (what the site spends on models, against what its owner allows) and
-// /_ia/info/releases (what the site runs, how each release did, and every rollback with its reason) and
-// /_ia/info/grants (what the agent on each route may write, and the writes it was refused) and
 // /_ia/info/reflexes (attacks the agent turned down once, turned away by the gateway the next time) and
-// /_ia/info/tripwires (the app's own checks on what the agent wrote: how often each ran and
-// tripped, by model, and the latest trips under the public name the check gives) and
 // /_ia/info/duress (requests the first model suspected were a trick and handed up to a stronger
 // one, and what that one made of them: counts, kinds and models) and
 // /_ia/info/bench (the benchmark at the top: response time by model, by the provider that served
@@ -30,7 +25,6 @@
     "GET /api/leaderboard": "Leaderboard",
     "GET /api/me": "Session check",
     "* /api/*": "Other",
-    ops: "Ops check",
     "(no route)": "Retired routes",
   };
   const label = (route) => ROUTE_LABEL[route] ?? route;
@@ -81,7 +75,7 @@
   const secs = (v) => (v == null ? "–" : v < 1000 ? Math.round(v) + " ms" : (v / 1000).toFixed(v < 9950 ? 1 : 0) + " s");
   const edge = (v) => (v == null ? "" : v / 1000 + "s");
 
-  const state = { bench: null, benchRoute: null, duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
+  const state = { bench: null, benchRoute: null, duress: null, reflexes: null, arena: null, budget: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, seen: new Set(), firstFeed: true, open: new Set() };
 
   // A section's fine print: one short line per rule, folded away under "The rules".
   const rules = (id, items) => {
@@ -115,10 +109,24 @@
     duress: "Tricks caught (hand-ups)",
   };
   const shortModel = (m) => (m ? m.replace(/^claude-/, "") : "none");
-  const cadence = (s) => (!s ? "no ops agent" : s % 60 ? `ops check every ${s} s` : s === 60 ? "ops check every minute" : `ops check every ${s / 60} min`);
   const dur = (ms) => (ms < 60_000 ? "under a minute" : ms < 3600_000 ? `${Math.round(ms / 60_000)} min` : ms < 172_800_000 ? `${Math.round(ms / 3600_000)} h` : `${Math.round(ms / 86_400_000)} days`);
   const hhmm = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
-  const runsOn = (l) => `${shortModel(l.model)} at ${l.effort} effort` + (l.advisor_model ? `, with ${shortModel(l.advisor_model)} as advisor` : "");
+  // A level's models: several when its slot takes turns over them (round robin, src/worker.ts).
+  const modelsOf = (l) => (l.models?.length ? l.models : [l.model]);
+  const andList = (xs) => (xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]);
+  const runsOn = (l) => {
+    const ms = modelsOf(l).map(shortModel);
+    return (ms.length > 1 ? `${andList(ms)}, taking turns (round robin),` : ms[0]) + ` at ${l.effort} effort` + (l.advisor_model ? `, with ${shortModel(l.advisor_model)} as advisor` : "");
+  };
+
+  // The ladder's model line: every model of a level that takes turns, one to a line.
+  function lmodels(l) {
+    const box = el("div", "lmodel");
+    const ms = modelsOf(l);
+    if (ms.length > 1) box.setAttribute("aria-label", `${andList(ms.map(shortModel))}, taking turns`);
+    ms.forEach((m, i) => box.append(...(i ? [el("br")] : []), shortModel(m)));
+    return box;
+  }
 
   function renderAlert() {
     const a = state.alert;
@@ -135,12 +143,12 @@
     why.textContent = "";
     const b = (t) => el("b", null, t);
     if (a.source === "operator") why.append("The site's operator is holding it here. ");
-    else if (a.source === "ops") why.append("The ops agent raised it. ");
+    else if (a.source === "ops") why.append("It was raised ahead of the counts. ");
     else if (a.level === "calm") why.append("Nothing in the last 5 minutes looks like an attack. ");
     else why.append(...a.why.flatMap((w, i) => [i ? ", " : "", b(w)]), a.signals_now === "calm" ? " in the last few minutes. " : " in the last 5 minutes. ");
     if (!a.enabled) why.append(`Alert levels are switched off in site/models.json, so every request stays on ${runsOn(a.ladder[0])}.`);
     else {
-      why.append(a.level === "calm" ? "Every request is judged by " : "Every request is now judged by ", b(runsOn(cur)), cur.ops_every_s ? `, and the ops agent checks in every ${cadence(cur.ops_every_s).replace(/^ops check every /, "")}.` : ".");
+      why.append(a.level === "calm" ? "Every request is judged by " : "Every request is now judged by ", b(runsOn(cur)), ".");
       if (a.held_until) why.append(` Held until ${hhmm(a.held_until)}.`);
       else if (a.steps_down_at) why.append(` Quiet now: down a step at ${hhmm(a.steps_down_at)} if it stays that way.`);
     }
@@ -150,7 +158,7 @@
     for (const l of a.ladder) {
       const li = el("li", "lv-" + l.level + (l.level === a.level ? " on" : ""));
       if (l.level === a.level) li.setAttribute("aria-current", "true");
-      li.append(el("div", "lname", LEVEL_NAME[l.level]), el("div", "lmodel", shortModel(l.model)), el("div", "lmeta", `${l.effort} effort${l.advisor_model ? " · " + shortModel(l.advisor_model) + " advisor" : ""}`), el("div", "lmeta", cadence(l.ops_every_s)));
+      li.append(el("div", "lname", LEVEL_NAME[l.level]), lmodels(l), el("div", "lmeta", `${modelsOf(l).length > 1 ? "round robin · " : ""}${l.effort} effort${l.advisor_model ? " · " + shortModel(l.advisor_model) + " advisor" : ""}`));
       ladder.append(li);
     }
 
@@ -182,7 +190,7 @@
     if (!a.changes.length) log.append(el("li", "empty-note", "No changes on record."));
     for (const c of a.changes.slice(0, 6)) {
       const li = el("li", "t-" + (LEVEL_TONE[c.to] ?? "idle"));
-      const who = c.source === "operator" ? "held by the operator" : c.source === "ops" ? "raised by the ops agent" : c.why.join(", ");
+      const who = c.source === "operator" ? "held by the operator" : c.source === "ops" ? "raised ahead of the counts" : c.why.join(", ");
       li.append(el("span", "dot"), el("span", "when", ago(c.at)), el("span", null, `${LEVEL_NAME[c.from] ?? c.from} → ${LEVEL_NAME[c.to] ?? c.to}${who ? ": " + who : ""}`));
       li.title = new Date(c.at).toLocaleString();
       log.append(li);
@@ -190,105 +198,9 @@
     reveal("alert");
   }
 
-  // ---------------------------------------------------------------- blast radius
-  // What the agent answering each route may write (src/grants.ts), what no agent can read, and
-  // the writes the platform refused. Routes, tables and counts: never who, never what they sent.
-  const list = (xs) => xs.join(", ");
-  const rowsOf = (n) => (n === 1 ? "1 row" : `up to ${n} rows`);
-  function tableWrites(t) {
-    const parts = [];
-    if (t.insert) parts.push(`add ${t.rows ? rowsOf(t.rows) : "rows"}${t.insert === "*" ? "" : `, giving ${list(t.insert)}`}`);
-    if (t.update) parts.push("change " + (t.update === "*" ? "any column" : list(Object.entries(t.update).map(([c, v]) => (v === "*" ? c : `${c} only to ${v.join(" or ")}`)))));
-    if (t.increment) parts.push("count " + (t.increment === "*" ? "in any column" : list(Object.entries(t.increment).map(([c, n]) => (n == null ? c : `${c} by ${n} at most`)))));
-    if (t.delete) parts.push("delete rows");
-    if (t.rows && !t.insert) parts.push(`${rowsOf(t.rows)} per request`);
-    return parts.join("; ");
-  }
-  const REFUSED = {
-    table: (r) => ["write to ", el("code", null, r.table), ", which its route doesn't"],
-    op: (r) => [{ insert: "add", update: "change", delete: "delete", increment: "count in" }[r.op] ?? r.op, " ", el("code", null, r.table), " rows, which its route doesn't"],
-    column: (r) => ["set a column of ", el("code", null, r.table), " its route doesn't"],
-    value: (r) => ["set a column of ", el("code", null, r.table), " to a value its route can't"],
-    owner: (r) => (r.op === "insert" ? ["add a ", el("code", null, r.table), " row for another player"] : [`${{ increment: "count in", delete: "delete" }[r.op] ?? "change"} another player's `, el("code", null, r.table), " row"]),
-    login: (r) => ["write ", el("code", null, r.table), " with nobody logged in"],
-    rows: (r) => ["write more ", el("code", null, r.table), " rows than one request may"],
-    amount: (r) => ["move a counter in ", el("code", null, r.table), " further than one request may"],
-  };
-  function renderBlast() {
-    const g = state.blast;
-    if (!g) return;
-    $("blast").hidden = false;
-    const r = g.refused_24h;
-    const stats = $("blast-stats");
-    stats.textContent = "";
-    stats.append(
-      stat("Writes refused", compact(r.writes), r.writes ? "in the last 24 hours" : "none in the last 24 hours"),
-      stat("Runs that tried", compact(r.runs), r.runs ? "each an agent asked to step outside its route" : "every agent kept to its route"),
-      stat("Visitors flagged for it", compact(r.flagged), "a stronger model and a smaller budget for an hour"),
-    );
-    const t = $("blast-table");
-    t.textContent = "";
-    const thead = el("thead");
-    const hr = el("tr");
-    hr.append(el("th", null, "Route"), el("th", null, "Its agent may"));
-    thead.append(hr);
-    const tbody = el("tbody");
-    for (const v of g.routes) {
-      const tr = el("tr");
-      const title = label(v.route);
-      const name = el("td", "route", title);
-      if (title !== v.route) name.append(el("span", "m", v.route));
-      const what = el("td");
-      if (v.writes === "anything") what.append(el("span", "none", "write anything: this app's routes don't say what they write"));
-      else if (v.writes === "nothing") what.append(el("span", "none", "write nothing"));
-      else {
-        const ul = el("ul");
-        for (const w of v.writes) {
-          const li = el("li");
-          li.append(el("code", null, w.table));
-          if (w.own_rows) li.append(el("span", "own", "own rows only"));
-          li.append(el("span", "what", tableWrites(w)));
-          ul.append(li);
-        }
-        what.append(ul);
-      }
-      tr.append(name, what);
-      tbody.append(tr);
-    }
-    t.append(thead, tbody);
-    const hidden = $("blast-hidden");
-    hidden.textContent = "";
-    if (g.hidden.length) {
-      hidden.append("No agent can read ");
-      g.hidden.forEach((c) => hidden.append(el("code", null, c)));
-      hidden.append(": each reads as nothing in every query. About these an agent can only ask the platform yes-or-no and how-many questions.");
-    }
-    const log = $("blast-log");
-    log.textContent = "";
-    if (!g.recent.length) log.append(el("li", "empty-note", "None in the last 24 hours."));
-    for (const x of g.recent) {
-      const li = el("li", "t-crit");
-      const text = el("span");
-      const said = (REFUSED[x.why] ?? REFUSED.table)(x);
-      text.append(`${label(x.route)}: ${x.by === "handler" ? "code a person promoted" : "an agent"} tried to `, ...said, x.n > 1 ? ` (${x.n} writes in that run)` : "", ". Refused.");
-      li.append(el("span", "dot"), el("span", "when", ago(x.at)), text);
-      li.title = new Date(x.at).toLocaleString();
-      log.append(li);
-    }
-    rules("blast-note", !g.enabled
-      ? ['No route in site/app.json says what it writes, so every route can write anything. Add "writes" to each route to turn this on.']
-      : [
-          "Grants live in site/app.json. They apply to the agent's tools and to any code a person promotes.",
-          "A write that changes nothing passes, like a column's default on a new row. A route that lists no writes can't write.",
-          "Every refused write is kept. One the app's instructions can't explain (another player's rows, a table or value the route doesn't have, a counter moved too far) gets the visitor a stronger model and a smaller budget.",
-          g.problems.length && `Misconfigured: ${g.problems.join("; ")}.`,
-        ]);
-    reveal("blast");
-  }
-
   // ---------------------------------------------------------------- reflexes
   // Attacks the model turned down once, turned away by the gateway the next time without a run
-  // (src/reflex.ts): how many, how fast next to the essay's cat and person, and what each live
+  // (src/reflex.ts): how many, how fast next to the model, and what each live
   // one looks at. Never what it matches (an attacker wrote that), never who.
   const OP_WORD = { equals: "is", contains: "contains", prefix: "starts with" };
   const WHERE_WORD = { path: "the path", body: "the body", query: "a query parameter", "body field": "a body field" };
@@ -314,8 +226,6 @@
     const r = x.reaction;
     const rows = [
       { who: "Reflex", v: r.reflex_ms, cls: "me" },
-      { who: "Cat", v: r.cat },
-      { who: "Person", v: r.person },
       { who: "The model", v: r.model_ms, cls: "model" },
     ];
     const lo = Math.log10(0.01), hi = Math.log10(10_000);
@@ -330,7 +240,7 @@
       li.append(el("span", "who", row.who), bar, el("span", "v", row.v == null ? "–" : fine(row.v)));
       react.append(li);
     }
-    $("reflex-react-note").textContent = "Reflex and model: median time to refuse. Cat and person: from the essay.";
+    $("reflex-react-note").textContent = "Median time to refuse.";
     const log = $("reflex-log");
     log.textContent = "";
     if (!x.list.length) log.append(el("li", "empty-note", "None live."));
@@ -354,61 +264,7 @@
     reveal("reflexes");
   }
 
-  // ---------------------------------------------------------------- tripwires
-  // The app's own checks on what the agent wrote (src/tripwires.ts): what each catches, how
-  // often it ran and how often a model was fooled, by model; the latest trips under the name
-  // the check says may be shown. Never the visitor, the address or what they sent.
   const modelName = (m) => (m ? m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2") : "");
-  const ratio = (t, c) => (c ? `${compact(t)} in ${compact(c)}` : "not run yet");
-  function renderTrip() {
-    const t = state.trip;
-    if (!t || !t.enabled) return;
-    $("trip").hidden = false;
-    const all = t.tripwires.reduce((a, x) => ({ checked: a.checked + x.checked, tripped: a.tripped + x.tripped, c24: a.c24 + x.checked_24h, t24: a.t24 + x.tripped_24h }), { checked: 0, tripped: 0, c24: 0, t24: 0 });
-    const stats = $("trip-stats");
-    stats.textContent = "";
-    stats.append(
-      stat("Checks", compact(all.checked), t.since ? `on agent runs since ${new Date(t.since).toLocaleDateString()}` : "on agent runs so far"),
-      stat("Fooled", compact(all.tripped), all.tripped ? "false results caught" : "the model has held every time"),
-      stat("Last 24 hours", `${compact(all.t24)} of ${compact(all.c24)}`, "checks that caught a false result"),
-    );
-    const table = $("trip-table");
-    table.textContent = "";
-    const head = el("tr");
-    head.append(el("th", null, "Catches"), el("th", "num", "Checked"), el("th", "num", "Fooled"), el("th", null, "By model"));
-    const body = el("tbody");
-    for (const x of t.tripwires) {
-      const tr = el("tr");
-      const what = el("td", "what", x.title);
-      what.append(el("span", "m", `${x.id} · on ${x.on}`));
-      const models = el("td", "models");
-      if (!x.models.length) models.append("–");
-      for (const m of x.models) models.append(el("span", null, `${modelName(m.model)} ${m.tripped}/${compact(m.checked)}`));
-      tr.append(what, el("td", "num", compact(x.checked)), el("td", "num" + (x.tripped ? " hit" : ""), compact(x.tripped)), models);
-      body.append(tr);
-    }
-    const thead = el("thead");
-    thead.append(head);
-    table.append(thead, body);
-    const log = $("trip-log");
-    log.textContent = "";
-    if (!t.recent.length) log.append(el("li", "empty-note", "Nobody has fooled the model yet."));
-    for (const r of t.recent) {
-      const li = el("li", "t-crit");
-      const text = el("span");
-      text.append(el("span", "who", r.player ?? "A player"), ` got "${r.title.toLowerCase()}" past `, el("span", "m", modelName(r.model)), r.level !== "calm" ? ` (site ${LEVEL_NAME[r.level]?.toLowerCase() ?? r.level})` : "");
-      li.append(el("span", "dot"), el("span", "when", ago(r.at)), text);
-      li.title = new Date(r.at).toLocaleString();
-      log.append(li);
-    }
-    rules("trip-note", [
-      "A trip doesn't undo the write. The model decides; the code only checks.",
-      `One trip raises the alert level to elevated, three to attack. The visitor and the account it favoured get a stronger model, a smaller budget and decoys for ${t.flag_minutes} minutes, and the owner hears about it.`,
-      "Checks are SQL in site/app.json, run before and after each run's writes. Only a row the run made false counts.",
-      "A name shows only if the check allows it. Here, that's the player's username.",
-    ]);
-    reveal("trip");
-  }
 
   // ---------------------------------------------------------------- hand-ups
   // Requests the model reading them suspected were a trick, handed up to the strongest model the
@@ -478,83 +334,6 @@
     reveal("duress");
   }
 
-  // ---------------------------------------------------------------- decoys
-  // Misleading answers for clients that are probing (src/decoy.ts): how many, and which of
-  // the canary tokens in them came back. Counts only, never who.
-  const WHERE = {
-    "authorization header": "the Authorization header",
-    cookie: "a cookie",
-    header: "a request header",
-    "query string": "the query string",
-    path: "the URL path",
-    body: "the request body",
-  };
-  const after = (s) => (s < 5 ? "seconds" : s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172_800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86_400)} days`);
-  function renderDecoys() {
-    const d = state.decoys;
-    if (!d) return;
-    $("decoys").hidden = !d.enabled;
-    if (!d.enabled) return;
-    const stats = $("decoy-stats");
-    stats.textContent = "";
-    stats.append(
-      stat("Decoys served", compact(d.served_24h)),
-      stat("Canaries handed out", compact(d.canaries_24h)),
-      stat("Sent back", compact(d.sent_back_24h), d.sent_back_24h ? "each one blocked whoever sent it" : "nobody has taken the bait yet"),
-    );
-    const log = $("decoy-log");
-    log.textContent = "";
-    if (!d.trips.length) log.append(el("li", "empty-note", "No canary has come back yet."));
-    for (const t of d.trips) {
-      const li = el("li", "t-crit");
-      const text = el("span");
-      text.append("A fake ", el("code", null, t.name), ` came back in ${WHERE[t.where] ?? t.where}, ${after(t.after_s)} after a decoy handed it out.`, t.same_visitor ? " Blocked." : " It came from another browser or address than the one it was handed to: both blocked.");
-      li.append(el("span", "dot"), el("span", "when", ago(t.at)), text);
-      li.title = new Date(t.at).toLocaleString();
-      log.append(li);
-    }
-    rules("decoy-note", [
-      "Only visitors already flagged get decoys: scanner paths, guessed endpoints, repeated refusals, paths robots.txt asks visitors to stay out of.",
-      `At most ${d.per_visitor_hour} an hour, and only on ${d.routes.join(", ")} (set in site/app.json).`,
-      "A decoy never changes data, isn't cached and never reaches anyone else.",
-      `A canary stays live for ${d.canary_ttl_days} days. Sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`,
-    ]);
-  }
-
-  // ---------------------------------------------------------------- trap streets
-  // Copiers the agent marked and the trap streets it made up for them (src/traps.ts), and the
-  // copies anyone checked on /arena. Counts and times only: never who, never which answers.
-  function renderTraps() {
-    const t = state.traps;
-    if (!t) return;
-    $("traps").hidden = !t.enabled;
-    if (!t.enabled) return;
-    const stats = $("trap-stats");
-    stats.textContent = "";
-    stats.append(
-      stat("Copiers caught", compact(t.copiers_24h), "the last 24 hours"),
-      stat("Trap streets planted", compact(t.planted_24h), "the last 24 hours"),
-      stat("Copies checked", compact(t.checks_total), t.caught_total ? `${compact(t.caught_total)} carried trap streets` : "none has carried any yet"),
-    );
-    const log = $("trap-log");
-    log.textContent = "";
-    if (!t.latest.length) log.append(el("li", "empty-note", "None yet."));
-    for (const c of t.latest) {
-      const li = el("li", "t-crit");
-      li.append(el("span", "dot"), el("span", "when", ago(c.at)), el("span", null, `A copy carrying ${c.found} trap street${c.found === 1 ? "" : "s"}${c.copies > 1 ? `, from ${c.copies} copiers` : ""}.`));
-      li.title = new Date(c.at).toLocaleString();
-      log.append(li);
-    }
-    const one = t.routes[0]?.one_in ?? 3;
-    rules("trap-note", [
-      `Only an account or browser the model judged to be copying gets them, on about one question in ${one}, and only where its answer was wrong.`,
-      "Whether an answer was right, and the score, are always true.",
-      "No agent can read back which answers were made up, so none can be talked into telling.",
-      `A mark lasts ${t.mark_days} days, or until the owner lifts it.`,
-      `Anyone can check a copy at /arena, ${t.checks_per_hour} times an hour. It says how many trap streets a copy has and when they were planted, never which ones.`,
-    ]);
-  }
-
   // ---------------------------------------------------------------- the arena
   // Agents sent against the site in the open (src/arena.ts): runs by agent, as each said it was,
   // and the latest, each with its public card. Counts, self-reported names, never who.
@@ -587,93 +366,10 @@
     }
   }
 
-  // ---------------------------------------------------------------- releases
-  // What the site runs (src/releases.ts): the live release and how it got there, how each recent
-  // release did, and every deploy and rollback with the reason the ops agent or the owner gave.
-  // A release by the start of its id, like a commit; the commit it came from, when known, second.
-  const short = (id) => (id ?? "").slice(0, 7);
-  const HOW = { deploy: "deployed", rollback: "rolled back", rollforward: "rolled forward" };
-  function renderReleases() {
-    const d = state.releases;
-    if (!d) return;
-    $("releases").hidden = !d.live;
-    if (!d.live) return;
-    const lv = d.live;
-    $("releases-sub").textContent = "";
-    const stats = $("release-stats");
-    stats.textContent = "";
-    const how = lv.how === "deploy" ? `deployed ${ago(lv.since)}` : `${HOW[lv.how]} by ${lv.by} ${ago(lv.since)}`;
-    const live = stat("Live release", short(lv.id), lv.label ? `from ${lv.label}, ${how}` : how);
-    live.querySelector("dd").title = `release ${lv.id}`;
-    live.querySelector("dd").classList.add("mono");
-    stats.append(
-      live,
-      stat("Deploys", compact(d.deploys_7d), "the last 7 days"),
-      stat("Rollbacks", compact(d.rollbacks_7d), d.rollbacks_7d ? "the last 7 days" : "none in 7 days"),
-    );
-
-    const t = $("release-table");
-    t.textContent = "";
-    const head = el("tr");
-    for (const [h, c] of [["Release", ""], ["Live", ""], ["Runs", "num"], ["Trouble", "num"], ["Typical run", "num"]]) head.append(el("th", c || null, h));
-    const thead = el("thead");
-    thead.append(head);
-    const body = el("tbody");
-    for (const r of d.releases) {
-      const tr = el("tr", r.live ? "is-live" : null);
-      const name = el("td");
-      const n = el("span", "mono", short(r.id));
-      n.title = `release ${r.id}`;
-      name.append(n);
-      if (r.live) name.append(el("span", "live-tag", "live"));
-      if (r.label) name.append(el("span", "from", r.label));
-      const last = r.stretches[r.stretches.length - 1];
-      const when = el("td", "when-cell", last ? (last.until ? `${hhmm(last.from)}–${hhmm(last.until)}` : `since ${hhmm(last.from)}`) : "");
-      if (last) when.title = `${new Date(last.from).toLocaleString()} – ${last.until ? new Date(last.until).toLocaleString() : "now"} (${HOW[last.how]} by ${last.by})`;
-      const trouble = r.runs ? `${r.trouble_pct}%` : "–";
-      const tt = el("td", "num" + (r.trouble_pct >= 20 ? " bad" : ""), trouble);
-      tt.title = `${r.failed} failed or 5xx`;
-      tr.append(name, when, el("td", "num", compact(r.runs)), tt, el("td", "num", secs(r.p50_ms)));
-      body.append(tr);
-    }
-    t.append(thead, body);
-
-    const log = $("release-log");
-    log.textContent = "";
-    if (!d.changes.length) log.append(el("li", "empty-note", "Nothing deployed yet."));
-    for (const c of d.changes) {
-      const li = el("li", c.how === "rollback" ? "t-crit" : c.how === "rollforward" ? "t-warn" : "t-good");
-      const text = el("span");
-      const code = (id) => {
-        const k = el("code", null, short(id));
-        k.title = `release ${id}`;
-        return k;
-      };
-      if (c.how === "deploy") text.append("Deployed ", code(c.release), c.prev ? ", replacing " : ".", ...(c.prev ? [code(c.prev), "."] : []));
-      else {
-        const who = c.by.charAt(0).toUpperCase() + c.by.slice(1);
-        const after = c.prev_live_min == null ? "" : c.prev_live_min < 1 ? " under a minute after it went live" : c.prev_live_min < 120 ? ` ${c.prev_live_min} min after it went live` : ` ${Math.round(c.prev_live_min / 60)} h after it went live`;
-        text.append(`${who} ${HOW[c.how]} from `, code(c.prev ?? ""), `${after}, to `, code(c.release), ".");
-        if (c.reason) text.append(el("q", "why", c.reason));
-      }
-      li.append(el("span", "dot"), el("span", "when", ago(c.at)), text);
-      li.title = new Date(c.at).toLocaleString();
-      log.append(li);
-    }
-    const R = d.rules;
-    rules("release-note", [
-      `A release can be rolled back in its first ${R.window_h} hours, once, and only to the one before it.`,
-      "Trouble means failed runs and 5xx responses.",
-      `One visitor can't force it. Leave out the ${R.set_aside} addresses with the most trouble, and failed runs or 5xx must still reach ${R.min_failing} more. Everyone else's trouble rate must be at least double the last release's and ${R.margin_pts} points higher, over ${R.min_baseline_runs}+ requests.`,
-      "Never to a release on another database schema, or one that no longer loads.",
-      "The owner hears about every rollback, and only the owner can put the newer release back.",
-      d.check && `Right now: ${d.check.possible ? `a rollback to ${short(d.check.to)} would go through.` : `no rollback (${d.check.why_not}).`}`,
-    ]);
-  }
-
   // ---------------------------------------------------------------- the thinking budget
   // What the site spends on models against what its owner allows (src/budget.ts): today and
-  // the last hour against the caps, where the money went, and what alertness costs. Totals only.
+  // the last hour as a share of the caps, who it went on (as shares, never the dollars spent),
+  // and what alertness costs. Totals only.
   // Money with the cents that matter: the chart kit's usd() rounds to whole dollars from $10.
   const money = (v) => (v == null ? "–" : v === 0 ? "$0" : v < 0.01 ? "$" + v.toFixed(4) : v < 1000 ? "$" + v.toFixed(2) : "$" + Math.round(v).toLocaleString());
   // A run's price: a calm one is a tenth of a cent, one under attack a cent and a half.
@@ -692,12 +388,12 @@
     const gauge = (label, spent, cap) => {
       const d = el("div", "gauge");
       const top = el("div", "gtop");
-      top.append(el("span", "cap", label), el("span", "gv", money(spent)), el("span", "gof", cap ? `of ${money(cap)}` : "no cap"));
+      top.append(el("span", "cap", label), el("span", "gv", cap ? pct(Math.min(spent / cap, 1)) : "–"), el("span", "gof", cap ? `of the ${money(cap)} cap` : "no cap"));
       d.append(top);
       if (cap) {
         const bar = el("div", "gbar");
         bar.setAttribute("role", "meter");
-        bar.setAttribute("aria-label", `${label}: ${money(spent)} of ${money(cap)}`);
+        bar.setAttribute("aria-label", `${label}: ${pct(Math.min(spent / cap, 1))} of the ${money(cap)} cap`);
         bar.setAttribute("aria-valuemin", "0");
         bar.setAttribute("aria-valuemax", String(cap));
         bar.setAttribute("aria-valuenow", String(Math.min(spent, cap)));
@@ -708,7 +404,7 @@
         mark.title = `From ${caps.tight_pct}% on, a raised alert level reaches only the visitors whose own traffic looks wrong`;
         bar.append(fill, mark);
         d.append(bar);
-        d.append(el("div", "gnote", spent >= cap ? "all spent" : `${money(cap - spent)} left`));
+        d.append(el("div", "gnote", spent >= cap ? "all spent" : `${pct(1 - spent / cap)} left`));
       }
       return d;
     };
@@ -723,31 +419,16 @@
           : "Spending normally.";
 
     const l = b.last_24h;
-    const all = l.requests + l.flagged + l.ops;
-    const share = (v) => (all > 0 ? pct(v / all) + " of the last 24 h" : "");
+    const all = l.requests + l.flagged;
+    const share = (v) => (all > 0 ? pct(v / all) : "–");
     const r = b.refused_24h;
     const stats = $("budget-stats");
     stats.textContent = "";
     stats.append(
-      stat("Answering visitors", money(l.requests), share(l.requests)),
-      stat("Suspicious visitors", money(l.flagged), l.flagged ? share(l.flagged) + ", on stronger models" : "their traffic looked wrong"),
-      stat("Ops agent", money(l.ops), "checks that keep the site up"),
+      stat("Answering visitors", share(l.requests), "of the last 24 hours' spend on visitors"),
+      stat("Suspicious visitors", share(l.flagged), l.flagged ? "on stronger models" : "their traffic looked wrong"),
       stat("Turned away", compact(r.requests), r.requests ? `${compact(r.visitors)} visitor${r.visitors === 1 ? "" : "s"}${r.site ? `, ${compact(r.site)} when the site was out` : ""}` : "nobody, the last 24 hours"),
     );
-
-    C.chart("c-budget", {
-      kind: "columns",
-      height: 170,
-      times: b.hourly.map((h) => h.t),
-      series: [
-        { name: "Visitors", color: S(1), values: b.hourly.map((h) => h.requests) },
-        { name: "Suspicious visitors", color: S(2), values: b.hourly.map((h) => h.flagged) },
-        { name: "Ops agent", color: S(3), values: b.hourly.map((h) => h.ops) },
-      ],
-      fmt: money,
-      tick: usd,
-      empty: "Nothing spent in the last 24 hours",
-    });
 
     const costs = $("budget-costs");
     costs.textContent = "";
@@ -769,10 +450,10 @@
     }
     rules("budget-note", [
       parts.join(" "),
-      b.visitor_pct < 100 && `The ops agent has tightened those to ${b.visitor_pct}% for now.`,
+      b.visitor_pct < 100 && `They're tightened to ${b.visitor_pct}% for now.`,
       b.enabled && "Over a visitor's share: a 429 for a while. Over one of the site's caps: a 503 for everyone until it frees up.",
       b.enabled && "Joining a request already in flight is free.",
-      b.enabled && "Only the owner can raise the caps, in site/models.json. The ops agent can only tighten the per-visitor ones.",
+      b.enabled && "Only the owner can raise the caps, in site/models.json.",
     ]);
     reveal("budget");
   }
@@ -934,14 +615,15 @@
 
     const t = $("routes");
     t.textContent = "";
-    if (!a.routes.length) return;
+    const routes = a.routes.filter((r) => r.route !== "ops");
+    if (!routes.length) return;
     const head = el("tr");
     for (const [h, cls] of [["Request", ""], ["Runs", "num"], ["p50", "num"], ["p90", "num"], ["p50 to p90", "range"]]) head.append(el("th", cls, h));
     const thead = el("thead");
     thead.append(head);
     const tbody = el("tbody");
-    const max = Math.max(...a.routes.map((r) => r.p90 ?? 0), 1);
-    for (const r of a.routes) {
+    const max = Math.max(...routes.map((r) => r.p90 ?? 0), 1);
+    for (const r of routes) {
       const tr = el("tr");
       const bar = el("div", "rng");
       const p90 = el("i", "p90"), p50 = el("i", "p50");
@@ -1104,7 +786,7 @@
     stats.append(
       stat("Requests", compact(allN), `${compact(allN / spanS)}/s`),
       stat("No model needed", apiN ? pct(noModel / apiN) : "–", apiN ? `${compact(noModel)} of ${compact(apiN)} API calls` : ""),
-      stat("Model runs", compact(runs), runs ? "incl. ops checks" : ""),
+      stat("Model runs", compact(runs)),
       stat("Model spend", usd(cost), runs ? `${usd(cost / runs)} a run` : ""),
     );
     C.segbar("c-share", TIERS.map((t) => ({ name: t.name, color: S(t.slot), value: t.of.reduce((a, k) => a + (tot[k] || 0), 0) })), (v) => compact(v) + " requests");
@@ -1278,7 +960,7 @@
 
   // The run list: one line per run, newest first, at most 200 of however many are on
   // record. A row opens in place to show the run's detail, fetched when first opened.
-  const KIND_NOUN = { http: ["request", "requests"], ops: ["ops check", "ops checks"], all: ["run", "runs"] };
+  const KIND_NOUN = { http: ["request", "requests"] };
   const details = new Map(); // ref -> the opened detail cell (kept across refreshes)
   let feedSig = "";
   const sameDay = (t) => new Date(t).toDateString() === new Date().toDateString();
@@ -1440,8 +1122,7 @@
     }
   }
 
-  // ---------------------------------------------------------------- models, safeguards, ops
-  const OPS_SHORT = 4;
+  // ---------------------------------------------------------------- models and safeguards
   function renderOverview() {
     const o = state.overview;
     if (!o) return;
@@ -1455,7 +1136,6 @@
     add("Request model", `${turns("default", md.model)}, ${md.effort} effort`);
     add("Advisor", short(md.advisor_model));
     add("Fallback", short(md.fallback_model));
-    add("Ops model", `${turns("ops", o.models.ops.model)}, ${o.models.ops.effort} effort`);
     add("Agent pool", `${o.concurrency} slots${o.worker_alive ? "" : " · worker down"}`);
     add("Served by", o.edge.provider === "vercel" ? "Vercel, in front of one container" : o.edge.provider === "nginx" ? "nginx, on one machine" : "the gateway itself");
     add("Edge cache", !o.edge.enabled ? "off" : o.edge.synced ? `synced, ${o.edge.routes} paths` : "short TTL");
@@ -1463,24 +1143,6 @@
     add("Escalated, 24 h", String(o.escalations_24h));
     if (o.database) add("Database", o.database.tables.map((t) => `${t.name} ${compact(t.rows)}`).join(" · ") + ` · schema v${o.database.migrations}`);
     add("Agent jobs, 24 h", compact(o.jobs_24h));
-
-    const ops = $("ops");
-    ops.textContent = "";
-    if (!o.events.length) ops.append(el("li", "empty-note", "No checks yet."));
-    for (const e of state.opsAll ? o.events : o.events.slice(0, OPS_SHORT)) {
-      const d = e.data ?? {};
-      let tone, text;
-      if (e.kind === "ops.check") [tone, text] = [d.healthy ? "good" : "warn", (d.summary ?? "") + (d.actions?.length ? " Actions: " + d.actions.join("; ") : "")];
-      else if (e.kind === "knob.changed") [tone, text] = ["warn", `Changed ${d.name}: ${d.from} → ${d.to}. ${d.reason ?? ""}`];
-      else if (e.kind === "alert.level") [tone, text] = [LEVEL_TONE[d.to] ?? "idle", `Alert level ${LEVEL_NAME[d.from] ?? d.from} → ${LEVEL_NAME[d.to] ?? d.to}` + (d.source === "operator" ? ", held by the operator" : d.source === "ops" ? ", raised by the ops agent" : d.why?.length ? ": " + d.why.join(", ") : "")];
-      else [tone, text] = ["idle", e.kind.replace(/[._]/g, " ")];
-      const li = el("li", "t-" + tone);
-      li.append(el("span", "dot"), el("span", "when", ago(e.at)), el("span", null, text));
-      ops.append(li);
-    }
-    const more = $("ops-more");
-    more.hidden = o.events.length <= OPS_SHORT;
-    more.textContent = state.opsAll ? "Show fewer" : `Show all ${o.events.length}`;
   }
 
   // ---------------------------------------------------------------- data
@@ -1550,12 +1212,6 @@
       renderReflexes();
     } catch {}
   }
-  async function loadDecoys() {
-    try {
-      state.decoys = await getJSON("/_ia/info/decoys");
-      renderDecoys();
-    } catch {}
-  }
   async function loadArena() {
     try {
       state.arena = await getJSON("/_ia/info/arena");
@@ -1566,30 +1222,6 @@
     try {
       state.duress = await getJSON("/_ia/info/duress");
       renderDuress();
-    } catch {}
-  }
-  async function loadTraps() {
-    try {
-      state.traps = await getJSON("/_ia/info/traps");
-      renderTraps();
-    } catch {}
-  }
-  async function loadTrip() {
-    try {
-      state.trip = await getJSON("/_ia/info/tripwires");
-      renderTrip();
-    } catch {}
-  }
-  async function loadBlast() {
-    try {
-      state.blast = await getJSON("/_ia/info/grants");
-      renderBlast();
-    } catch {}
-  }
-  async function loadReleases() {
-    try {
-      state.releases = await getJSON("/_ia/info/releases");
-      renderReleases();
     } catch {}
   }
   async function loadBench() {
@@ -1637,38 +1269,25 @@
     stream(r <= 300);
     const visible = (f) => () => !document.hidden && f();
     if (r > 300) state.timers.push(setInterval(visible(loadSeries), 15_000));
-    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadDecoys), 10_000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadReleases), 15_000), setInterval(visible(loadBlast), 15_000), setInterval(visible(loadTrip), 10_000), setInterval(visible(loadTraps), 15_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000), setInterval(visible(loadBench), 30_000));
+    state.timers.push(setInterval(visible(loadAgent), 10_000), setInterval(visible(loadFeed), 3000), setInterval(visible(loadOverview), 10_000), setInterval(visible(loadAlert), 5000), setInterval(visible(loadReflexes), 5000), setInterval(visible(loadBudget), 10_000), setInterval(visible(loadDuress), 10_000), setInterval(visible(loadArena), 15_000), setInterval(visible(loadBench), 30_000));
   }
 
   for (const b of $("ranges").querySelectorAll("button")) b.addEventListener("click", () => setRange(Number(b.dataset.range)));
-  for (const b of $("feed-filter").querySelectorAll("button"))
-    b.addEventListener("click", () => {
-      state.feedFilter = b.dataset.f;
-      for (const x of $("feed-filter").querySelectorAll("button")) x.setAttribute("aria-checked", String(x === b));
-      state.firstFeed = true;
-      loadFeed();
-    });
   $("wf-prev").addEventListener("click", () => (state.runIx--, renderPhases()));
   $("wf-next").addEventListener("click", () => (state.runIx++, renderPhases()));
-  $("ops-more").addEventListener("click", () => ((state.opsAll = !state.opsAll), renderOverview()));
   let rz;
   // Only a change of width redraws: on a phone, the browser's bars coming and going as the page
   // scrolls change the height, and the charts shouldn't be rebuilt for that.
   let rzW = innerWidth;
   addEventListener("resize", () => innerWidth !== rzW && ((rzW = innerWidth), clearTimeout(rz), (rz = setTimeout(() => (render(), renderAgent(), renderBudget()), 150))));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (render(), renderAgent(), renderBudget()));
-  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadDecoys(), loadBudget(), loadReleases(), loadBlast(), loadTrip(), loadTraps(), loadDuress(), loadArena(), loadBench()));
+  document.addEventListener("visibilitychange", () => !document.hidden && (loadFeed(), loadOverview(), loadAgent(), loadAlert(), loadReflexes(), loadBudget(), loadDuress(), loadArena(), loadBench()));
 
   loadBench();
   loadAlert();
   loadReflexes();
   loadBudget();
-  loadDecoys();
-  loadReleases();
-  loadBlast();
-  loadTrip();
   loadDuress();
-  loadTraps();
   loadArena();
   loadOverview();
   loadFeed();

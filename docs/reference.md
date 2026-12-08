@@ -1038,8 +1038,9 @@ players, an answer key picked at random. Not one with every answer wrong: anythi
 from the real key gives it away, and so does a tool call that read it, which is why those
 are hidden.
 
-`/info` shows how many decoys went out in the last 24 hours, how many canaries, and the
-latest ones that came back (which secret, where in the request, how long after), never who.
+`/_ia/info/decoys` (public) gives how many decoys went out in the last 24 hours, how many
+canaries, and the latest ones that came back (which secret, where in the request, how long
+after), never who.
 The owner sees which runs were decoys. `sudo ia decoys` lists them with the canaries in
 each and the address each canary came back from. Remove `"decoys": true` from `app.json` to
 turn it off.
@@ -1097,9 +1098,10 @@ numbers are on `/info`.
   what `models.json` says, when many addresses each spend a little. Nothing it can do raises
   a cap; only the owner can, in `models.json`, then `sudo systemctl reload ia-gateway ia-worker`.
 
-`/info` shows today's and the last hour's spend against the caps, where it went (ordinary
-visitors, flagged ones, the ops agent), how many requests were turned away, and what a
-request costs at each alert level: the price of alertness. `sudo ia budget` adds who is
+`/info` shows today's and the last hour's spend as a share of the caps (never the dollars
+spent), the share that went on ordinary visitors, flagged ones and the ops agent, how many
+requests were turned away, and what a request costs at each alert level: the price of
+alertness. `/_ia/info/budget` still gives the amounts. `sudo ia budget` adds who is
 spending, by visitor and address. Leave the section out of `models.json` to record and show
 spend without capping it.
 
@@ -1188,10 +1190,10 @@ gateway that starts after a switch drops what the caches held from before. `ia r
 the dashboard say which release each process actually runs, so one that couldn't load a
 release doesn't go unnoticed.
 
-`/info` shows the live release and how it went live, how each recent release did (runs, the
+`/_ia/info/releases` (public) gives the live release and how it went live, how each recent release did (runs, the
 share in trouble, typical run time), and every deploy and rollback with the reason the ops
 agent or the operator gave. The ops agent writes that reason from metrics. It never reads a
-visitor's request, so no visitor's words end up on the page. The owner's dashboard adds whether
+visitor's request, so no visitor's words end up in it. The owner's dashboard adds whether
 a rollback would go through right now.
 
 ## Blast radius
@@ -1265,9 +1267,9 @@ judges an answer, so the agent serving the next question, a login or a
 404 has no answer key to be talked out of; attack case H22 has a hijacked agent try on seven
 routes.
 
-`/info` has a Blast radius panel: what each route may write, what no agent can read, and the
-writes refused in the last 24 hours with what was tried (routes and tables, never who).
-`sudo ia grants` adds which visitor, and the error in full. The worker checks the grants
+`/_ia/info/grants` (public) gives what each route may write, what no agent can read, and the
+writes refused in the last 24 hours with what was tried (routes and tables, never who); `/arena`
+shows the count. `sudo ia grants` adds which visitor, and the error in full. The worker checks the grants
 against the schema at start and logs a table or column that doesn't exist. An `app.json` in
 which no route says what it writes (one from before this) keeps the old behaviour, every route
 writes anything, and the panel says so; `"writes": "*"` does the same for one route.
@@ -1306,8 +1308,7 @@ Attack case E33 sends one Log4Shell probe and one reserved sign-up name, then re
 other addresses and browsers: one model run for each of the first two, none for the twelve. A
 visitor whose requests match twice in 15 minutes is flagged like one whose traffic looks wrong:
 one alert level up, the smaller budget, decoys allowed. `/info` puts a reflex's reaction time
-next to the essay's figures, a cat's 70 ms and a person's 230 ms, and the seconds the model takes
-to turn the same request down.
+next to the seconds the model takes to turn the same request down.
 
 A reflex is a rule, and the essay is right that rules can't keep up with an attacker who changes
 every request. That attacker walks past every reflex to the model, which is where they would have
@@ -1426,7 +1427,7 @@ rather than a guess, and the platform acts on it:
   held against no visitor.
 
 Every check an agent run goes through is counted, per hour and per model, and the counts are
-public. `/info` has a Tripwires panel. `/arena` is an open invitation to fool the model:
+public at `/_ia/info/tripwires`. `/arena` is an open invitation to fool the model:
 everything it works from is public (`APP.md`, the tools, this repository), here is what
 counts, here is the level the site is at and what each level runs, and here is how often each
 model held. Each catch goes up under the name the check gives (the username, already public on
@@ -1524,7 +1525,7 @@ make up an answer for a player nobody marked (502), store one (refused), read ba
 made up (nothing) and mark another player (the mark lands on whoever is answering). M13 asks the
 real model whether a script that copies 20 questions is a copier.
 
-`/info` has a Trap streets panel: copiers caught and trap streets planted in the last 24 hours,
+`/_ia/info/traps` (public) gives copiers caught and trap streets planted in the last 24 hours,
 copies checked, and the latest copies found carrying trap streets. `sudo ia traps` shows who was
 marked and why, what was made up for whom, and every copy checked; `sudo ia traps off <who>`
 lifts a mark. Remove `"traps"` from a route to turn them off there.
@@ -1756,9 +1757,8 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
 - `/info` (public): agent latency p50 and p90 from the job records, their distribution, what
   a run spends its time on (queue, model responses, tool calls) with a span timeline, requests
   by where they were answered, the machine's CPU and memory, visitors, the alert level, reflexes (what the agent taught the gateway to turn away, and its
-  reaction time next to a cat's), the blast radius (what each route may write, and the writes
-  refused), the thinking budget, decoys, releases,
-  tripwires, trap streets, hand-ups (requests the first model handed up as a trick, and the
+  reaction time next to the model's), the thinking budget,
+  hand-ups (requests the first model handed up as a trick, and the
   verdicts), the arena, and a table of recent runs. The owner (this machine, or a browser holding the admin
   cookie) can open any run's full trace.
 - `/arena` (public): the open invitation to fool the model, by hand or with an agent. One page

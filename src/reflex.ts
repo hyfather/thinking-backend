@@ -73,9 +73,6 @@ export const MAX_REFUSED_ADDRESS_HOUR = 30;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
-// The essay's reference points for reaction time, shown next to the reflexes' own on /info.
-export const REACTION_MS = { cat: 70, person: 230 };
-
 // ---------- the parts of a request a reflex can be about ----------
 
 type Req = Pick<NormalizedRequest, "path" | "query" | "headers" | "body">;
@@ -520,7 +517,7 @@ export function reflexSummary(db: DB, app: AppConfig, o: { release: string; admi
     visitors_24h: n("SELECT COUNT(DISTINCT client) AS n FROM activity WHERE handled_by = 'reflex' AND at > ?", day),
     run_usd: runUsd,
     saved_usd_24h: Math.round(hits24 * runUsd * 10_000) / 10_000,
-    reaction: { reflex_ms: o.timing?.reflex_ms ?? null, match_us: o.timing?.match_us ?? null, samples: o.timing?.n ?? 0, model_ms: median(ms), ...REACTION_MS },
+    reaction: { reflex_ms: o.timing?.reflex_ms ?? null, match_us: o.timing?.match_us ?? null, samples: o.timing?.n ?? 0, model_ms: median(ms) },
     list: live.map((r) => ({
       id: r.id,
       route: r.route,

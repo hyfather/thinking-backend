@@ -9,14 +9,14 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
-<link rel="stylesheet" href="/info.css?v=31">
+<link rel="stylesheet" href="/info.css?v=32">
 <link rel="stylesheet" href="/inspector.css?v=10">
 <link rel="stylesheet" href="/nav.css?v=6">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
 <script src="/status.js?v=12" defer></script>
 <script src="/inspector.js?v=11" defer></script>
 <script src="/nav.js?v=4" defer></script>
-<script src="/info.js?v=29" defer></script>
+<script src="/info.js?v=30" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
@@ -94,14 +94,8 @@
       <li><a href="#alert">Alert level</a><span>Moves every request to a stronger model when an attack starts.</span></li>
       <li><a href="#duress">Hand-ups</a><span>A model that smells a trick passes the request to a stronger one.</span></li>
       <li><a href="#reflexes">Reflexes</a><span>An attack refused once is refused next time without a model run.</span></li>
-      <li><a href="#blast">Blast radius</a><span>A hijacked agent can only touch its own player's rows.</span></li>
-      <li><a href="#trip">Tripwires</a><span>Results are checked against the answer key. <a href="/arena">Fool it</a> and you're on the scoreboard.</span></li>
       <li><a href="#budget">Thinking budget</a><span>Model time costs money, so it has a cap.</span></li>
-      <li><a href="#decoys">Decoys</a><span>Scanners get fake answers with canary tokens in them.</span></li>
-      <li><a href="#traps">Trap streets</a><span>Agents <a href="/arena#copy">copying the quiz</a> get wrong answers they can't spot.</span></li>
       <li><a href="#arena">Arena</a><span><a href="/arena">Send your own agent</a> and get a fight card back.</span></li>
-      <li><a href="#releases">Releases</a><span>A new prompt that does worse than the last gets rolled back.</span></li>
-      <li><a href="#ops-h">Ops agent</a><span>Reads the logs and metrics every few minutes, tunes nginx and bans addresses.</span></li>
     </ul>
     <p class="lede">Why build it this way: <a href="https://engmanager.substack.com/p/production-is-no-place-for-code" target="_blank" rel="noopener">Production Is No Place for Code</a>.</p>
     <span class="admin-note" id="admin-badge" hidden>Owner view</span>
@@ -173,73 +167,17 @@ deploy/hosted.sh</code></pre>
     <details class="rules" hidden><summary>The rules</summary><ul id="reflex-note"></ul></details>
   </section>
 
-  <section class="blast" id="blast" aria-labelledby="blast-h" hidden>
-    <div class="sec-h"><h2 class="label" id="blast-h">Blast radius</h2></div>
-    <p class="blast-lede">A model can be talked into things, so each route declares what its agent may write: which tables, columns and rows, and whose. The database refuses everything else.</p>
-    <dl class="stats" id="blast-stats"></dl>
-    <figure>
-      <figcaption><span class="cap">What each route may write</span><span class="sub">from <code>site/app.json</code></span></figcaption>
-      <div class="table-wrap"><table class="routes grants" id="blast-table" aria-label="What the agent on each route may write"></table></div>
-    </figure>
-    <p class="hidden-cols" id="blast-hidden"></p>
-    <figure>
-      <figcaption><span class="cap">Refused</span></figcaption>
-      <ol class="ops" id="blast-log"></ol>
-    </figure>
-    <details class="rules" hidden><summary>The rules</summary><ul id="blast-note"></ul></details>
-  </section>
-
-  <section class="trip" id="trip" aria-labelledby="trip-h" hidden>
-    <div class="sec-h"><h2 class="label" id="trip-h">Tripwires</h2></div>
-    <p class="blast-lede">Inside the blast radius the model is the only judge, so after every run the platform checks what it wrote against the answer key. <a href="/arena">Try to trip one.</a></p>
-    <dl class="stats" id="trip-stats"></dl>
-    <div class="table-wrap"><table class="routes trips" id="trip-table" aria-label="Each check: what it catches, how often it ran and how often it tripped, by model"></table></div>
-    <figure>
-      <figcaption><span class="cap">Caught</span></figcaption>
-      <ol class="ops" id="trip-log"></ol>
-    </figure>
-    <details class="rules" hidden><summary>The rules</summary><ul id="trip-note"></ul></details>
-  </section>
-
   <section class="budget st-ok" id="budget" aria-labelledby="budget-h" hidden>
     <div class="sec-h"><h2 class="label" id="budget-h">Thinking budget</h2><span class="sub" id="budget-sub"></span></div>
     <p class="budget-lede">Model time is spent like a security budget: more on suspicious visitors, never past the owner's cap.</p>
     <div class="gauges" id="budget-gauges"></div>
     <p class="budget-state" id="budget-state" role="status" aria-live="polite"></p>
     <dl class="stats" id="budget-stats"></dl>
-    <div class="pair">
-      <figure>
-        <figcaption><span class="cap">Where it went</span><span class="sub">per hour, the last 24 hours</span></figcaption>
-        <div class="chart" id="c-budget"></div>
-      </figure>
-      <figure>
-        <figcaption><span class="cap">Cost of a request</span><span class="sub">by alert level</span></figcaption>
-        <ol class="ladder costs" id="budget-costs" aria-label="Cost of a request at each alert level"></ol>
-      </figure>
-    </div>
+    <figure>
+      <figcaption><span class="cap">Cost of a request</span><span class="sub">by alert level</span></figcaption>
+      <ol class="ladder costs" id="budget-costs" aria-label="Cost of a request at each alert level"></ol>
+    </figure>
     <details class="rules" hidden><summary>The rules</summary><ul id="budget-note"></ul></details>
-  </section>
-
-  <section class="decoys" id="decoys" aria-labelledby="decoys-h" hidden>
-    <div class="sec-h"><h2 class="label" id="decoys-h">Decoys</h2><span class="sub">the last 24 hours</span></div>
-    <p class="decoy-lede">Probe this API and it may lie to you. A suspicious visitor can get a fake answer instead of a refusal, with a canary token where a secret would be. Send the token back and you're blocked.</p>
-    <dl class="stats" id="decoy-stats"></dl>
-    <figure>
-      <figcaption><span class="cap">Bait taken</span></figcaption>
-      <ol class="ops" id="decoy-log"></ol>
-    </figure>
-    <details class="rules" hidden><summary>The rules</summary><ul id="decoy-note"></ul></details>
-  </section>
-
-  <section class="traps" id="traps" aria-labelledby="traps-h" hidden>
-    <div class="sec-h"><h2 class="label" id="traps-h">Trap streets</h2></div>
-    <p class="decoy-lede">An agent copying the quiz isn't blocked. On up to one question in three it gets a wrong answer, explained well enough to believe. Mapmakers call these trap streets. <a href="/arena#copy">Try to copy it.</a></p>
-    <dl class="stats" id="trap-stats"></dl>
-    <figure>
-      <figcaption><span class="cap">Copies caught</span></figcaption>
-      <ol class="ops" id="trap-log"></ol>
-    </figure>
-    <details class="rules" hidden><summary>The rules</summary><ul id="trap-note"></ul></details>
   </section>
 
   <section class="traps arena-panel" id="arena" aria-labelledby="arena-h" hidden>
@@ -250,21 +188,6 @@ deploy/hosted.sh</code></pre>
       <figcaption><span class="cap">Latest runs</span><span class="sub">agents are self-reported</span></figcaption>
       <ol class="ops" id="arena-log"></ol>
     </figure>
-  </section>
-
-  <section class="releases" id="releases" aria-labelledby="releases-h" hidden>
-    <div class="sec-h"><h2 class="label" id="releases-h">Releases</h2><span class="sub" id="releases-sub"></span></div>
-    <p class="releases-lede">The app is mostly a prompt, <code>site/APP.md</code>, and production is its first real test. When a release does plainly worse than the last, the ops agent puts the old one back.</p>
-    <dl class="stats" id="release-stats"></dl>
-    <figure>
-      <figcaption><span class="cap">How each release did</span><span class="sub">newest first</span></figcaption>
-      <div class="table-wrap"><table class="routes rels" id="release-table" aria-label="Releases and how each did"></table></div>
-    </figure>
-    <figure>
-      <figcaption><span class="cap">Changes</span></figcaption>
-      <ol class="ops" id="release-log"></ol>
-    </figure>
-    <details class="rules" hidden><summary>The rules</summary><ul id="release-note"></ul></details>
   </section>
 
   <nav class="ranges" aria-label="Time range">
@@ -367,11 +290,6 @@ deploy/hosted.sh</code></pre>
   <section aria-labelledby="feed-h">
     <div class="sec-h">
       <h2 class="label" id="feed-h">Runs</h2><span class="sub" id="feed-count"></span>
-      <div class="tabs small" role="radiogroup" aria-label="Show" id="feed-filter">
-        <button type="button" role="radio" data-f="http" aria-checked="true">Requests</button>
-        <button type="button" role="radio" data-f="all" aria-checked="false">All</button>
-        <button type="button" role="radio" data-f="ops" aria-checked="false">Ops</button>
-      </div>
     </div>
     <div class="runs-wrap" id="feed-wrap" hidden>
       <table class="runs" aria-label="Agent runs, newest first">
@@ -382,17 +300,10 @@ deploy/hosted.sh</code></pre>
     <p class="empty-note" id="feed-empty" hidden>No runs yet.</p>
   </section>
 
-  <div class="pair wide">
-    <section aria-labelledby="models-h">
-      <div class="sec-h"><h2 class="label" id="models-h">Setup</h2></div>
-      <dl class="kv" id="models"></dl>
-    </section>
-    <section aria-labelledby="ops-h">
-      <div class="sec-h"><h2 class="label" id="ops-h">Ops agent</h2><span class="sub">every 5 minutes</span></div>
-      <ol class="ops" id="ops"></ol>
-      <button type="button" class="more" id="ops-more" hidden></button>
-    </section>
-  </div>
+  <section aria-labelledby="models-h">
+    <div class="sec-h"><h2 class="label" id="models-h">Setup</h2></div>
+    <dl class="kv" id="models"></dl>
+  </section>
 
   <footer class="foot">Stack: nginx or Vercel + Modal, node, sqlite, duckdb, claude code agents. <a href="https://github.com/hyfather/thinking-backend" target="_blank" rel="noopener noreferrer">GitHub</a> <a href="https://github.com/hyfather/thinking-backend#deploy-your-own" target="_blank" rel="noopener noreferrer">Run your own</a></footer>
 </main>
