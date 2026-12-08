@@ -104,11 +104,15 @@ body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.
 body.quiz { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
 .quiz .layout { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; }
 .quiz .layout > main { flex: 1 0 auto; padding-bottom: 56px; }
-.foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px 24px; margin: 0 var(--gutter-r) 0 var(--gutter-l); padding: 18px 0 calc(24px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
-.foot-links { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+.foot { display: grid; gap: 12px; margin: 0 var(--gutter-r) 0 var(--gutter-l); padding: 18px 0 calc(24px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+/* the essay on its own line; under it the site's links on the left and GitHub on the right */
+.foot-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.foot-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .foot a { color: var(--muted); text-decoration: none; }
 .foot a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
-.foot .foot-essay { color: var(--fg); font-weight: 500; }
+.foot .foot-essay { justify-self: start; color: var(--fg); font-weight: 500; }
+.foot .foot-gh { display: inline-flex; align-items: center; gap: 6px; }
+.foot-gh svg { flex: none; position: relative; top: -.5px; }
 
 .credits { list-style: none; margin: 0; padding: 0; }
 .credits li { display: grid; grid-template-columns: 6ch minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
