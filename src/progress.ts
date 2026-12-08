@@ -9,10 +9,15 @@ import type { JobRow, NormalizedRequest } from "./types.ts";
 // (src/gateway.ts sendJob). The old body said only "queued" or "running"; this says who has the
 // request, what it has done so far and what it is waiting for, in words a page can show as is:
 //
-//   { stage: "working", title: "Claude Haiku 5.5 is looking up a users row",
+//   { stage: "working", title: "Haiku is running the handler: looked up a users row",
 //     model: "claude-haiku-5-5", ahead: null, turn: 2, elapsed_ms: 2310,
-//     steps: [{ at_ms: 40, stage: "start", text: "A Claude Haiku 5.5 agent picked it up" }, ...],
+//     steps: [{ at_ms: 40, stage: "start", text: "A Haiku worker took the request off the queue" }, ...],
 //     v: "3f1c09a2" }
+//
+// The words are a web server's, because that is what the model is standing in for: a request
+// waits in the accept queue for a free worker, a worker takes it and parses it, runs the handler
+// (the tool calls are its database queries), commits, and writes the HTTP response. A hand-up is a
+// proxy forwarding the request upstream, to a stronger model.
 //
 // `v` changes whenever anything but the clock does: a poll that sends it back as ?seen=<v> is
 // answered as soon as there is something new, instead of when the run ends.
@@ -268,7 +273,7 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
         lastTool = null;
         committed = false;
         const who = name(s.model ?? s.on ?? (prior && !handedUp ? prior.from.model : levelModel));
-        const text = s.model ? `${name(s.model)} picked it up, reading it from scratch` : s.n > 1 ? `Started again (attempt ${s.n})` : `A ${who} agent picked it up`;
+        const text = s.model ? `${name(s.model)} took the forwarded request and is parsing it from scratch` : s.n > 1 ? `Running the handler again (attempt ${s.n})` : `A ${who} worker took the request off the queue`;
         steps.push({ at_ms: at(s.at), stage: s.n > 1 && !s.model ? "retry" : "start", text });
         break;
       }
@@ -283,24 +288,24 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
       }
       case "handup":
         handedUp = true;
-        steps.push({ at_ms: at(s.at), stage: "handed_up", text: `${name(s.from)} suspected ${WHY_WORDS[s.why] ?? "a trick"} and handed it up to ${name(s.to)}` });
+        steps.push({ at_ms: at(s.at), stage: "handed_up", text: `${name(s.from)} suspected ${WHY_WORDS[s.why] ?? "a trick"} and forwarded the request upstream to ${name(s.to)}` });
         break;
       case "commit":
         committed = true;
-        steps.push({ at_ms: at(s.at), stage: "saved", text: s.writes.length ? `Saved ${s.writes.length} change${s.writes.length === 1 ? "" : "s"}` : "Changed nothing" });
+        steps.push({ at_ms: at(s.at), stage: "saved", text: s.writes.length ? `Committed ${s.writes.length} write${s.writes.length === 1 ? "" : "s"} in one transaction` : "Nothing to commit: no writes" });
         break;
       case "tripwire":
-        steps.push({ at_ms: at(s.at), stage: "caught", text: "The app's own checks caught a false write" });
+        steps.push({ at_ms: at(s.at), stage: "caught", text: "The app's own checks caught a false write before the response went out" });
         break;
       case "conflict":
         committed = false;
-        steps.push({ at_ms: at(s.at), stage: "retry", text: "The data changed underneath it; running again" });
+        steps.push({ at_ms: at(s.at), stage: "retry", text: "Write conflict: the data changed underneath it, so the handler runs again" });
         break;
       case "retry":
-        steps.push({ at_ms: at(s.at), stage: "retry", text: "Retrying" });
+        steps.push({ at_ms: at(s.at), stage: "retry", text: "Requeued for another attempt" });
         break;
       case "error":
-        steps.push({ at_ms: at(s.at), stage: "error", text: "That run failed" });
+        steps.push({ at_ms: at(s.at), stage: "error", text: "The handler failed" });
         break;
       default:
         break; // notes, results and bookkeeping: part of the answer, not of the wait
@@ -314,23 +319,23 @@ export function jobProgress(job: JobRow, o: Opts): Progress {
   if (job.state === "queued") {
     if (prior && !(lastAttempt?.model)) {
       stage = "handed_up";
-      title = `${name(prior.from.model)} suspected ${WHY_WORDS[prior.why] ?? "a trick"}. Waiting for ${name(levelModel)} to read it from scratch`;
+      title = `${name(prior.from.model)} suspected ${WHY_WORDS[prior.why] ?? "a trick"} and forwarded the request upstream: waiting for ${name(levelModel)} to parse it from scratch`;
     } else if (job.attempts > 0) {
       stage = "retrying";
-      title = "Back in line for another go";
+      title = "Requeued: back in the accept queue for another attempt";
     } else {
       stage = "queued";
-      title = o.ahead ? `Waiting for a free agent: ${o.ahead} request${o.ahead === 1 ? "" : "s"} ahead` : "Waiting for a free agent";
+      title = o.ahead ? `In the accept queue behind ${o.ahead} request${o.ahead === 1 ? "" : "s"}, waiting for a free worker` : "In the accept queue, waiting for a free worker";
     }
   } else if (o.hideSteps || (sinceAttempt === 0 && !committed)) {
     stage = "reading";
-    title = `${name(runningModel)} is reading your request`;
+    title = `${name(runningModel)} is parsing the HTTP request and routing it`;
   } else if (committed) {
     stage = "saving";
-    title = "Saving what it wrote, and checking it";
+    title = "Committing the transaction and running the app's checks before the response goes out";
   } else {
     stage = "working";
-    title = `${name(runningModel)} ${lastTool}`;
+    title = `${name(runningModel)} is running the handler: ${lastTool}`;
   }
 
   // Where the time went. Each model span and tool burst is the model's whose attempt it falls in:
@@ -416,7 +421,7 @@ export function jobRun(job: JobRow, o: Opts): RunSummary {
   return {
     ...p,
     stage: finished ? (job.state as "done" | "failed") : p.stage,
-    title: finished ? (job.state === "done" ? `${name(answeredBy ?? "")} wrote the response` : "The run failed") : p.title,
+    title: finished ? (job.state === "done" ? `${name(answeredBy ?? "")} wrote the HTTP response: status, headers and body` : "The handler failed: no response written") : p.title,
     model: finished ? answeredBy : p.model,
     turn: p.turn,
     status: finished ? status : null,

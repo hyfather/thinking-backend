@@ -47,7 +47,7 @@ describe("job progress", () => {
   it("queued: how many are ahead, and which model will read it", () => {
     const p = jobProgress(job({ state: "queued", attempts: 0 }), opts([], { ahead: 3 }));
     assert.equal(p.stage, "queued");
-    assert.match(p.title, /3 requests ahead/);
+    assert.match(p.title, /behind 3 requests/);
     assert.equal(p.model, CALM);
     assert.equal(p.ahead, 3);
     assert.equal(p.elapsed_ms, 5000);
@@ -57,14 +57,14 @@ describe("job progress", () => {
     const start: TraceStep = { kind: "attempt", at: T0 + 100, n: 1, queued_ms: 100 };
     const reading = jobProgress(job(), opts([start]));
     assert.equal(reading.stage, "reading");
-    assert.equal(reading.title, `${modelName(CALM)} is reading your request`);
+    assert.equal(reading.title, `${modelName(CALM)} is parsing the HTTP request and routing it`);
     const working = jobProgress(job(), opts([start, tool("db_get", { table: "users", id: "eve" }, T0 + 900), tool("db_query", { sql: "SELECT * FROM answers WHERE user_id = 'eve'" }, T0 + 1200)]));
     assert.equal(working.stage, "working");
-    assert.equal(working.title, `${modelName(CALM)} queried answers`);
+    assert.equal(working.title, `${modelName(CALM)} is running the handler: queried answers`);
     assert.deepEqual(
       working.steps.map((s) => [s.at_ms, s.stage, s.text]),
       [
-        [100, "start", `A ${modelName(CALM)} agent picked it up`],
+        [100, "start", `A ${modelName(CALM)} worker took the request off the queue`],
         [900, "tool", "Looked up a users row"],
         [1200, "tool", "Queried answers"],
       ],
@@ -106,13 +106,13 @@ describe("job progress", () => {
     const waiting = jobProgress(job({ state: "queued", attempts: 0, level: "attack", handup: prior }), opts(trace, { ahead: 0 }));
     assert.equal(waiting.stage, "handed_up");
     assert.equal(waiting.model, TOP);
-    assert.match(waiting.title, new RegExp(`${modelName(CALM)} suspected instructions aimed at it. Waiting for ${modelName(TOP)}`));
+    assert.match(waiting.title, new RegExp(`${modelName(CALM)} suspected instructions aimed at it and forwarded the request upstream: waiting for ${modelName(TOP)}`));
     assert.deepEqual(waiting.steps.map((s) => s.stage), ["start", "handed_up"], "the hand_up call is said once, by the hand-up");
-    assert.equal(waiting.steps[0].text, `A ${modelName(CALM)} agent picked it up`, "the first attempt was the first model's");
+    assert.equal(waiting.steps[0].text, `A ${modelName(CALM)} worker took the request off the queue`, "the first attempt was the first model's");
     const second = jobProgress(job({ level: "attack", handup: prior }), opts([...trace, { kind: "attempt", at: T0 + 1500, n: 1, queued_ms: 600, model: TOP }]));
     assert.equal(second.stage, "reading");
     assert.equal(second.model, TOP);
-    assert.equal(second.steps.at(-1)!.text, `${modelName(TOP)} picked it up, reading it from scratch`);
+    assert.equal(second.steps.at(-1)!.text, `${modelName(TOP)} took the forwarded request and is parsing it from scratch`);
   });
 
   it("v changes with what happened, not with the clock", () => {
@@ -135,7 +135,7 @@ describe("job progress", () => {
 
   it("the mock engine says it stands in", () => {
     const p = jobProgress(job(), opts([{ kind: "attempt", at: T0, n: 1, queued_ms: 0 }], { engine: "mock" }));
-    assert.match(p.title, /\(mock\) is reading/);
+    assert.match(p.title, /\(mock\) is parsing/);
   });
   it("where the time went: in line, thinking, tool bursts, each call in words", () => {
     const t: TraceStep[] = [
@@ -177,7 +177,7 @@ describe("job progress", () => {
     assert.equal(r.stage, "done");
     assert.equal(r.status, 200);
     assert.equal(r.elapsed_ms, 2020, "its own length, not the time since it arrived");
-    assert.equal(r.title, `${modelName(CALM)} wrote the response`);
+    assert.equal(r.title, `${modelName(CALM)} wrote the HTTP response: status, headers and body`);
     assert.deepEqual(r.spans.map((s) => s.k), ["queue", "model", "calls", "model", "mark", "save"]);
     assert.ok(!r.spans.some((s) => "open" in s && s.open));
     assert.equal(r.time.save_ms, 20);
