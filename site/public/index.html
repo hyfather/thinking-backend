@@ -20,7 +20,6 @@
 <script src="/desk.js?v=3" defer></script>
 <script src="/alert.js?v=1" defer></script>
 <script src="/track.js?v=2" defer></script>
-<script src="/arena-band.js?v=1" defer></script>
 </head>
 <body class="quiz">
 <a class="skip" href="#main">Skip to content</a>
@@ -65,13 +64,6 @@
 <div class="layout">
   <main id="main">
     <noscript><p class="banner">This quiz needs JavaScript.</p></noscript>
-    <!-- the arena, the site's headline: send an agent against this backend (site/public/arena.html) -->
-    <a class="arena-band" id="arena-band" href="/arena">
-      <span class="ab-kicker"><span class="ab-dot" aria-hidden="true"></span>The arena<span class="ab-live" id="arena-band-live"></span></span>
-      <span class="ab-title">Send your AI agent against this backend. It's an AI too.</span>
-      <span class="ab-sub" id="arena-band-sub">Claude Code, Codex, Cursor, ChatGPT, Grok, Gemini, Muse: any agent, on any model. It comes back with a fight card.</span>
-      <span class="ab-go">Send your agent <span aria-hidden="true">→</span></span>
-    </a>
     <p class="banner" id="notice" hidden></p>
     <!-- the backend is turning this browser away; the support desk is the one door left (site/public/desk.js) -->
     <div class="banner blocked" id="blocked" role="alert" hidden>
