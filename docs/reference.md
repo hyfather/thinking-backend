@@ -647,10 +647,10 @@ the right.
 - **Numbers**: where the time went as a bar, and the run's size: model, responses, tool calls,
   turns, tokens, cost, whether the agent was warm, and what the model was told about this
   browser's recent traffic.
-- **Retry with**: one of this browser's own requests, sent again on another of the models the
-  site runs (every slot's, every model a slot takes turns over, a route's own: `GET
-  /_ia/info/models`). The new run comes in beside the first and opens, marked "asked for
-  Opus", to compare. It goes out as `?_ia_model=<id>`, which the gateway takes off before the
+- **Retry with**: one of this browser's own requests, sent again on another of the standard
+  models: the calm slot's, or every model it takes turns over (`GET /_ia/info/models`). Never
+  an escalation model (the elevated and attack slots', the ops agent's). The new run comes in
+  beside the first and opens, marked "asked for" that model, to compare. It goes out as `?_ia_model=<id>`, which the gateway takes off before the
   app sees the request: it runs fresh (no cache, no compiled handler, joining no one else's run),
   takes no model's turn, and its answer is cached nowhere. A model the site doesn't run is
   refused (400), and so is the owner's admin route. While the site is on alert a visitor's

@@ -116,14 +116,14 @@ describe("picks over a release's settings", () => {
     assert.deepEqual(v.find((s) => s.slot === "ops")!.models.map((m) => m.model), [base.ops_model]);
   });
 
-  it("offers every model the site runs to run a request again on, each once, and nothing else", () => {
-    const app = applyPicks(base, { default: ["openai/gpt-5", "claude-haiku-5-5"], ops: "claude-sonnet-5-5" });
-    const c = modelChoices(app);
-    assert.deepEqual(c.find((x) => x.model === "openai/gpt-5")?.slots, ["default"]);
-    assert.ok(c.some((x) => x.model === "claude-haiku-5-5"));
-    assert.ok(c.find((x) => x.model === "claude-sonnet-5-5")?.slots.includes("ops"));
-    assert.equal(new Set(c.map((x) => x.model)).size, c.length, "each once");
-    assert.deepEqual(modelChoices(base).map((x) => x.model).sort(), [...new Set([base.model, base.ops_model, levelSettings(base, null, "elevated").model, levelSettings(base, null, "attack").model])].sort());
+  it("offers only the standard models to run a request again on: the calm slot's, never an escalation model", () => {
+    const app = applyPicks(base, { default: ["openai/gpt-5", "claude-haiku-5-5"], elevated: "google/gemini-3-pro", ops: "claude-sonnet-5-5" });
+    assert.deepEqual(modelChoices(app), [{ model: "openai/gpt-5", slots: ["default"] }, { model: "claude-haiku-5-5", slots: ["default"] }]);
+    assert.deepEqual(modelChoices(applyPicks(base, { default: "openai/gpt-5" })).map((x) => x.model), ["openai/gpt-5"]);
+    const offered = modelChoices(base).map((x) => x.model);
+    assert.deepEqual(offered, [base.model]);
+    for (const l of ["elevated", "attack"] as const) assert.ok(!offered.includes(levelSettings(base, null, l).model), `${l}'s model isn't offered`);
+    assert.ok(!offered.includes(base.ops_model));
   });
 
   it("says how each slot is reached", () => {

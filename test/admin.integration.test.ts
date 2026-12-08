@@ -260,23 +260,24 @@ describe("picking the models on a running instance", { skip: !supported && "need
     }
     assert.equal(list.status, 200);
     const ids = list.json.models.map((m: { model: string }) => m.model);
-    for (const m of ["openai/gpt-5", "claude-haiku-5-5", "claude-opus-5-5"]) assert.ok(ids.includes(m), `${m} is offered: ${ids.join(", ")}`);
-    assert.deepEqual(list.json.models.find((m: { model: string }) => m.model === "openai/gpt-5").slots, ["default"]);
+    assert.deepEqual(ids, ["openai/gpt-5", "claude-haiku-5-5"], "only the calm slot's models, never an escalation model");
     assert.equal(list.json.retry.ok, true);
     const turns = () => Object.values(worker.turns()).reduce((n, t) => n + Object.values(t).reduce((a, b) => a + b, 0), 0);
     const before0 = turns();
     runs.length = 0;
     const w = visitor();
-    const a = await send("GET", "/api/me?_ia_model=claude-opus-5-5", w);
+    const a = await send("GET", "/api/me?_ia_model=claude-haiku-5-5", w);
     assert.equal(a.status, 200, a.text);
-    const b = await send("GET", "/api/me?_ia_model=claude-opus-5-5", w);
+    const b = await send("GET", "/api/me?_ia_model=claude-haiku-5-5", w);
     assert.equal(b.status, 200, b.text);
     const ran = runs.filter((x) => x.kind === "http");
-    assert.deepEqual(ran.map((x) => x.model), ["claude-opus-5-5", "claude-opus-5-5"], "each is a run of its own on the model asked for, never a cached answer");
+    assert.deepEqual(ran.map((x) => x.model), ["claude-haiku-5-5", "claude-haiku-5-5"], "each is a run of its own on the model asked for, never a cached answer");
     assert.deepEqual(ran[0].query, {}, "the app never sees the parameter");
     assert.equal(turns(), before0, "nobody's turn was taken");
     const job = db.prepare("SELECT pin, model FROM jobs WHERE id = ?").get(a.headers.get("x-ia-job")) as { pin: string };
-    assert.equal(job.pin, "claude-opus-5-5");
+    assert.equal(job.pin, "claude-haiku-5-5");
+    // an escalation model (the attack and ops slots') isn't offered, and isn't taken
+    assert.equal((await send("GET", "/api/me?_ia_model=claude-opus-5-5", visitor())).status, 400);
     // a model the site doesn't run is refused before anything is queued
     const jobs = () => (db.prepare("SELECT COUNT(*) AS n FROM jobs").get() as { n: number }).n;
     const n0 = jobs();
