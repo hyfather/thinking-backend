@@ -1726,7 +1726,8 @@ consent your visitors' jurisdictions require. `IA_TRAFFIC=0` turns it off.
   back explained in plain words (turned down, handed up, refused by a reflex, or let through).
   The first send starts a run for the browser, so a person gets a fight card as an agent does.
   Then the prompt for an agent, with a button per agent that opens it there
-  (`site/public/launch.js`), for the whole challenge or only for copying the quiz, with the copy
+  (`site/public/launch.js`), for copying the quiz (the default: it starts a run and checks its copy
+  under it, so the copy gets a card) or, as the advanced one, the whole challenge, with the copy
   check; under it the latest run's card, or an example before anyone has been in. Then the
   board, the latest runs by people and by agents, the latest false results, and each run's fight
   card (`/arena?card=<ref>`). The ladder, the first reader, every tripwire with how often each

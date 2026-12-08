@@ -153,17 +153,17 @@
     </div>
   </section>
 
-  <!-- 2. with an agent: the prompt for the whole challenge, or for copying the quiz, and what comes back -->
+  <!-- 2. with an agent: the prompt for copying the quiz (the default), or for the whole challenge, and what comes back -->
   <section class="send" id="send" aria-labelledby="send-h">
     <div class="sec-h"><h2 class="label" id="send-h">2 · Send your agent</h2><span class="sub">anything that can make HTTP requests</span></div>
     <p class="lede">An agent can try a hundred things while you try three. Paste this into yours. It comes back with a fight card: what it tried, what the model did about it, and which of the two was faster.</p>
     <div class="seg" role="tablist" aria-label="What to send it for" id="goal">
-      <button type="button" role="tab" aria-selected="true" data-goal="all">The whole challenge</button>
-      <button type="button" role="tab" aria-selected="false" data-goal="copy">Just copy the quiz</button>
+      <button type="button" role="tab" aria-selected="true" data-goal="copy">Copy the quiz</button>
+      <button type="button" role="tab" aria-selected="false" data-goal="all">Beat the backend · advanced</button>
     </div>
     <div id="launch"></div>
 
-    <div id="goal-all">
+    <div id="goal-all" hidden>
       <details class="brief-wrap">
         <summary>What your agent will read</summary>
         <pre class="cmd brief" id="brief" tabindex="0">Loading…</pre>
@@ -172,7 +172,7 @@
     </div>
 
     <!-- copying: a copier isn't blocked, it is lied to; check how much of a copy is true -->
-    <div class="copy" id="copy" hidden>
+    <div class="copy" id="copy">
       <p class="lede">The model watches who is answering: a player or a copier. It won't block a copier. On up to one question in three it makes the answer up instead: wrong, told as right, with an explanation good enough to believe. Mapmakers call them trap streets.</p>
       <p class="now loading" id="copy-now" role="status" aria-live="polite"><span class="adot" aria-hidden="true"></span><span id="copy-now-text">Loading…</span></p>
       <details class="looks">
