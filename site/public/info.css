@@ -422,3 +422,12 @@ main > section[id] { scroll-margin-top: 64px; }
 .rules ul { margin-top: 8px; }
 .rules li { position: relative; padding-left: 14px; margin-top: 5px; }
 .rules li::before { content: "–"; position: absolute; left: 0; }
+
+/* what HTTPR means: the pitch, and HTTPS beside it */
+.lede.pitch { font-size: 21px; line-height: 1.35; font-weight: 600; letter-spacing: -.01em; margin-bottom: 10px; }
+.routes.httpr { margin: 22px 0 0; max-width: 760px; }
+.routes.httpr thead td { border-bottom: 1px solid var(--border); }
+.routes.httpr tbody th.name { text-align: left; color: var(--text-secondary); font-weight: 400; white-space: nowrap; }
+.routes.httpr td:last-child { font-weight: 500; }
+.how-h { margin: 40px 0 10px; }
+@media (max-width: 560px) { .routes.httpr tbody th.name { white-space: normal; } .routes.httpr th, .routes.httpr td { padding-right: 10px; } }

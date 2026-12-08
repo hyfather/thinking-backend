@@ -5,25 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="same-origin">
-<title>How this site runs · Too Online</title>
+<title>How it works · HTTPR</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/theme.css?v=1">
 <link rel="stylesheet" href="/_ia/assets/charts.css?v=4">
-<link rel="stylesheet" href="/info.css?v=32">
+<link rel="stylesheet" href="/info.css?v=33">
 <link rel="stylesheet" href="/inspector.css?v=11">
 <link rel="stylesheet" href="/nav.css?v=6">
 <script src="/_ia/assets/charts.js?v=4" defer></script>
 <script src="/status.js?v=12" defer></script>
 <script src="/inspector.js?v=12" defer></script>
 <script src="/nav.js?v=4" defer></script>
-<script src="/info.js?v=30" defer></script>
+<script src="/info.js?v=31" defer></script>
 <script src="/track.js?v=2" defer></script>
 </head>
 <body class="viz-root">
 <a class="skip" href="#main">Skip to content</a>
 <header class="topnav">
   <div class="wrap topnav-inner">
-    <a class="brand" href="/">Too Online<span class="brand-dot">.</span></a>
+    <a class="brand" href="/">HTTPR<span class="brand-dot">.</span></a>
     <!-- the site's nav (site/public/nav.js, nav.css): the brand, and one menu for everything -->
     <div class="nav-actions">
       <div class="nav-menu" id="nav-menu">
@@ -77,7 +77,19 @@
 
 <main id="main" class="wrap">
   <section class="intro">
-    <h1>How this site runs</h1>
+    <h1>HTTPR</h1>
+    <p class="lede pitch">HTTPS encrypts every request. HTTPR reasons about every request.</p>
+    <p class="lede">An HTTPR service is one where a model reasons about every request before any business logic runs, and the model can act only through deterministic tools.</p>
+    <div class="table-wrap"><table class="routes httpr" aria-label="HTTPS and HTTPR compared">
+      <thead><tr><td></td><th scope="col">HTTPS</th><th scope="col">HTTPR</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" class="name">Question it answers</th><td>Can anyone read or alter this in transit?</td><td>Why is this caller asking?</td></tr>
+        <tr><th scope="row" class="name">What it adds</th><td>Encryption</td><td>Judgment of intent</td></tr>
+        <tr><th scope="row" class="name">Once considered</th><td>Too expensive to do everywhere</td><td>Too slow and costly to do everywhere</td></tr>
+        <tr><th scope="row" class="name">End state</th><td>Plain HTTP looks negligent</td><td>An unreasoned endpoint looks negligent</td></tr>
+      </tbody>
+    </table></div>
+    <h2 class="label how-h">How this site runs</h2>
     <p class="lede">There's no backend code here. Every API request goes to a pool of Claude agents: one reads it, runs the SQL it needs and writes the response. Call it a Model-Served API.</p>
 
     <!-- the benchmark (renderBench in info.js, /_ia/info/bench): response time by model and by who serves it -->
