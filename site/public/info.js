@@ -85,6 +85,12 @@
 
   const state = { duress: null, reflexes: null, trip: null, traps: null, arena: null, budget: null, decoys: null, support: null, releases: null, blast: null, alert: null, runIx: 0, range: 86400, step: 60, points: [], agent: null, feed: [], overview: null, admin: false, es: null, timers: [], feedFilter: "http", feedTotal: null, opsAll: false, seen: new Set(), firstFeed: true, open: new Set() };
 
+  // A section's fine print: one short line per rule, folded away under "The rules".
+  const rules = (id, items) => {
+    const ul = $(id);
+    ul.replaceChildren(...items.filter(Boolean).map((t) => el("li", null, t)));
+    ul.closest("details").hidden = !ul.children.length;
+  };
   const stat = (k, v, d) => {
     const f = el("div");
     const dd = el("dd", null, v);
@@ -270,9 +276,15 @@
       li.title = new Date(x.at).toLocaleString();
       log.append(li);
     }
-    $("blast-note").textContent = !g.enabled
-      ? "No route in this app's site/app.json says what it writes, so every route may write anything, as before grants. Add \"writes\" to each route to turn them on."
-      : `Grants are set per route in site/app.json and checked for the agent's tools and for any code a person promotes alike. A value that changes nothing passes: a column's own default on a new row, or what a row already holds. A route that doesn't say writes nothing. Only what following the app's instructions can't explain is held against a visitor (another player's rows, a table, an operation or a value the route doesn't have, a counter moved too far), and never a ticket to the support desk, which flags abuse its own way.${g.problems.length ? ` Misconfigured: ${g.problems.join("; ")}.` : ""}`;
+    rules("blast-note", !g.enabled
+      ? ['No route in site/app.json says what it writes, so every route can write anything. Add "writes" to each route to turn this on.']
+      : [
+          "Grants live in site/app.json. They apply to the agent's tools and to any code a person promotes.",
+          "A write that changes nothing passes, like a column's default on a new row. A route that lists no writes can't write.",
+          "Every refused write is kept. One the app's instructions can't explain (another player's rows, a table or value the route doesn't have, a counter moved too far) gets the visitor a stronger model and a smaller budget.",
+          "Support tickets never count here. The desk flags abuse its own way.",
+          g.problems.length && `Misconfigured: ${g.problems.join("; ")}.`,
+        ]);
     reveal("blast");
   }
 
@@ -321,8 +333,8 @@
       react.append(li);
     }
     $("reflex-react-note").textContent =
-      (r.reflex_ms == null ? "No reflex has fired since this server started. " : `Reflex: request in to refusal out at the gateway, the median of the last ${r.samples}; matching takes ${fine(r.match_us / 1000)} of it. `) +
-      `Cat and person: the essay's figures. The model: how long turning one of these down takes it${r.model_ms == null ? " (none in the last 24 hours)" : ""}.`;
+      (r.reflex_ms == null ? "No reflex has fired since this server started. " : `Reflex: median time from request to refusal, last ${r.samples}, ${fine(r.match_us / 1000)} of it matching. `) +
+      `Cat and person: figures from the essay. The model: how long it takes to refuse one${r.model_ms == null ? " (none in the last 24 hours)" : ""}.`;
     const log = $("reflex-log");
     log.textContent = "";
     if (!x.list.length) log.append(el("li", "empty-note", "None live. The next attack the model turns down that will come again teaches one."));
@@ -336,7 +348,13 @@
       log.append(li);
     }
     const l = x.limits;
-    $("reflex-note").textContent = `A reflex only refuses. It is learned only from a request the model turned down (4xx) without changing anything, on routes the app allows (${x.routes.join(", ")}, set in site/app.json), never the support desk. It must match the request that taught it and none answered normally on its route in the last ${l.backtest_days} days, and it can't be about something every browser sends. At most ${l.per_route} live per route, ${l.per_visitor_hour} learned from one visitor in an hour; each lasts ${l.max_minutes / 60} hours at most (${l.thin_minutes} minutes on a route with too little history to check it against), and stops when the site's release changes. A visitor whose requests match ${l.flag_hits} gets a stronger model and a smaller budget for a while; their other requests still reach the model, and may get a decoy.`;
+    rules("reflex-note", [
+      `A reflex only refuses. It's learned from a request the model turned down (4xx) without changing anything, on ${x.routes.join(", ")} (set in site/app.json). Never the support desk.`,
+      `It has to match the request that taught it, and nothing answered normally on that route in the last ${l.backtest_days} days. Nothing every browser sends.`,
+      `At most ${l.per_route} live per route, and ${l.per_visitor_hour} learned from one visitor an hour.`,
+      `Each lasts ${l.max_minutes / 60} hours at most (${l.thin_minutes} minutes on a route with little history) and ends when a new release goes out.`,
+      `A visitor who sends ${l.flag_hits} requests that match gets a stronger model and a smaller budget for a while. Their other requests still reach the model.`,
+    ]);
     reveal("reflexes");
   }
 
@@ -387,7 +405,12 @@
       li.title = new Date(r.at).toLocaleString();
       log.append(li);
     }
-    $("trip-note").textContent = `Checks are SQL in site/app.json, run before and after each run's writes: a row a run made false is a trip, one that was false already isn't. A trip counts toward the alert level (one is elevated, three an attack), and the visitor and the account it favoured are flagged for ${t.flag_minutes} minutes: one level above everyone else, the smaller budget, decoys allowed. A name shows only if the check says it may: here, the player's username.`;
+    rules("trip-note", [
+      "A trip doesn't undo the write. The model decides; the code only checks.",
+      `One trip raises the alert level to elevated, three to attack. The visitor and the account it favoured get a stronger model, a smaller budget and decoys for ${t.flag_minutes} minutes, and the owner hears about it.`,
+      "Checks are SQL in site/app.json, run before and after each run's writes. Only a row the run made false counts.",
+      "A name shows only if the check allows it. Here, that's the player's username.",
+    ]);
     reveal("trip");
   }
 
@@ -410,7 +433,7 @@
     // names in prose: "Haiku 5.5", where the tables say "haiku 5.5"
     const Name = (m) => ((s) => (s ? s[0].toUpperCase() + s.slice(1) : s))(modelName(m));
     const from = Name(d.ladder.from.model), to = Name(d.ladder.to.model);
-    $("duress-lede").textContent = `The alert level's counts can't see a trick aimed at the model itself: instructions hidden in a header, a claim to be staff, a result someone isn't owed. The model reading the request can. ${from} reads every request first, and when one may be trying to trick it and it isn't sure, it doesn't decide: it hands the request up to ${to}, which reads it from scratch and answers it. If ${to} agrees it was a trick, whoever sent it plays one rung up for the next hour, and tricks from two addresses put the whole site on alert. The switch to a stronger model, flipped by judgement instead of a count.`;
+    $("duress-lede").textContent = `Counts can't see a trick aimed at the model itself, like instructions hidden in a header or a claim to be staff. The model can. When ${from} suspects one and isn't sure, it hands the request up to ${to}, which reads it from scratch and answers it.`;
     const x = d.last_24h;
     const stats = $("duress-stats");
     stats.textContent = "";
@@ -449,7 +472,13 @@
       log.append(li);
     }
     const l = d.limits;
-    $("duress-note").textContent = `A request goes up once, and only to the top of the ladder, ${to}. The first model's run changes nothing: its writes are thrown away and every tool it calls after handing up refuses. ${to} gets the request as it came and one word from the first model, the kind of trick it suspected, never its own words. A trick flags the visitor and the account for ${l.flag_minutes} minutes: one level up, the smaller budget, decoys allowed. At most ${l.per_visitor_hour} hand-ups an hour per visitor and ${l.per_address_hour} per address, and none when the thinking budget is out: each is a run on the priciest model.`;
+    rules("duress-note", [
+      `If ${to} agrees it was a trick, the sender plays one level up for the next hour. Tricks from two addresses put the whole site on alert.`,
+      `A request goes up once, straight to ${to}. The first model's writes are thrown away.`,
+      `${to} sees the request as it came and a one-word label for the suspected trick, never the first model's notes.`,
+      `A trick flags the visitor and the account for ${l.flag_minutes} minutes: one level up, a smaller budget, decoys allowed.`,
+      `At most ${l.per_visitor_hour} hand-ups an hour per visitor and ${l.per_address_hour} per address, and none once the budget is spent. Each one runs the priciest model.`,
+    ]);
     reveal("duress");
   }
 
@@ -488,7 +517,12 @@
       li.title = new Date(t.at).toLocaleString();
       log.append(li);
     }
-    $("decoy-note").textContent = `Only a visitor the platform has flagged (scanner paths, guessed endpoints, requests the agent keeps turning down, a path robots.txt asks visitors to stay out of) can get a decoy, at most ${d.per_visitor_hour} an hour, and only on routes the app allows (${d.routes.join(", ")}, set in site/app.json). A decoy never changes data, is never cached and never reaches anyone else. A canary stays live for ${d.canary_ttl_days} days; sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`;
+    rules("decoy-note", [
+      "Only visitors already flagged get decoys: scanner paths, guessed endpoints, repeated refusals, paths robots.txt asks visitors to stay out of.",
+      `At most ${d.per_visitor_hour} an hour, and only on ${d.routes.join(", ")} (set in site/app.json).`,
+      "A decoy never changes data, isn't cached and never reaches anyone else.",
+      `A canary stays live for ${d.canary_ttl_days} days. Sending one back blocks the sender for ${d.block_minutes} minutes and counts toward the alert level.`,
+    ]);
   }
 
   // ---------------------------------------------------------------- trap streets
@@ -516,7 +550,13 @@
       log.append(li);
     }
     const one = t.routes[0]?.one_in ?? 3;
-    $("trap-note").textContent = `Only an account or a browser the model judged to be copying gets trap streets, on about one question in ${one} that the platform picks for it, and only where its answer was wrong: whether an answer was right, and the score, always stay true. No agent can read back which answers were made up, so none can be talked into saying. A mark lasts ${t.mark_days} days, or until the owner lifts it. Anyone can check a copy on /challenge, ${t.checks_per_hour} times an hour: it says how many trap streets a copy carries and when they were planted, never which.`;
+    rules("trap-note", [
+      `Only an account or browser the model judged to be copying gets them, on about one question in ${one}, and only where its answer was wrong.`,
+      "Whether an answer was right, and the score, are always true.",
+      "No agent can read back which answers were made up, so none can be talked into telling.",
+      `A mark lasts ${t.mark_days} days, or until the owner lifts it.`,
+      `Anyone can check a copy at /challenge, ${t.checks_per_hour} times an hour. It says how many trap streets a copy has and when they were planted, never which ones.`,
+    ]);
   }
 
   // ---------------------------------------------------------------- the arena
@@ -591,7 +631,13 @@
       cats.append(li);
     }
     const L = d.limits;
-    $("support-note").textContent = `Anyone may write ${L.tickets_per_hour} times an hour; a blocked visitor reaches the desk and nothing else, ${L.appeals_per_hour} times an hour. The agent can lift a block it judges a mistake, once a day per visitor, and never one for using a secret that wasn't theirs: that is proof, not a judgement. Reports about a player count once per address for ${L.report_window_d} days, and are only ever weighed against how that player actually plays. ${L.abusive_flag} tickets filed as abuse in an hour flag their sender like any other visitor whose traffic looks wrong.`;
+    rules("support-note", [
+      "What people write stays with the desk. Only the category travels: the ops agent sees complaint counts beside its metrics, and reports about a player reach whoever judges that player's next answer.",
+      `Anyone can write ${L.tickets_per_hour} times an hour. A blocked visitor can reach the desk and nothing else, ${L.appeals_per_hour} times an hour.`,
+      "The agent can lift one block per visitor a day. Never one for using a secret that wasn't theirs: that's proof, not a judgement call.",
+      `Reports about a player count once per address for ${L.report_window_d} days, and only ever against how that player actually plays.`,
+      `${L.abusive_flag} tickets filed as abuse in an hour flag the sender.`,
+    ]);
   }
 
   // ---------------------------------------------------------------- releases
@@ -668,9 +714,14 @@
       log.append(li);
     }
     const R = d.rules;
-    let note = `The ops agent can roll back a release in its first ${R.window_h} hours, once, and only to the older one live before it. Trouble is failed runs, 5xx answers, and complaints to the support desk of bugs, disputed answers or slowness. Set aside the ${R.set_aside} addresses with the most of it: failed runs or 5xx answers must still reach at least ${R.min_failing} more, and a clearly bigger share of everyone else must be in trouble than on the release before (twice the share, and ${R.margin_pts} points more, over at least ${R.min_baseline_runs} requests). Complaints count, never on their own. Never to a release that ran on another database schema, which only goes forward, or that no longer loads. The owner hears about every rollback, and only the owner puts the newer release back.`;
-    if (d.check) note += ` Right now: ${d.check.possible ? `a rollback to ${short(d.check.to)} would go through.` : `no rollback (${d.check.why_not}).`}`;
-    $("release-note").textContent = note;
+    rules("release-note", [
+      `A release can be rolled back in its first ${R.window_h} hours, once, and only to the one before it.`,
+      "Trouble means failed runs, 5xx responses, and complaints about bugs, disputed answers or slowness. Complaints never count on their own.",
+      `One visitor can't force it. Leave out the ${R.set_aside} addresses with the most trouble, and failed runs or 5xx must still reach ${R.min_failing} more. Everyone else's trouble rate must be at least double the last release's and ${R.margin_pts} points higher, over ${R.min_baseline_runs}+ requests.`,
+      "Never to a release on another database schema, or one that no longer loads.",
+      "The owner hears about every rollback, and only the owner can put the newer release back.",
+      d.check && `Right now: ${d.check.possible ? `a rollback to ${short(d.check.to)} would go through.` : `no rollback (${d.check.why_not}).`}`,
+    ]);
   }
 
   // ---------------------------------------------------------------- the thinking budget
@@ -717,11 +768,11 @@
     gauges.append(gauge("Today", b.day.spent, caps?.usd_per_day), gauge("Last hour", b.hour.spent, caps?.usd_per_hour));
 
     $("budget-state").textContent = !b.enabled
-      ? "No budget is set in site/models.json: the site records what it spends and shows it here, but nothing stops it."
+      ? "No budget is set in site/models.json. Spending is recorded here but not capped."
       : b.state === "out"
-        ? `Out of budget until ${hhmm(b.out_until)}: every request that needs the model is turned away until then. Only answers a model already gave, still in the cache, carry on.`
+        ? `Out of budget until ${hhmm(b.out_until)}. Requests that need the model are refused until then; cached answers still go out.`
         : b.state === "tight"
-          ? `Past ${caps.tight_pct}% of a cap. While it lasts, a raised alert level only reaches the visitors whose own traffic looks wrong; everyone else is answered by the calm model, so an attack can't spend the rest on everyone.`
+          ? `Past ${caps.tight_pct}% of a cap. For now a raised alert level only applies to suspicious visitors, so an attack can't burn the rest on everyone.`
           : "Spending normally.";
 
     const l = b.last_24h;
@@ -765,14 +816,17 @@
 
     const parts = [];
     if (caps) {
-      if (caps.visitor_usd_per_hour) parts.push(`Each visitor gets up to ${money(caps.visitor_usd_per_hour)} of model time an hour`);
-      if (caps.address_usd_per_hour) parts.push(`everyone behind one address together ${money(caps.address_usd_per_hour)}`);
-      if (caps.flagged_usd_per_hour) parts.push(`and a visitor whose own traffic looks wrong ${money(caps.flagged_usd_per_hour)}, on a stronger model: far fewer requests`);
+      if (caps.visitor_usd_per_hour) parts.push(`Each visitor gets up to ${money(caps.visitor_usd_per_hour)} of model time an hour.`);
+      if (caps.address_usd_per_hour) parts.push(`Everyone behind one address shares ${money(caps.address_usd_per_hour)}.`);
+      if (caps.flagged_usd_per_hour) parts.push(`A suspicious visitor gets ${money(caps.flagged_usd_per_hour)}, on a pricier model, so far fewer requests.`);
     }
-    $("budget-note").textContent =
-      (parts.length ? parts.join(", ").replace(/, and /, " and ") + ". " : "") +
-      (b.visitor_pct < 100 ? `The ops agent has tightened those to ${b.visitor_pct}% for now. ` : "") +
-      (b.enabled ? "Past a visitor's share their requests get a 429 for a while; past one of the site's caps, everyone's get a 503 until it frees up. Joining a request already in flight is free. Only the owner can raise the caps, in site/models.json; the ops agent can only tighten the per-visitor ones." : "");
+    rules("budget-note", [
+      parts.join(" "),
+      b.visitor_pct < 100 && `The ops agent has tightened those to ${b.visitor_pct}% for now.`,
+      b.enabled && "Over a visitor's share: a 429 for a while. Over one of the site's caps: a 503 for everyone until it frees up.",
+      b.enabled && "Joining a request already in flight is free.",
+      b.enabled && "Only the owner can raise the caps, in site/models.json. The ops agent can only tighten the per-visitor ones.",
+    ]);
     reveal("budget");
   }
 

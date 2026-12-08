@@ -25,6 +25,31 @@ body.quiz {
 .small-title { font-size: clamp(36px, 9vw, 56px); }
 .deck { font-size: 17px; line-height: 1.5; margin: 0 0 26px; max-width: 34em; }
 
+/* loading: the page's first request is with a model, and no view is up yet (quiz.js: body.booting).
+   Four answer keys, and a model's attention moving across them. It comes in after a beat, so a quick
+   answer never flashes it. Later loads (the next question) run a line along the nav's bottom edge. */
+.page-loader { display: none; }
+body.booting .page-loader { display: grid; justify-items: center; gap: 10px; padding: 14vh 0 12vh; text-align: center; animation: pl-in .5s ease .25s both; }
+.pl-keys { display: flex; gap: 8px; margin-bottom: 10px; }
+.pl-keys span { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font: 600 13px var(--mono); color: var(--muted); animation: pl-key 2.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+.pl-keys span:nth-child(2) { animation-delay: .3s; }
+.pl-keys span:nth-child(3) { animation-delay: .6s; }
+.pl-keys span:nth-child(4) { animation-delay: .9s; }
+.pl-kicker { font: 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.pl-sub { max-width: 30em; font-size: 14px; color: var(--muted); }
+@keyframes pl-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pl-key {
+  0%, 45%, 100% { border-color: var(--line); background: var(--card); color: var(--muted); transform: none; }
+  15% { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); transform: translateY(-3px); }
+}
+.quiz .topnav::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; opacity: 0; pointer-events: none; transition: opacity .3s ease; background: linear-gradient(90deg, transparent, var(--accent), transparent) no-repeat; background-size: 35% 100%; }
+body.loading #next { cursor: progress; animation: pulse 1.4s ease-in-out infinite; }
+body.loading .topnav::after { opacity: 1; animation: pl-line 1.6s cubic-bezier(.45, 0, .55, 1) infinite; }
+@keyframes pl-line { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  body.booting .page-loader, .pl-keys span, body.loading .topnav::after, body.loading #next { animation: none; }
+}
+
 /* register / log in */
 .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .tabs button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 8px 0; margin-bottom: -1px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }

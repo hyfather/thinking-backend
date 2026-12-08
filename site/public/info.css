@@ -404,3 +404,21 @@ main section[id] { scroll-margin-top: 64px; }
 @media (max-width: 560px) {
   .gauges { grid-template-columns: 1fr; }
 }
+
+/* the intro's list of what the backend does: a name that jumps to its section, and one line */
+.does { margin: 14px 0 18px; max-width: 68ch; border-top: 1px solid var(--border); }
+.does li { display: grid; grid-template-columns: 150px 1fr; gap: 4px 16px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 15px; }
+.does li > a:first-child { font: 500 11.5px/22px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-primary); text-decoration: none; }
+.does li > a:first-child:hover { color: var(--accent); }
+.does span a { color: var(--accent); text-underline-offset: 3px; }
+@media (max-width: 560px) { .does li { grid-template-columns: 1fr; } }
+main > section[id] { scroll-margin-top: 64px; }
+#ops-h { scroll-margin-top: 72px; }
+
+/* each section's fine print, folded away */
+.rules { margin-top: 16px; max-width: 70ch; color: var(--text-secondary); font-size: 13px; }
+.rules summary { cursor: pointer; width: max-content; font: 500 11.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.rules summary:hover { color: var(--text-primary); }
+.rules ul { margin-top: 8px; }
+.rules li { position: relative; padding-left: 14px; margin-top: 5px; }
+.rules li::before { content: "–"; position: absolute; left: 0; }

@@ -495,6 +495,7 @@ A model answers each request, so one can take a few seconds; a slower one answer
       /* this backend doesn't serve those numbers (or not right now): their section stays hidden */
       if (what === "traps" && !state.traps) $("copy-now-text").textContent = "The backend isn't answering right now.";
     }
+    if (what === "traps") $("copy-now").classList.remove("loading");
   }
   const visible = (fn) => () => !document.hidden && fn();
   setInterval(visible(() => load("trip")), 5000);
