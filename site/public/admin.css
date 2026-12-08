@@ -11,6 +11,8 @@
 .ad-gate input[aria-invalid="true"] { border-bottom-color: var(--critical); animation: ad-shake .28s; }
 .ad-gate.checking input { opacity: .45; }
 .ad-gate-note { min-height: 1.5em; max-width: 46ch; text-align: center; font-size: 12.5px; color: var(--critical); }
+.ad-gate-note.from-modal { display: inline-flex; align-items: center; gap: 7px; }
+.ad-gate-logo { width: 22px; height: auto; flex: none; display: block; }
 @keyframes ad-shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
 @media (prefers-reduced-motion: reduce) { .ad-gate input[aria-invalid="true"] { animation: none; } }
 .ad-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 40px 0 20px; }
