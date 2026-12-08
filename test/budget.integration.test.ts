@@ -44,10 +44,12 @@ const COST = 0.01;
 
 // The quiz as the mock plays it, a cent a run, whatever the request: a login, a lookup and a wrong
 // password are a model's runs like any other (no code answers in its place). /api/slow outlasts
-// the job timeout.
+// the job timeout; /api/broke does too, after the provider refused it for want of credit.
 const engine = new MockEngine(
   async (p) => {
-    if (p.profile.kind === "http" && parseRequest(p.message).path === "/api/slow") await new Promise((r) => setTimeout(r, 4000));
+    const at = p.profile.kind === "http" ? parseRequest(p.message).path : "";
+    if (at === "/api/broke") p.ctx!.billing = true; // what the engine notes on a billing refusal, then retries
+    if (at === "/api/slow" || at === "/api/broke") await new Promise((r) => setTimeout(r, 4000));
     return quiz(p);
   },
   0,
@@ -202,6 +204,14 @@ describe("the thinking budget on a running instance", { skip: !supported && "nee
     assert.equal(rows.length, 1);
     assert.equal(rows[0].estimated, 1);
     assert.ok(Math.abs(rows[0].usd - COST) < 1e-9, String(rows[0].usd));
+  });
+
+  it("a run the provider refused for want of credit costs nothing, even once it times out", async () => {
+    const fay = visitor("198.51.100.31");
+    for (let i = 0; i < 6; i++) assert.equal((await send("GET", "/api/broke", fay)).status, 504);
+    assert.equal(spentBy(fay).length, 0);
+    // ...so the outage leaves the visitor's allowance as it was
+    assert.equal((await send("GET", "/api/me", fay)).status, 200);
   });
 
   it("while the budget is tight, a level the signals raised reaches only the visitors who earned it", async () => {

@@ -20,7 +20,7 @@ import { claim, complete, enqueue, errorResponse, fail, handUpJob, prune, recove
 import { liveRelease, loadRelease, noteDisk, readRelease, releasesForOps, sweepDirs } from "./releases.ts";
 import { learnReflex, type ReflexRun, reflexesForOps, reflexesOn, reflexRoute } from "./reflex.ts";
 import { AppStore, type Txn } from "./store.ts";
-import { type AuthRun, fileEscalation, fillRows, toolsFor } from "./tools.ts";
+import { type AuthRun, fileEscalation, fillRows, type ToolContext, toolsFor } from "./tools.ts";
 import { type Assessment, calmAssessment, isLevel, type Level, opsDue, opsEvery, rank, readAssessment } from "./threat.ts";
 import { Trace } from "./trace.ts";
 import { finishTrap, itemOf, markCopier, recordTraps, type TrapRun, trapProblems, trapRoute, trapsOn } from "./traps.ts";
@@ -76,7 +76,7 @@ export class Worker {
   private wake: (() => void) | null = null;
   private timers: NodeJS.Timeout[] = [];
   private loopDone: Promise<void> | null = null;
-  private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, handed_up: 0, auth_failed_at: 0 };
+  private stats = { started: Date.now(), completed: 0, failed: 0, requeued: 0, handed_up: 0, auth_failed_at: 0, billing_failed_at: 0 };
   private spared = new Map<string, Profile>(); // profiles that have warm spares now
   private alertCache: { at: number; v: Assessment } = { at: 0, v: calmAssessment(0) };
   private ops = { lastAt: Date.now(), lastLevel: "calm" as Level }; // the last scheduled ops check
@@ -437,7 +437,7 @@ export class Worker {
     // A copier's run says so from its first step (src/traps.ts): whatever becomes of it, nobody but
     // the owner sees its steps, size or cost.
     if (trapRun?.copying) trace.add({ kind: "trap", copier: true, trap_street: trapRun.trap_street, marked: false, planted: 0 });
-    const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, reflex: reflexRun, trap: trapRun, duress, auth: authRun, rows: job.kind === "http" ? new Map<string, string>() : undefined };
+    const ctx: ToolContext = { db: this.db, cfg: this.cfg, app: this.app, job, tx, knobDefaults: knobDefaults(this.cfg), trace, traffic: this.traffic, sealed, reflex: reflexRun, trap: trapRun, duress, auth: authRun, rows: job.kind === "http" ? new Map<string, string>() : undefined };
     let stats: RunStats | null = null;
     let started = false; // the engine has the run: from here on it may cost money
     try {
@@ -588,6 +588,15 @@ export class Worker {
         }
         this.stats.auth_failed_at = Date.now();
       }
+      if (ctx.billing) {
+        if (Date.now() - this.stats.billing_failed_at > 60_000) {
+          log.error("model.billing_failed", {
+            error: err.message,
+            fix: "The model provider refused the run for want of credit. Top up the account behind the configured key (Anthropic console, or the Vercel AI Gateway's credits); nothing is charged to the thinking budget for these runs.",
+          });
+        }
+        this.stats.billing_failed_at = Date.now();
+      }
       const response = timedOut
         ? errorResponse(504, "This took too long. Please try again.")
         : errorResponse(502, "Something went wrong handling this request.");
@@ -601,7 +610,7 @@ export class Worker {
       // visitor whose request led to them (src/grants.ts).
       if (tx.refusals.length) recordRefusals(this.db, job, tx.refusals);
       // Every attempt's bill goes in the ledger (src/budget.ts), whatever became of the run.
-      if (started) this.charge(job, stats, { cut: abort.signal.aborted || (trace.turn ?? 0) > 0, flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
+      if (started) this.charge(job, stats, { cut: !ctx.billing && (abort.signal.aborted || (trace.turn ?? 0) > 0), flagged: !!access?.alert?.visitor?.length, level, model: profile.model });
     }
   }
 
@@ -615,11 +624,13 @@ export class Worker {
     const profile = this.profileFor("admin", null);
     let stats: RunStats | null = null;
     let started = false;
+    let runCtx: ToolContext | null = null; // the run's context, for what the engine noted on it (ctx.billing)
     const stored = readPicks(this.db);
     const run: AdminRun = { current: stored.picks, usd: 0, catalog: this.catalog, base: this.base, probe: async () => ({ model: "", ok: false, ms: 0, usd: 0 }) };
     try {
       if (!byOwner) throw new EngineError("an admin job the gateway didn't mark as the owner's", false);
-      const ctx = { db: this.db, cfg: this.cfg, app: this.app, job, tx: this.store.txn(true), knobDefaults: knobDefaults(this.cfg), trace, traffic: null, admin: run };
+      const ctx: ToolContext = { db: this.db, cfg: this.cfg, app: this.app, job, tx: this.store.txn(true), knobDefaults: knobDefaults(this.cfg), trace, traffic: null, admin: run };
+      runCtx = ctx;
       run.probe = async (model) => {
         const p = await this.probe(model, { ...ctx, trace: undefined, admin: undefined }, abort.signal);
         run.usd += p.usd;
@@ -658,7 +669,7 @@ export class Worker {
       log.error("job.failed", { job: job.id, route: job.route, error: err.message, ms: Date.now() - t0 });
     } finally {
       clearTimeout(timer);
-      if (started) this.charge(job, stats, { cut: abort.signal.aborted, flagged: false, level: "calm", model: profile.model, extra: run.usd });
+      if (started) this.charge(job, stats, { cut: abort.signal.aborted && !runCtx?.billing, flagged: false, level: "calm", model: profile.model, extra: run.usd });
     }
   }
 

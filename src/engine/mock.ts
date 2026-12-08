@@ -9,7 +9,7 @@ import type { Engine, EngineResult, Profile, RunLimits } from "./types.ts";
 // caching, coalescing, nginx, systemd.
 
 export type MockCall = (name: string, args: unknown) => Promise<any>;
-export type MockScript = (p: { profile: Profile; message: string; call: MockCall }) => Promise<unknown>;
+export type MockScript = (p: { profile: Profile; message: string; call: MockCall; ctx?: ToolContext }) => Promise<unknown>;
 
 // What a mock run reports it cost, so the thinking budget (src/budget.ts) can be exercised
 // without a model: a number per run, or a function of the run (tests). By default
@@ -53,7 +53,7 @@ export class MockEngine implements Engine {
         signal.addEventListener("abort", () => (clearTimeout(t), reject(new Error("timed out"))), { once: true });
       });
     }
-    const output = await this.script({ profile, message, call });
+    const output = await this.script({ profile, message, call, ctx });
     const cost_usd = typeof this.cost === "function" ? this.cost({ profile, message }) : this.cost;
     return {
       output,
