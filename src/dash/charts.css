@@ -18,7 +18,7 @@
 .legend .tbtn[aria-pressed="true"] { color: var(--text-primary); border-color: var(--text-secondary); }
 .chart-table { max-height: 240px; overflow: auto; }
 
-.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 8px 10px; font-size: 12px; min-width: 150px; }
+.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg, 0 6px 20px rgba(0,0,0,.16)); padding: 8px 10px; font-size: 12px; min-width: 150px; }
 .tip .tt { color: var(--text-secondary); margin-bottom: 4px; }
 .tip .row { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; align-items: center; }
 .tip .row b { font-variant-numeric: tabular-nums; text-align: left; }

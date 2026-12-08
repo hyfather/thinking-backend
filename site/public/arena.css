@@ -2,7 +2,7 @@
    .btn) and /challenge's layout (challenge.css); what is here is the page's own: the fight card,
    its loop-speed bars, the prompt, the board. */
 .arena .pull { margin: 6px 0 22px; padding-left: 16px; border-left: 3px solid var(--accent); max-width: 60ch; }
-.arena .pull p { font: italic 600 clamp(19px, 2.6vw, 24px)/1.35 var(--serif); letter-spacing: -.005em; }
+.arena .pull p { font: italic 600 clamp(19px, 2.6vw, 24px)/1.35 var(--display); letter-spacing: -.005em; }
 .arena .pull cite { display: block; margin-top: 6px; font: normal 12px var(--mono); letter-spacing: .04em; color: var(--text-secondary); }
 .arena .pull cite a { color: inherit; text-underline-offset: 3px; }
 .arena .now { --lvl: var(--accent); }
@@ -22,23 +22,23 @@
 .fight .vs .side { display: inline-block; vertical-align: top; }
 
 /* the board's grouping */
-.seg { display: inline-flex; border: 1px solid var(--border); margin-bottom: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; margin-bottom: 12px; }
 .seg button { font: 500 12px var(--mono); letter-spacing: .04em; padding: 6px 12px; background: none; border: 0; color: var(--text-secondary); cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button[aria-selected="true"] { background: var(--text-primary); color: var(--page); }
 
 /* the fight card */
-.fight { --side: var(--deemph); margin-top: 32px; padding: 22px 24px 20px; border: 1px solid var(--border); border-top: 4px solid var(--side); }
+.fight { --side: var(--deemph); margin-top: 32px; padding: 22px 24px 20px; border: 1px solid var(--border); border-top: 4px solid var(--side); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-xs); }
 .fight.win-backend { --side: var(--accent); }
 .fight.win-agent { --side: var(--critical); }
 .fight .kicker { color: var(--text-secondary); gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .fight .kicker .live { color: var(--critical); display: inline-flex; align-items: center; gap: 6px; }
 .fight .kicker .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.2s ease-in-out infinite; }
-.fight .vs { font: 700 clamp(28px, 5.4vw, 48px)/1.08 var(--serif); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.fight .vs { font: 700 clamp(28px, 5.4vw, 48px)/1.08 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .fight .vs .v { font-style: italic; font-weight: 400; color: var(--text-secondary); }
 .verdict-line { margin-top: 14px; }
 .chip { display: inline-block; padding: 4px 11px; border-radius: 999px; font: 600 13px/1.3 var(--mono); letter-spacing: .02em; background: var(--wash); color: var(--text-primary); }
-.chip.win-backend { background: var(--accent); color: #fff; }
+.chip.win-backend { background: var(--accent); color: var(--on-accent); }
 .chip.win-agent { background: var(--critical); color: #fff; }
 @media (prefers-color-scheme: dark) { .chip.win-backend, .chip.win-agent { color: #121212; } }
 .fight .summary { margin-top: 14px; font-size: 17px; line-height: 1.55; max-width: 70ch; }

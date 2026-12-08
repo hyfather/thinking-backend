@@ -77,7 +77,7 @@ const DASH_DIR = path.join(path.dirname(new URL(import.meta.url).pathname), "das
 const DASH_FILES: Record<string, string> = { "/_ia/dash": "index.html", "/_ia/dash/": "index.html", "/_ia/dash/dash.js": "dash.js", "/_ia/dash/dash.css": "dash.css" };
 const ASSET_FILES: Record<string, string> = { "/_ia/assets/charts.js": "charts.js", "/_ia/assets/charts.css": "charts.css" };
 const MAX_PUBLIC_STREAMS = 300;
-const DASH_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const DASH_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 // Why a request that would add a job was turned away (checked as the job would be queued).
 type Refused = { why: "queue" } | { why: "visitor" } | { why: "budget"; v: Extract<Verdict, { ok: false }> } | { why: "desk"; n: number; retry_after_s: number };
@@ -97,6 +97,7 @@ const STATIC_TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
   ".json": "application/json",
   ".txt": "text/plain; charset=utf-8",
 };
