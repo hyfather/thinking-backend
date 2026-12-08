@@ -20,8 +20,13 @@
 // has opened or closed it, it is that bar on a page with nothing to show, and opens with the
 // first request. Other scripts reach it as window.IA.inspector: { open(job) }.
 //
-// On a phone it is a bottom sheet: the bar can be swiped up and down, the list of requests fills
-// the sheet, and picking one pushes its detail in its place, with a way back and to its neighbours.
+// On a phone it is a bottom sheet that rests at one of three heights, and a swipe of the bar
+// moves it between them: the bar alone; docked to the bottom third of the screen, where it stays
+// put and leaves the page above it free to scroll; and the whole screen. Docked, it follows the
+// request the page sent last: a rail of requests across its top (swiped sideways, tapped to pick
+// one) and the picked one's timeline under it, kept scrolled to its newest step while it runs.
+// Full screen it is the list of requests, and picking one pushes its detail in its place, with a
+// way back and to its neighbours.
 //
 // The page's Content-Security-Policy allows no inline styles: sizes are set through the CSSOM.
 (() => {
@@ -195,7 +200,16 @@
   const fit = (h) => Math.min(Math.max(h, MIN_H), maxH());
   // The open height the reader chose. The window's height changes as a phone's address bar comes
   // and goes, so it is fitted to the window when drawn, not cut down to it for good.
-  let height = Number(saved.h) > 0 ? Number(saved.h) : compactQ.matches ? Math.round(viewH() * 0.66) : Math.max(340, Math.round(viewH() * 0.4));
+  let height = Number(saved.h) > 0 ? Number(saved.h) : Math.max(340, Math.round(viewH() * 0.4));
+  // A phone's docked height: a third of the screen. Worked out once for the window's width (it
+  // changes as the phone turns), not on each resize: the address bar coming and going as the page
+  // scrolls would otherwise make the sheet, and the room left for the page above it, bob.
+  let dockW = 0, dockPx = 0;
+  const dockH = () => {
+    if (dockW !== window.innerWidth || !dockPx) (dockW = window.innerWidth), (dockPx = Math.max(230, Math.round(viewH() / 3)));
+    return Math.min(dockPx, maxH());
+  };
+  const docked = () => compactQ.matches && !minimized && !maximized;
   const persist = () => {
     try {
       localStorage.setItem("ia.inspector.v1", JSON.stringify({ min: minimized, h: height }));
@@ -354,6 +368,14 @@
   foot.append(moreBtn, clearBtn);
   side.append(tools, list, foot);
   // Narrow only: the line over an open request, back to the list and on to its neighbours.
+  // Docked only: the requests in a row, newest first, to follow the newest or pick another. The
+  // first chip opens the whole list.
+  const rail = el("div", "insp-rail");
+  rail.setAttribute("role", "toolbar");
+  rail.setAttribute("aria-label", "Requests");
+  const allBtn = btn("insp-pill insp-all", null, "All requests");
+  allBtn.append(el("span", "insp-all-i", "☰"), el("span", null, "All"));
+  allBtn.setAttribute("aria-label", "All requests, full screen");
   const crumb = el("div", "insp-crumb");
   const backBtn = btn("insp-back", null, "Back to the requests");
   backBtn.append(el("span", "insp-back-c", "‹"), el("span", null, "Requests"));
@@ -365,7 +387,7 @@
   crumb.append(backBtn, crumbPos, prevBtn, nextBtn);
   const detail = el("div", "insp-detail");
   const pane = el("div", "insp-pane");
-  pane.append(crumb, detail);
+  pane.append(rail, crumb, detail);
   body.append(side, pane);
   root.append(sweep, grip, bar, body);
 
@@ -375,15 +397,18 @@
   const barH = () => (bar.offsetHeight || BAR_H - 1) + 1; // and the panel's top border
   let padded = "";
   function layout() {
-    const h = minimized ? barH() : maximized ? maxH() : fit(height);
+    const h = minimized ? barH() : maximized ? maxH() : compactQ.matches ? dockH() : fit(height);
     root.classList.toggle("insp-min", minimized);
     root.classList.toggle("insp-max", maximized && !minimized);
+    root.classList.toggle("insp-dock", docked());
     root.classList.toggle("insp-drill", drill);
     root.style.setProperty("--insp-h", h + "px");
     // Room under the page for the panel. Written only when it changes: a new padding while the
-    // reader scrolls moves the end of the page under their finger.
+    // reader scrolls moves the end of the page under their finger. The same room is kept clear
+    // when the page brings something into view (a focused button, a link to an anchor), so it
+    // isn't brought to rest under the panel.
     const pad = `calc(${h}px + env(safe-area-inset-bottom, 0px))`;
-    if (pad !== padded) document.body.style.paddingBottom = padded = pad;
+    if (pad !== padded) document.body.style.paddingBottom = document.documentElement.style.scrollPaddingBottom = padded = pad;
     toggle.setAttribute("aria-expanded", String(!minimized));
     toggle.title = minimized ? "Open the inspector" : "Minimize the inspector";
     // Closing: what is inside fades as the panel comes down, then goes. Opening: it rises in.
@@ -397,7 +422,7 @@
     }
     maxBtn.hidden = minBtn.hidden = sum.hidden = minimized;
     maxBtn.textContent = maximized ? "⤡" : "⤢";
-    maxBtn.title = maximized ? "Back to its size" : "Fill the window";
+    maxBtn.title = maximized ? (compactQ.matches ? "Back to the bottom third" : "Back to its size") : "Fill the window";
     navBtn?.setAttribute("aria-expanded", String(!minimized));
     seat();
   }
@@ -454,8 +479,15 @@
   minBtn.addEventListener("click", () => setMin(true));
   maxBtn.addEventListener("click", () => {
     maximized = !maximized;
+    if (maximized) fromDock();
     layout();
+    render();
   });
+  // From the dock to the whole screen: the request it was following stays open, with the way
+  // back to the list over it.
+  const fromDock = () => {
+    if (compactQ.matches && shown().length) drill = true;
+  };
   liveBtn.addEventListener("click", () => {
     const busy = live.findLast((r) => r.state === "pending");
     if (busy) (selected = busy.key), (filter = "all"), (query = search.value = ""), setDrill(true);
@@ -532,7 +564,7 @@
   });
   // Drag the top edge to resize.
   grip.addEventListener("pointerdown", (e) => {
-    if (minimized) return;
+    if (minimized || compactQ.matches) return; // a phone's sheet has its resting heights: the bar's swipe
     e.preventDefault();
     maximized = false;
     root.classList.add("insp-drag"); // the height follows the pointer, not an easing
@@ -555,60 +587,88 @@
   });
   // Swipe the bar, on a touch screen: up to open it or make it taller, down to make it shorter
   // or put it away. A tap still works the buttons on it; only a drag past a few pixels resizes.
+  // On a phone the sheet comes to rest at the nearest of its heights (the bar, the bottom third,
+  // the whole screen), counting where a flick was headed; the rail of requests across the docked
+  // sheet's top drags it too, when the swipe is up or down rather than along it.
   let swallow = 0; // until when a click on the bar is the end of a drag, not a tap
-  bar.addEventListener("click", (c) => performance.now() < swallow && (c.stopPropagation(), c.preventDefault()), { capture: true });
-  bar.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" || e.button > 0) return;
-    const startY = e.clientY, startX = e.clientX;
-    const wasMin = minimized;
-    const keep = height; // the open height to go back to if this ends minimized
-    const startH = wasMin ? barH() : maximized ? maxH() : fit(height);
-    let dragging = false, lastY = startY, lastT = e.timeStamp, v = 0;
-    const move = (m) => {
-      const dy = startY - m.clientY;
-      if (!dragging) {
-        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(m.clientX - startX)) return;
-        dragging = true;
-        maximized = false;
-        root.classList.add("insp-drag"); // the sheet follows the finger, not an easing
-        if (wasMin) (minimized = false), (body.hidden = false), root.classList.remove("insp-min"), render();
-        try {
-          bar.setPointerCapture(m.pointerId);
-        } catch {
-          /* the pointer is gone already */
+  function swipeable(node) {
+    node.addEventListener("click", (c) => performance.now() < swallow && (c.stopPropagation(), c.preventDefault()), { capture: true });
+    node.addEventListener("pointerdown", (e) => {
+      if ((e.pointerType === "mouse" && !compactQ.matches) || e.button > 0) return;
+      const startY = e.clientY, startX = e.clientX;
+      const wasMin = minimized, wasMax = maximized;
+      const keep = height; // the open height to go back to if this ends minimized
+      const startH = wasMin ? barH() : wasMax ? maxH() : compactQ.matches ? dockH() : fit(height);
+      let dragging = false, lastY = startY, lastT = e.timeStamp, v = 0, h = startH;
+      const move = (m) => {
+        const dy = startY - m.clientY;
+        if (!dragging) {
+          if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(m.clientX - startX)) return;
+          dragging = true;
+          root.classList.add("insp-drag"); // the sheet follows the finger, not an easing
+          if (wasMin) (minimized = false), (body.hidden = false), root.classList.remove("insp-min"), render();
+          try {
+            node.setPointerCapture(m.pointerId);
+          } catch {
+            /* the pointer is gone already */
+          }
         }
-      }
-      if (m.timeStamp > lastT) v = (lastY - m.clientY) / (m.timeStamp - lastT);
-      lastY = m.clientY;
-      lastT = m.timeStamp;
-      height = startH + dy;
-      root.style.setProperty("--insp-h", Math.max(barH(), Math.min(viewH() - 40, height)) + "px");
-    };
-    const up = () => {
-      bar.removeEventListener("pointermove", move);
-      bar.removeEventListener("pointerup", up);
-      bar.removeEventListener("pointercancel", up);
-      if (!dragging) return;
-      swallow = performance.now() + 450;
-      root.classList.remove("insp-drag");
-      // Where a flick was headed counts, not only where the finger let go.
-      const to = height + Math.max(-1.5, Math.min(1.5, v)) * 160;
-      if (to < MIN_H * 0.8) {
-        height = wasMin ? keep : Math.max(keep, MIN_H);
-        minimized = false; // so setMin animates it down from where the finger left it
-        return setMin(true);
-      }
-      if (to > viewH() - 110) (maximized = true), (height = keep);
-      else height = fit(to);
-      minimized = false;
-      persist();
-      layout();
-      render();
-    };
-    bar.addEventListener("pointermove", move);
-    bar.addEventListener("pointerup", up);
-    bar.addEventListener("pointercancel", up);
-  });
+        if (m.timeStamp > lastT) v = (lastY - m.clientY) / (m.timeStamp - lastT);
+        lastY = m.clientY;
+        lastT = m.timeStamp;
+        // Past the top or the bottom it gives a little, and no more.
+        const raw = startH + dy, lo = barH(), hi = viewH() - 40;
+        h = raw < lo ? lo - Math.min(24, (lo - raw) / 4) : raw > hi ? hi + Math.min(24, (raw - hi) / 4) : raw;
+        root.style.setProperty("--insp-h", Math.max(barH(), h) + "px");
+      };
+      const up = () => {
+        node.removeEventListener("pointermove", move);
+        node.removeEventListener("pointerup", up);
+        node.removeEventListener("pointercancel", up);
+        if (!dragging) return;
+        swallow = performance.now() + 450;
+        root.classList.remove("insp-drag");
+        // Where a flick was headed counts, not only where the finger let go.
+        const to = h + Math.max(-1.5, Math.min(1.5, v)) * 160;
+        if (compactQ.matches) {
+          const stops = [barH(), dockH(), maxH()];
+          const near = (y) => stops.reduce((best, sy, i) => (Math.abs(sy - y) < Math.abs(stops[best] - y) ? i : best), 0);
+          const order = ["min", "dock", "max"];
+          const from = order.indexOf(wasMin ? "min" : wasMax ? "max" : "dock");
+          // Where the flick was headed, but a flick goes one stop on from where it started, or
+          // from where the finger got to: only a finger dragged past a stop skips it.
+          const finger = near(h);
+          let at = Math.max(Math.min(finger, from - 1), Math.min(Math.max(finger, from + 1), near(to)));
+          // A short swipe still goes one stop on, in the direction it went.
+          if (at === from && Math.abs(h - startH) > 24) at = Math.max(0, Math.min(2, from + Math.sign(h - startH)));
+          const next = order[at];
+          if (at !== from) navigator.vibrate?.(8);
+          if (next === "min") {
+            minimized = false; // so setMin animates it down from where the finger left it
+            maximized = false;
+            return setMin(true);
+          }
+          maximized = next === "max";
+          if (maximized && !wasMax) fromDock();
+        } else if (to < MIN_H * 0.8) {
+          height = wasMin ? keep : Math.max(keep, MIN_H);
+          minimized = maximized = false;
+          return setMin(true);
+        } else if (to > viewH() - 110) (maximized = true), (height = keep);
+        else (maximized = false), (height = fit(to));
+        if (wasMin) auto = false;
+        minimized = false;
+        persist();
+        layout();
+        render();
+      };
+      node.addEventListener("pointermove", move);
+      node.addEventListener("pointerup", up);
+      node.addEventListener("pointercancel", up);
+    });
+  }
+  swipeable(bar);
+  swipeable(rail);
   // The window changed size. On a phone that is mostly the address bar sliding in or out as the
   // page scrolls: the panel follows at once rather than easing after it, which made it bob.
   const relayout = () => {
@@ -714,6 +774,43 @@
     list.replaceChildren(...nodes);
     moreBtn.hidden = !older;
     clearBtn.hidden = !entries().some((r) => r.state !== "pending");
+  }
+
+  // Docked: the requests in a row across the sheet. The chip of the one shown is kept in view.
+  allBtn.addEventListener("click", () => {
+    maximized = true;
+    drill = false;
+    layout();
+    render();
+  });
+  let railOn = null;
+  function paintRail(all, cur) {
+    const left = rail.scrollLeft;
+    const pills = all.map((r) => {
+      const on = !!cur && r.key === cur.key;
+      const b = btn(`insp-pill insp-${tone(r)}${on ? " insp-sel" : ""}${outcome(r) === "wrong" ? " insp-plain" : ""}`, null, `${titleOf(r)} · ${r.method} ${r.path}`);
+      b.setAttribute("aria-pressed", String(on));
+      if (r.live) enter(b, "pill:" + r.key);
+      const took = r.live || r.state !== "pending" ? dur(elapsed(r)) : "";
+      b.append(liveDot_(), el("span", "insp-pill-t", titleOf(r)), el("span", "insp-out", outcome(r)), el("span", "insp-took", took));
+      b.addEventListener("click", () => {
+        selected = r.key;
+        detail.scrollTop = 0;
+        render();
+      });
+      return b;
+    });
+    rail.replaceChildren(allBtn, ...(pills.length ? pills : [el("span", "insp-pill-none", entries().length ? "Nothing matches the filter." : "Nothing sent yet.")]));
+    rail.scrollLeft = left;
+    // A newly shown request: bring its chip into view, along the rail only (never the page).
+    const key = cur?.key ?? null;
+    if (key === railOn) return;
+    railOn = key;
+    const sel = rail.querySelector(".insp-sel");
+    if (!sel) return;
+    const lo = sel.offsetLeft - allBtn.offsetWidth - 12, hi = sel.offsetLeft + sel.offsetWidth + 12 - rail.clientWidth;
+    const to = rail.scrollLeft < hi ? hi : rail.scrollLeft > lo ? lo : null;
+    if (to != null) rail.scrollTo({ left: Math.max(0, to), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   // The run as rows on one timeline: in line, each model response, each tool call, what was
@@ -1007,17 +1104,31 @@
     } else pane(r.state === "pending" ? el("p", "insp-none", "Not answered yet.") : codeBox(r.status ? `HTTP ${r.status}` : "no answer", pretty(r.response)));
   }
   let lastView = "";
+  let tail = true;
+  detail.addEventListener("scroll", () => (tail = detail.scrollHeight - detail.scrollTop - detail.clientHeight < 8), { passive: true });
 
   function paint() {
     paintBar();
     if (minimized) return;
     const all = shown();
     const cur = current(all);
+    const dock = docked();
     // Keep the reader's place: repainting must not scroll the pane they are reading, or drop focus.
-    const top = detail.scrollTop, ltop = list.scrollTop;
+    // Docked, a run still going on is followed: its newest step is kept in view as steps come in,
+    // the way a log is tailed, until the reader scrolls up (and again once they are back at the
+    // end). A finished request opens at its top.
+    let top = detail.scrollTop;
+    const ltop = list.scrollTop;
+    const before = lastView;
     const hadFocus = list.contains(document.activeElement) && document.activeElement !== list;
     paintList(all, cur);
+    if (dock) paintRail(all, cur);
+    else railOn = null;
     paintDetail(cur);
+    if (dock && cur) {
+      if (before.split(":")[0] !== cur.key) (top = 0), (tail = true);
+      if (cur.state === "pending" && tail) top = detail.scrollHeight;
+    }
     if (compactQ.matches) {
       const i = cur ? all.findIndex((r) => r.key === cur.key) : -1;
       crumbPos.textContent = i >= 0 ? `${i + 1} of ${all.length}` : "";
