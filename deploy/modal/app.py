@@ -69,8 +69,11 @@ snapshots = modal.Volume.from_name("thinking-backend-data", version=2, create_if
     volumes={SNAPSHOTS: snapshots},
     port=PORT,
     unauthenticated=True,  # public URL; the gateway itself only answers Vercel (IA_ORIGIN_SECRET)
-    cpu=2.0,
-    memory=8192,  # MiB. Each Claude Code process takes about 400 MB: see IA_CONCURRENCY.
+    # Sized for 32 agents at once (IA_CONCURRENCY in deploy/hosted.env.example): about 400 MB
+    # for each one running, about 200 MB for each warm spare (IA_SPARES), 0.5 GB for the
+    # gateway and the worker. Billed on what is requested while the container is up.
+    cpu=4.0,
+    memory=24576,  # MiB
     min_containers=1,
     max_containers=1,
     startup_timeout=120,

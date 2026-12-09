@@ -874,7 +874,14 @@ counts decide again.
 
 A raised level costs more per request, and anyone can raise it: a dozen wrong passwords will
 do. That is the trade the essay argues for, spending tokens to defend the product, and it is
-bounded by the rate limits, the queue and the per-job budget. Leave `levels` out of
+bounded by the rate limits, the queue and the per-job budget.
+
+For a launch, when a crowd of curious visitors pokes at the site at once, `IA_ALERT_SCALE`
+multiplies the thresholds that count a crowd (every row above except canaries, tripwires and
+bans, which are proof rather than a count): at 5 it takes five visitors blocked by the agent to
+raise the level, not one. A visitor's own flags don't change, so whoever is probing still gets
+the stronger model and the smaller allowance. `deploy/hosted.env.example` ships with 5; set it
+back to 1 when the crowd has gone. Leave `levels` out of
 `models.json` to keep every request on the calm settings; the level is still worked out and
 shown.
 
@@ -1054,8 +1061,8 @@ site spend it. `src/budget.ts` does that, from `site/models.json`:
 
 ```jsonc
 "budget": {
-  "usd_per_day": 25,             // every agent run (requests and the ops agent), per UTC day
-  "usd_per_hour": 5,             // so a burst can't spend the day in an hour
+  "usd_per_day": 250,            // every agent run (requests and the ops agent), per UTC day
+  "usd_per_hour": 50,            // so a burst can't spend the day in an hour
   "visitor_usd_per_hour": 1,     // one visitor: IP + user agent
   "address_usd_per_hour": 3,     // every visitor behind one address (IPv6: its /64)
   "flagged_usd_per_hour": 0.25,  // a visitor whose own traffic looks wrong
@@ -1892,8 +1899,9 @@ a probabilistic defence, and CVEs in dependencies are a different check (`npm au
   are a first guess; expect to tune them once real traffic has been through.
 - The thinking budget has been checked on the mock engine (`npm test`, attack case E30, and
   60 load-test sessions on a mock billing $0.001 a run with no visitor turned away), not
-  yet against the real model's bills. The shipped caps are a first guess from the demo's
-  per-run costs; raise them before sending a crowd its way.
+  yet against the real model's bills. The shipped caps ($50 an hour, $250 a day) are set for
+  a launch crowd from the demo's per-run costs (about $0.001 a calm run, $0.02 a raised one,
+  $7 a day for the ops agent); lower them once it has gone.
 - Releases and rollback have been checked on the mock engine (`npm test`, attack cases E32
   and H16, the load test), not yet against the real model or a real bad deploy. The numbers
   (24 hours, two addresses set aside, two more failing, twice the share and 10 points, 5

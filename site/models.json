@@ -68,8 +68,8 @@
   // quiz makes two or three for each question (the question, the answer, the board). Any cap can be null (no cap); leave the whole section
   // out to record and show spend without capping it. Check with: sudo ia budget
   "budget": {
-    "usd_per_day": 25,
-    "usd_per_hour": 5,
+    "usd_per_day": 250,
+    "usd_per_hour": 50,
     "visitor_usd_per_hour": 1,
     "address_usd_per_hour": 3,
     "flagged_usd_per_hour": 0.25,

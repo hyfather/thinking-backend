@@ -57,9 +57,10 @@ export interface Signals {
 export type TrafficSignals = Omit<Signals, "restricted" | "banned" | "canaries" | "tripped" | "duress">;
 
 type Kind = "scanning" | "flooding" | "guessing" | "verdict";
+type Rule = { key: keyof Signals; kind: Kind; what: [string, string]; elevated: number; attack: number };
 // Counts over the last 5 minutes. Background noise (the odd scanner that tries /.env on
 // every address on the internet, players who mistype a password) stays calm.
-export const RULES: { key: keyof Signals; kind: Kind; what: [string, string]; elevated: number; attack: number }[] = [
+const BASE_RULES: Rule[] = [
   { key: "probes", kind: "scanning", what: ["scanner probe", "scanner probes"], elevated: 20, attack: 200 },
   { key: "probers", kind: "scanning", what: ["address probing for scanner paths", "addresses probing for scanner paths"], elevated: 3, attack: 8 },
   { key: "api_404", kind: "scanning", what: ["request for an API path that doesn't exist", "requests for API paths that don't exist"], elevated: 40, attack: 400 },
@@ -76,6 +77,26 @@ export const RULES: { key: keyof Signals; kind: Kind; what: [string, string]; el
   // several addresses at once are an attack on the model itself.
   { key: "duress", kind: "verdict", what: ["address caught trying to trick the model", "addresses caught trying to trick the model"], elevated: 2, attack: 5 },
 ];
+
+// IA_ALERT_SCALE (default 1, at most 100) multiplies the thresholds that count a crowd:
+// scanner probes, guessed paths, rate refusals, failed logins, visitors the agents blocked,
+// addresses caught trying a trick. Set it for a launch, when hundreds of curious visitors
+// poking at the site (a prompt injection here, a /.env there) aren't an attack on it, and
+// shouldn't move every request to the priciest model. It never touches the proofs (a canary
+// sent back, a tripwire's false result, an address banned), which mean the defence failed,
+// nor a visitor's own flags (visitorFlags): one visitor misbehaving still gets the stronger
+// model and the smaller allowance. Read from the environment here, not src/config.ts,
+// which imports this file.
+const CROWD: ReadonlySet<keyof Signals> = new Set(["probes", "probers", "api_404", "rate_limited", "login_failures", "restricted", "duress"]);
+export function alertScale(v: string | undefined): number {
+  const n = Number(v);
+  return v !== undefined && v !== "" && Number.isFinite(n) && n >= 1 ? Math.min(100, n) : 1;
+}
+export function scaleRules(rules: readonly Rule[], scale: number): Rule[] {
+  return rules.map((r) => (scale === 1 || !CROWD.has(r.key) ? r : { ...r, elevated: Math.ceil(r.elevated * scale), attack: Math.ceil(r.attack * scale) }));
+}
+export const ALERT_SCALE = alertScale(process.env.IA_ALERT_SCALE);
+export const RULES: readonly Rule[] = scaleRules(BASE_RULES, ALERT_SCALE);
 
 // One threshold crossed: `n` of `key`, which reaches `level` at `at`.
 export interface Reason {
