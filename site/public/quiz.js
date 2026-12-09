@@ -416,7 +416,7 @@
   // ---------- finished ----------
   async function showDone(progress) {
     current = null;
-    document.title = "HTTPR · Too Online, Silicon Valley Trivia";
+    document.title = "The Too Online Quiz · HTTPR";
     show("v-done");
     const score = progress?.score ?? 0;
     $("final-score").textContent = String(score);
