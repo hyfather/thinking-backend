@@ -10,6 +10,7 @@ import { levelSettings, loadApp } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import {
   AlertMonitor,
+  alertScale,
   type AutoState,
   calmAssessment,
   combine,
@@ -22,6 +23,8 @@ import {
   readAssessment,
   readHold,
   reasonText,
+  RULES,
+  scaleRules,
   type Signals,
   step,
   type TrafficSignals,
@@ -382,5 +385,33 @@ describe("models.json levels", () => {
     const { app } = loadApp(path.resolve(import.meta.dirname, "../site"));
     assert.ok(app.levels?.elevated?.model && app.levels?.attack?.model);
     assert.notEqual(levelSettings(app, null, "attack").model, levelSettings(app, null, "calm").model);
+  });
+});
+
+describe("IA_ALERT_SCALE: a launch's crowd isn't an attack", () => {
+  it("reads the setting: 1 unless it is a number from 1 up, at most 100", () => {
+    assert.equal(alertScale(undefined), 1);
+    assert.equal(alertScale(""), 1);
+    assert.equal(alertScale("abc"), 1);
+    assert.equal(alertScale("0.5"), 1); // never more sensitive than shipped
+    assert.equal(alertScale("5"), 5);
+    assert.equal(alertScale("2.5"), 2.5);
+    assert.equal(alertScale("1000"), 100);
+  });
+
+  it("is off by default: the shipped thresholds", () => {
+    assert.equal(RULES.find((r) => r.key === "restricted")?.elevated, 1);
+    assert.equal(RULES.find((r) => r.key === "probes")?.attack, 200);
+  });
+
+  it("scales what counts a crowd, never the proofs", () => {
+    const s = scaleRules(RULES, 5);
+    const at = (k: keyof Signals) => s.find((r) => r.key === k);
+    assert.deepEqual([at("restricted")?.elevated, at("restricted")?.attack], [5, 15]);
+    assert.deepEqual([at("probes")?.elevated, at("probes")?.attack], [100, 1000]);
+    assert.deepEqual([at("login_failures")?.elevated, at("duress")?.elevated], [50, 10]);
+    for (const k of ["canaries", "tripped", "banned"] as const) assert.deepEqual(at(k), RULES.find((r) => r.key === k));
+    // rounds up: 2.5 x 3 attack thresholds is 8, not 7.5
+    assert.equal(scaleRules(RULES, 2.5).find((r) => r.key === "restricted")?.attack, 8);
   });
 });

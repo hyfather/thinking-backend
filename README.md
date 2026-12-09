@@ -56,8 +56,10 @@ Vercel needs the backend's URL.
 5. Open `https://<your-site>/healthz`. You want a 200 with `"engine":"claude"`.
 
 The frontend redeploys on every push, and **Deploy to Modal** runs again on every push to
-`main` that changes the backend (`src/`, `site/`, the package files or `deploy/modal/`), so
-the backend follows it too; docs-only merges don't redeploy. After changing only a secret, run
+`main` that changes the backend (`src/`, `site/` apart from the pages in `site/public`, the
+package files or `deploy/modal/`), so the backend follows it too; docs-only and page-only
+merges don't redeploy it. A redeploy is about a minute of 503s: to stop merges redeploying
+during a launch, set the repository variable `IA_DEPLOY_FREEZE` to `1`. After changing only a secret, run
 **Deploy to Modal** by hand. If `/healthz` isn't happy, see
 [the troubleshooting table](deploy/README.md#when-it-doesnt-work).
 

@@ -25,11 +25,15 @@ name: Deploy to Modal
 on:
   push:
     branches: [main]
-    # What the Modal image and the deploy read: deploy/modal/app.py adds src/, site/ (all of it,
-    # site/APP.md and site/public included) and the package files; hosted.sh does the rest.
+    # What the Modal image and the deploy read: deploy/modal/app.py adds src/, site/ and the
+    # package files; hosted.sh does the rest. Of site/public (the pages, which Vercel serves) the
+    # backend reads only robots.txt (src/decoy.ts), so a change to a page doesn't restart it:
+    # a restart is a minute of 503s and every warm agent started again.
     paths:
       - src/**
       - site/**
+      - "!site/public/**"
+      - site/public/robots.txt
       - package.json
       - package-lock.json
       - deploy/modal/**
@@ -50,6 +54,11 @@ concurrency: deploy-modal
 
 jobs:
   deploy:
+    # Freeze: set the repository variable IA_DEPLOY_FREEZE to 1 (Settings → Secrets and variables
+    # → Actions → Variables) and merges stop redeploying the backend, for a launch or an incident.
+    # Running the workflow by hand still deploys. Unfreeze by deleting the variable, then run the
+    # workflow once so the backend catches up with main.
+    if: github.event_name != 'push' || vars.IA_DEPLOY_FREEZE != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
